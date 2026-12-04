@@ -3535,7 +3535,10 @@ class ManagerWindow(QMainWindow):
         # whatever this application believes, so this is a correctness matter
         # and not a preference.
         self.lock = oplock.OperationLock()
-        self.setWindowTitle(f"Affinity on Linux Manager {__version__}")
+        # The release run.py started, when there is one: that is the number
+        # the update bar and the release pages talk about.
+        running = (selfupdate.current() or "").lstrip("v") or __version__
+        self.setWindowTitle(f"Affinity on Linux Manager {running}")
         self.resize(1080, 560)
         ui.apply(self)
         self._build()
