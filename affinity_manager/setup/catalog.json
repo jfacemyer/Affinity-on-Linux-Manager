@@ -95,6 +95,17 @@
         "winetricks": "431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"
       },
       "note": "Used for .NET 4.8 and the Visual C++ runtime only"
+    },
+    "webview2": {
+      "id": "142.0.3595.94",
+      "version": "142.0.3595.94",
+      "url": "https://github.com/ryzendew/AffinityOnLinux/releases/download/10.4-Wine-Affinity/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
+      "sha256": "e6d4f8887e57d9772cd301b2e1e1d46be67ac991bd194c84ab8f10fe850f8bb6",
+      "size": 191761888,
+      "files": {
+        "MicrosoftEdgeWebView2RuntimeInstallerX64.exe": "e6d4f8887e57d9772cd301b2e1e1d46be67ac991bd194c84ab8f10fe850f8bb6"
+      },
+      "note": "The standalone WebView2 Runtime installer, for Affinity's Help. Installs runtime 142.0.3595.94."
     }
   }
 }

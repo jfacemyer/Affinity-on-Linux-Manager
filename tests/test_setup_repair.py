@@ -17,6 +17,8 @@ from affinity_manager.setup import catalog, checks
 from affinity_manager.setup.engine import Context, InstallError, State
 from tests.test_setup_checks import LAUNCHER, LOADER, VKD3D, WINMD, build_prefix
 
+WINETRICKS = b"#!/bin/sh\n"
+
 
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -53,9 +55,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(checks.probe, "affinity_version", lambda _p: "3.3.3.5004")
     served = {}
 
-    def piece(kind, top, files, single=None, pinned=None):
+    def piece(kind, top, files, single=None, pinned=None, name=None):
         data = single if single is not None else tar_of(top, files)
-        name = "affinity-on-linux.exe" if single is not None else f"{kind}.tar.xz"
+        name = name or ("affinity-on-linux.exe" if single is not None else f"{kind}.tar.xz")
         url = f"https://e.org/{name}"
         served[url] = data
         return {"id": "1", "version": "pinned", "url": url, "sha256": sha(data), "size": len(data),
@@ -71,6 +73,8 @@ def env(tmp_path, monkeypatch):
                                                       "Windows.Foundation.winmd": b"per-ns"},
                              pinned={"Windows.winmd": WINMD}),
         "launcher": piece("launcher", "", {"affinity-on-linux.exe": LAUNCHER}, single=LAUNCHER),
+        "winetricks": piece("winetricks", "", {"winetricks": WINETRICKS}, single=WINETRICKS,
+                            name="winetricks"),
     }})
 
     def fetch(url, dest, progress, total):
@@ -166,12 +170,88 @@ def test_nothing_is_changed_while_something_runs(env, monkeypatch):
     assert (env.app / "aol-loader.dll").read_bytes() == b"1.0.1"
 
 
-def test_asking_for_a_component_that_cannot_install_yet_says_so(env):
-    reg = env.prefix / "system.reg"
-    reg.write_text(reg.read_text().replace('"Release"=dword:00080eb1\n', ""))
-    with pytest.raises(InstallError, match="not built yet"):
-        checks.fix(env.ctx, ["dotnet48"])
-    assert checks.fix(env.ctx) == []         # fix-everything skips what it cannot do
+class FakeWine:
+    """Records the Wine programs run; each winetricks verb succeeds, or fails
+    the given number of times first, and can change the prefix as it would."""
+
+    def __init__(self, fails=0, effect=None):
+        self.argv: list[list[str]] = []
+        self.fails = fails
+        self.effect = effect or (lambda verb: None)
+
+    def __call__(self, argv, **kw):
+        self.argv.append(argv)
+        rc = 0
+        if argv[0] == "bash":
+            if self.fails:
+                self.fails -= 1
+                rc = 1
+            else:
+                self.effect(argv[-1])
+        return type("R", (), {"returncode": rc})()
+
+    def verbs(self):
+        return [a[2:] for a in self.argv if a[0] == "bash"]
+
+
+def test_dotnet_runs_the_pinned_winetricks_without_force(env):
+    clr = env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+    clr.unlink()
+    sysreg = env.prefix / "system.reg"
+
+    def dotnet(verb):                        # what the real verb does, Windows 7 included
+        clr.write_bytes(b"MZ microsoft")
+        sysreg.write_text(sysreg.read_text().replace('"Microsoft Windows 11"', '"Microsoft Windows 7"')
+                          .replace('"CurrentBuild"="22000"', '"CurrentBuild"="7601"'))
+
+    wine = FakeWine(effect=dotnet)
+
+    def run(argv, **kw):
+        if argv[1:] == ["winecfg", "-v", "win11"]:
+            sysreg.write_text(sysreg.read_text().replace('"Microsoft Windows 7"', '"Microsoft Windows 11"')
+                              .replace('"CurrentBuild"="7601"', '"CurrentBuild"="22000"'))
+        return wine(argv, **kw)
+
+    env.ctx.options["run"] = run
+    checks.fix(env.ctx, ["dotnet48"])
+    assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "dotnet48"]]
+    assert any(a[1:] == ["winecfg", "-v", "win11"] for a in wine.argv)
+    assert state(env, "winver") is State.OK
+    assert '"winemenubuilder.exe"=""' in (env.prefix / "user.reg").read_text()
+    assert state(env, "dotnet48") is State.OK
+
+
+def test_a_failed_verb_is_retried_once_then_reported(env):
+    log = env.prefix / "winetricks.log"
+    log.write_text(log.read_text().replace("msxml6\n", ""))
+    wine = FakeWine(fails=5)
+    env.ctx.options["run"] = wine
+    with pytest.raises(InstallError, match="failed twice"):
+        checks.fix(env.ctx, ["msxml"])
+    assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "--force", "msxml6"]] * 2
+
+
+def test_a_stray_upper_case_temp_folder_is_folded_back(env):
+    windows = env.prefix / "drive_c" / "windows"
+    (windows / "Temp").mkdir()
+    (windows / "Temp" / "left.reg").write_text("x")
+    log = env.prefix / "winetricks.log"
+    log.write_text(log.read_text().replace("msxml3\n", ""))
+    env.ctx.options["run"] = FakeWine(effect=lambda verb: log.write_text(log.read_text() + verb + "\n"))
+    checks.fix(env.ctx, ["msxml"])
+    assert not (windows / "Temp").exists() and (windows / "temp" / "left.reg").exists()
+
+
+def test_fix_everything_waits_for_wine_first(env):
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    (env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll").unlink()
+    wine = FakeWine()
+    env.ctx.options["run"] = wine
+    # Wine itself cannot be fetched in this test catalog (a dummy URL), so
+    # fixing everything fails at Wine and never reaches .NET.
+    with pytest.raises((InstallError, KeyError)):
+        checks.fix(env.ctx)
+    assert wine.verbs() == []
 
 
 def test_set_values_replaces_and_adds(tmp_path):
@@ -319,3 +399,14 @@ def test_an_own_copy_of_a_listed_build_is_offered_for_sharing(wine_env, tmp_path
     assert env.calls == []                      # the same build: no wineboot
     assert (own / "bin" / "wine").exists()       # left for Clean
     assert comp.status(env.ctx).state is State.OK
+
+
+def test_webview2_without_its_windows_7_setting_is_repaired_without_wine(env):
+    reg = env.prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"Version"="win7"\n', ""))
+    assert state(env, "webview2") is State.BROKEN
+    wine = FakeWine()
+    env.ctx.options["run"] = wine
+    checks.fix(env.ctx, ["webview2"])
+    assert '"Version"="win7"' in reg.read_text() and wine.argv == []
+    assert state(env, "webview2") is State.OK

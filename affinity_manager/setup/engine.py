@@ -53,6 +53,9 @@ class Context:
     options: dict[str, object] = field(default_factory=dict)
     log: Callable[[str], None] = lambda _line: None
     cancelled: Callable[[], bool] = lambda: False
+    # A yes/no question for the user, mid-install (title, text) -> yes. With
+    # nobody to ask, the answer is no.
+    ask: Callable[[str, str], bool] = lambda _title, _text: False
 
 
 class Component(Protocol):

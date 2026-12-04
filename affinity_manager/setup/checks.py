@@ -30,8 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import liveness, probe, regfile, renderer
+from . import affinity_setup, store, winerun
 from . import catalog as catalog_mod
-from . import store
 from .engine import Context, InstallError, State, Status
 
 # ── reading a prefix ─────────────────────────────────────────────────────────
@@ -107,6 +107,13 @@ def _piece(ctx: Context, kind: str) -> Path:
     art = _cat(ctx)[kind]
     ctx.log(f"Getting {art.file_name} ({art.version})")
     return _piece_artifact(ctx, art)
+
+
+def _winetricks(ctx: Context, *verbs: str) -> None:
+    require_quiet(ctx.prefix)
+    script = _piece(ctx, "winetricks") / "winetricks"
+    for verb in verbs:
+        winerun.winetricks(ctx, verb, script)
 
 
 def _place(source: Path, dest: Path) -> None:
@@ -290,28 +297,74 @@ def update_prefix(ctx: Context, wine_dir: Path) -> None:
             ctx.log(f"Moved aside the {len(moved)} winmd files wineboot put back")
 
 
+def is_wine_builtin(path: Path) -> bool:
+    """Wine's own placeholder DLLs carry "Wine builtin DLL" in the DOS stub."""
+    try:
+        with open(path, "rb") as f:
+            return b"Wine builtin DLL" in f.read(256)
+    except OSError:
+        return False
+
+
 class DotNetCheck(Check):
+    """Microsoft's .NET 4.8, not wine-mono. wine-mono writes the same NDP v4
+    "Release" value (4.8.1's, measured on a fresh 11.22 prefix), so the
+    registry alone cannot tell them apart; Microsoft's clr.dll can."""
     RELEASE_48 = 528040          # NDP v4 Full "Release" for .NET Framework 4.8
 
     def status(self, ctx: Context) -> Status:
+        clr = ctx.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+        if not clr.is_file() or is_wine_builtin(clr):
+            return Status(State.MISSING, ".NET Framework 4.8 is not installed (only Wine's mono)")
         release = _dword(_reg(ctx.prefix, "system.reg",
                               r"Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full").get("Release"))
-        if release is None:
-            return Status(State.MISSING, ".NET Framework 4.8 is not installed")
-        if release < self.RELEASE_48:
+        if release is not None and release < self.RELEASE_48:
             return Status(State.BROKEN, f".NET Framework older than 4.8 (release {release})")
         return Status(State.OK, ".NET Framework 4.8")
 
+    def install(self, ctx: Context) -> None:
+        # winetricks' dotnet48 leaves the prefix on Windows 7 (measured on
+        # 11.22): put back the Windows 11 it had.
+        winver = WindowsVersionCheck("winver", "", "")
+        was_right = winver.status(ctx).state is State.OK
+        _winetricks(ctx, "dotnet48")
+        if was_right and winver.status(ctx).state is not State.OK:
+            winerun.wine_program(ctx, "winecfg", "-v", "win11")
+            ctx.log("Set the Windows version back to Windows 11 after .NET")
+
 
 class VcRuntimeCheck(Check):
+    """Microsoft's C++ runtime. Its installer leaves Wine's msvcp140.dll in
+    place (Wine's carries a higher version number), in every prefix the
+    installer has made; what it does put in is vcruntime140.dll, so that is
+    the file that tells."""
+
     def status(self, ctx: Context) -> Status:
-        dll = ctx.prefix / "drive_c" / "windows" / "system32" / "msvcp140.dll"
-        logged = "vcrun2022" in winetricks_log(ctx.prefix)
-        if not dll.is_file():
+        dll = ctx.prefix / "drive_c" / "windows" / "system32" / "vcruntime140.dll"
+        if not dll.is_file() or is_wine_builtin(dll):
             return Status(State.MISSING, "the Visual C++ 2022 runtime is not installed")
-        if not logged:
-            return Status(State.OK, "Visual C++ runtime present (not installed by winetricks)")
         return Status(State.OK, "Visual C++ 2022 runtime")
+
+    def install(self, ctx: Context) -> None:
+        _winetricks(ctx, "vcrun2022")
+
+
+class MsxmlCheck(Check):
+    """MSXML 3 and 6, which the installer has always added. Kept until the
+    scheduled test shows whether Affinity 3 needs them (item 5)."""
+
+    def status(self, ctx: Context) -> Status:
+        logged = winetricks_log(ctx.prefix)
+        missing = [v for v in ("msxml3", "msxml6") if v not in logged]
+        if len(missing) == 2:
+            return Status(State.MISSING, "MSXML 3 and 6 are not installed")
+        if missing:
+            return Status(State.MISSING, f"{missing[0].upper().replace('MSXML', 'MSXML ')} is not installed")
+        return Status(State.OK, "MSXML 3 and 6")
+
+    def install(self, ctx: Context) -> None:
+        logged = winetricks_log(ctx.prefix)
+        _winetricks(ctx, *[v for v in ("msxml3", "msxml6") if v not in logged])
 
 
 # The registrations the installer's font step writes: (name in the Fonts key, file).
@@ -358,11 +411,12 @@ class FontsCheck(Check):
         font folder is reported, since removing values is not done here."""
         require_quiet(ctx.prefix)
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
+        if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
+            _winetricks(ctx, "corefonts", "tahoma")
         on_disk = {f'"{name} (TrueType)"': f'"{name} (TrueType)"="{file}"\n'
                    for name, file in CORE_FONTS if (fonts_dir / file).is_file()}
         if not on_disk:
-            raise InstallError("The core font files are not in the prefix; installing them "
-                               "needs winetricks, which the manager cannot run yet.")
+            raise InstallError("winetricks finished, but the core font files are not in the prefix.")
         for note in regfile.add_font_registrations(ctx.prefix, {"system.reg": on_disk}):
             ctx.log(note)
 
@@ -378,6 +432,11 @@ class WindowsVersionCheck(Check):
             return Status(State.OK, "Windows 11")
         return Status(State.BROKEN, f"{product}; Affinity is tested on Windows 11")
 
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        winerun.wine_program(ctx, "winecfg", "-v", "win11")
+        ctx.log("Set the Windows version to Windows 11")
+
 
 class RendererCheck(Check):
     def status(self, ctx: Context) -> Status:
@@ -391,12 +450,16 @@ class RendererCheck(Check):
         return Status(State.BROKEN, f"renderer {value!r}, which Affinity's drawing cannot use")
 
     def install(self, ctx: Context) -> None:
+        """Only a missing setting is put in: "gl" is someone's choice, and a
+        value Affinity cannot use is for Configure to change, with the user."""
         require_quiet(ctx.prefix)
         if renderer.renderer_setting(ctx.prefix) is not None:
             raise InstallError("The renderer is set to something unexpected; "
                                "change it in Configure rather than here.")
-        if not renderer.restore_vulkan(ctx.prefix):
-            raise InstallError("Could not set the renderer to Vulkan.")
+        reg = ctx.prefix / "user.reg"
+        if not reg.is_file():
+            raise InstallError("The prefix has no user.reg yet; set up Wine first.")
+        regfile.set_values(reg, renderer.KEY, {f'"{renderer.VALUE}"': f'"{renderer.VALUE}"="vulkan"'})
         ctx.log("Set Wine's renderer to Vulkan")
 
 
@@ -476,14 +539,49 @@ class AffinityCheck(Check):
         version = probe.affinity_version(ctx.prefix)
         return Status(State.OK, f"Affinity {version}" if version else "Affinity (version unknown)")
 
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        affinity_setup.install(ctx)
+
+
+WEBVIEW2_APPDEFAULTS = r"Software\\Wine\\AppDefaults\\msedgewebview2.exe"
+
 
 class WebView2Check(Check):
+    """The runtime, and msedgewebview2.exe run as Windows 7: as Windows 11 its
+    GPU processes die at startup and Help stays empty (still so on 11.19 with
+    runtime 142)."""
+
     def status(self, ctx: Context) -> Status:
         app = ctx.prefix / "drive_c" / "Program Files (x86)" / "Microsoft" / "EdgeWebView" / "Application"
         found = sorted(p.parent.name for p in app.glob("*/msedgewebview2.exe")) if app.is_dir() else []
         if not found:
             return Status(State.MISSING, "WebView2 is not installed, so Affinity's Help is blank")
+        version = _string(_reg(ctx.prefix, "user.reg", WEBVIEW2_APPDEFAULTS).get("Version"))
+        if (version or "").lower() != "win7":
+            return Status(State.BROKEN, f"WebView2 {found[-1]} is not set to run as Windows 7, "
+                          "so Help may stay blank")
         return Status(State.OK, f"WebView2 {found[-1]}")
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if self.status(ctx).state is State.MISSING:
+            setup = _piece(ctx, "webview2") / _cat(ctx)["webview2"].file_name
+            ctx.log("Running the WebView2 Runtime setup (a few minutes)")
+            # The setup returns once the runtime is in; Edge Update, which it
+            # leaves running for ever, is ended by the stop that follows.
+            winerun.wine_program(ctx, str(setup), "/silent", "/install", allow_failure=True)
+            if self.status(ctx).state is State.MISSING:
+                raise InstallError("The WebView2 setup finished without installing the runtime; "
+                                   f"see {winerun.LOG_NAME} in the prefix folder.")
+        regfile.set_values(ctx.prefix / "user.reg", WEBVIEW2_APPDEFAULTS,
+                           {'"Version"': '"Version"="win7"'})
+        services = r"System\\CurrentControlSet\\Services"
+        for name in ("edgeupdate", "edgeupdatem"):
+            key = f"{services}\\\\{name}"
+            if regfile.read_values(ctx.prefix / "system.reg", key):
+                regfile.set_values(ctx.prefix / "system.reg", key, {'"Start"': '"Start"=dword:00000004'})
+        ctx.log("WebView2 set to run as Windows 7, Edge Update off")
 
 
 def _overrides(prefix: Path) -> dict[str, str]:
@@ -638,19 +736,25 @@ def components() -> list[Check]:
     W, A, X = WINE_AND_WINDOWS, AFFINITY, ADD_ONS
     return [
         WineCheck("wine", "Wine", "The Wine build this prefix runs on.", group=W),
-        DotNetCheck("dotnet48", ".NET Framework 4.8", "Affinity 3 is a .NET 4.8 application.", group=W),
+        DotNetCheck("dotnet48", ".NET Framework 4.8", "Affinity 3 is a .NET 4.8 application.",
+                    requires=("wine",), group=W),
         VcRuntimeCheck("vcrun2022", "Visual C++ runtime",
-                       "Microsoft's C++ runtime, for Affinity's native code.", group=W),
+                       "Microsoft's C++ runtime, for Affinity's native code.", requires=("wine",), group=W),
+        MsxmlCheck("msxml", "MSXML", "Microsoft's XML libraries, which the installer has always added.",
+                   requires=("wine",), group=W),
         FontsCheck("fonts", "Core fonts", "Tahoma, Arial and the other fonts Affinity's interface uses.",
-                   group=W),
+                   requires=("wine",), group=W),
         WindowsVersionCheck("winver", "Windows version", "The Windows version Wine reports to Affinity.",
-                            group=W),
-        RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.", group=W),
+                            requires=("wine",), group=W),
+        RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.",
+                      requires=("wine",), group=W),
         DpiCheck("dpi", "Interface size", "How large Affinity draws its interface.", group=W),
         WinMetadataCheck("winmetadata", "WinRT metadata",
-                         "What lets a running Affinity receive documents and the Canva sign-in.", group=W),
-        AffinityCheck("affinity", "Affinity", "Affinity itself.", group=A),
-        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", group=A),
+                         "What lets a running Affinity receive documents and the Canva sign-in.",
+                         requires=("wine",), group=W),
+        AffinityCheck("affinity", "Affinity", "Affinity itself.",
+                      requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
+        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),
         Vkd3dCheck("vkd3d-proton", "vkd3d-proton", "Affinity's Direct3D 12 drawing, on Vulkan.",
                    requires=("affinity",), group=X),
         LoaderCheck("loader", "Affinity on Linux loader", "Fixes to Affinity's own code, applied as it starts.",
@@ -673,9 +777,13 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
 
     Returns [(component, before, after)]. Stops at the first failure with
     InstallError, after anything before it was done."""
-    wanted = [c for c in components() if (keys is None or c.key in keys)]
+    every = components()
+    wanted = [c for c in every if (keys is None or c.key in keys)]
+    by_key = {c.key: c for c in every}
     done = []
     for comp in wanted:
+        if keys is None and any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
+            continue                    # its prerequisite is not there yet: nothing to build on
         before = comp.status(ctx)
         due = before.state.needs_install or (include_updates and before.state is State.OUTDATED)
         if not due:

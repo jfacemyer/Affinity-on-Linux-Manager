@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
-from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QDesktopServices
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -2515,6 +2515,29 @@ class TaskThread(QThread):
             self.done.emit(None, str(exc))
             return
         self.done.emit(result, "")
+
+
+class Asker(QObject):
+    """A yes/no asked from a TaskThread and answered on the UI thread: the
+    worker blocks until the user answers. Made on the UI thread; never call
+    ask() from it (it would wait on itself)."""
+
+    asked = pyqtSignal(str, str, object)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.asked.connect(self._show, Qt.ConnectionType.BlockingQueuedConnection)
+
+    def _show(self, title, text, answer):
+        reply = QMessageBox.question(self.parent(), title, text,
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                     QMessageBox.StandardButton.No)
+        answer.append(reply == QMessageBox.StandardButton.Yes)
+
+    def ask(self, title, text):
+        answer = []
+        self.asked.emit(title, text, answer)
+        return bool(answer and answer[0])
 
 
 class KindConfirmDialog(SizedDialog):
@@ -5850,8 +5873,10 @@ class ManagerWindow(QMainWindow):
             return
         notes: list[str] = []
 
+        asker = Asker(self)
+
         def work(progress):
-            ctx = setup_engine.Context(prefix=path, log=notes.append,
+            ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
                                        options={"base": registry.base_dir()})
             try:
                 return setup_checks.fix(ctx, keys)

@@ -1,0 +1,220 @@
+"""Installing Affinity itself (decision 9).
+
+Serif's setup window first: it is what Serif ships and supports, and the
+user clicks Install in it. Only when it ends without Affinity.exe in place
+(it crashes on some Wine builds before installing anything) is the MSI
+package inside the same file installed with msiexec, and only after asking,
+because a user who closed the window or chose another folder gets the same
+result.
+
+downloads.affinity.studio serves the current release under one name, with
+no versioned URL and no published hash, so the installer cannot be pinned
+like the catalog's pieces. Installers are kept after a successful install,
+named by the Affinity version they installed, so a later install in any
+prefix need not fetch 650 MB again, and an older Affinity can be installed
+on purpose. A kept installer counts as the current release when its size,
+its first 64 KiB and its last 256 KiB match what the server holds (two small
+ranged requests; the end of the file is its signature, which differs
+between any two builds).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+
+from .. import probe
+from . import winerun
+from .engine import Context, InstallError
+
+DOWNLOAD_URL = "https://downloads.affinity.studio/Affinity%20x64.exe"
+KNOWN_ISSUES_URL = ("https://github.com/ryzendew/Linux-Affinity-Installer/blob/main/docs/"
+                    "Known-issues.md#affinity-installer-setupuiexe-crashes")
+HEAD, TAIL = 64 * 1024, 256 * 1024
+SETUP_TIMEOUT = 3600        # the window waits for the user
+USER_AGENT = "AffinityOnLinuxManager"
+
+Ranged = Callable[[str, int, int], tuple[bytes, int]]
+
+
+def kept_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME", "").strip() or str(Path.home() / ".cache")
+    return Path(base) / "AffinityOnLinux" / "installers"
+
+
+def _version_key(v: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in v.split("."))
+
+
+def kept() -> list[tuple[str, Path]]:
+    """[(Affinity version, installer)], newest first."""
+    out = []
+    try:
+        for f in kept_dir().glob("Affinity-x64-*.exe"):
+            version = f.stem[len("Affinity-x64-"):]
+            if re.fullmatch(r"\d+(?:\.\d+){1,3}", version):
+                out.append((version, f))
+    except OSError:
+        return []
+    return sorted(out, key=lambda x: _version_key(x[0]), reverse=True)
+
+
+def _ranged(url: str, start: int, end: int) -> tuple[bytes, int]:
+    req = urllib.request.Request(url, headers={"Range": f"bytes={start}-{end}",
+                                               "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        if r.status != 206:
+            raise ValueError(f"no ranged answer ({r.status})")
+        total = int(r.headers.get("Content-Range", "").rsplit("/", 1)[-1])
+        return r.read(end - start + 1), total
+
+
+def kept_current(url: str = DOWNLOAD_URL, ranged: Ranged = _ranged,
+                 candidates: list[tuple[str, Path]] | None = None) -> tuple[str, Path] | None:
+    """The kept installer that is the file url serves now, or None. Anything
+    uncertain answers None, and the download goes ahead."""
+    try:
+        candidates = kept() if candidates is None else candidates
+        if not candidates:
+            return None
+        head, total = ranged(url, 0, HEAD - 1)
+        if total <= HEAD + TAIL:
+            return None
+        tail = None
+        for version, path in candidates:
+            if path.stat().st_size != total:
+                continue
+            with open(path, "rb") as f:
+                if f.read(HEAD) != head:
+                    continue
+                if tail is None:
+                    tail, _ = ranged(url, total - TAIL, total - 1)
+                f.seek(total - TAIL)
+                if f.read(TAIL) == tail:
+                    return version, path
+    except (OSError, ValueError):       # urllib's errors are OSErrors
+        return None
+    return None
+
+
+def download(url: str, dest: Path, progress: Callable[[int, int], None] | None = None) -> Path:
+    """Fetch into dest through a .part file; a PE file or an error."""
+    part = dest.with_name(dest.name + ".part")
+    part.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r, open(part, "wb") as out:
+            total = int(r.headers.get("Content-Length") or 0)
+            got = 0
+            while chunk := r.read(1 << 20):
+                out.write(chunk)
+                got += len(chunk)
+                if progress:
+                    progress(got, total)
+        if total and got != total:
+            raise InstallError(f"The Affinity download stopped at {got} of {total} bytes.")
+        with open(part, "rb") as f:
+            if f.read(2) != b"MZ":
+                raise InstallError("What downloads.affinity.studio sent is not a Windows program.")
+        part.replace(dest)
+        return dest
+    except OSError as exc:
+        raise InstallError(f"Could not download Affinity: {exc}") from exc
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def choose_installer(ctx: Context) -> tuple[Path, bool]:
+    """(installer, downloaded). The user's own file or kept version when the
+    detailed install named one; otherwise the current release, from the kept
+    installers when one is it."""
+    own = ctx.options.get("affinity_installer")
+    if isinstance(own, (str, Path)):
+        path = Path(own).expanduser()
+        if not path.is_file():
+            raise InstallError(f"The installer {path} is not there.")
+        return path, False
+    match = kept_current()
+    if match:
+        ctx.log(f"Using the kept installer for Affinity {match[0]}")
+        return match[1], False
+    ctx.log("Downloading Affinity (about 650 MB)")
+    dest = kept_dir() / ".current-download.exe"
+    return download(DOWNLOAD_URL, dest), True
+
+
+def keep(installer: Path, version: str | None) -> None:
+    """Keep a downloaded installer under its Affinity version."""
+    if not version:
+        installer.unlink(missing_ok=True)
+        return
+    target = kept_dir() / f"Affinity-x64-{version}.exe"
+    if target.exists():
+        installer.unlink(missing_ok=True)
+    else:
+        installer.replace(target)
+
+
+def windows_path(path: Path) -> str:
+    """Z: is the host's root in every Wine prefix."""
+    return "Z:" + str(Path(path).resolve()).replace("/", "\\")
+
+
+MSI_QUESTION = (
+    "Affinity's setup ended, but Affinity.exe is not in C:\\Program Files\\Affinity\\Affinity. "
+    "The setup window crashes on some Wine builds before it installs anything.\n\n"
+    "The setup file holds the MSI package that window installs, and the manager can install "
+    "it into the usual folder. It needs about 700 MB of temporary space in the prefix.\n\n"
+    "Install Affinity this way? If you closed the setup yourself or chose another folder, "
+    "choose No.")
+
+
+def install_from_msi(ctx: Context, installer: Path) -> None:
+    if not shutil.which("7z"):
+        raise InstallError("Installing Affinity from its MSI package needs 7z (7-Zip). "
+                           "Install it, then try again.")
+    for stale in ctx.prefix.glob(".affinity-msi-*"):
+        shutil.rmtree(stale, ignore_errors=True)
+    # In the prefix: /tmp may be RAM, and the MSI is about 640 MB.
+    with tempfile.TemporaryDirectory(prefix=".affinity-msi-", dir=ctx.prefix) as tmp:
+        ctx.log("Taking the MSI package out of the setup file")
+        # 7z exits 1 on warnings: the files it produced decide.
+        subprocess.run(["7z", "x", "-t#", "-y", f"-o{tmp}", str(installer)],
+                       capture_output=True, check=False)
+        msis = sorted(Path(tmp).glob("*.msi"), key=lambda p: p.stat().st_size, reverse=True)
+        if not msis:
+            raise InstallError(f"7z found no MSI package in {installer.name}. "
+                               "Check the free disk space.")
+        log = ctx.prefix / "affinity-msi.log"
+        ctx.log(f"Installing {msis[0].name} with msiexec (log: affinity-msi.log)")
+        # The setup window passes REBOOT=ReallySuppress too; the desktop
+        # shortcut is the manager's to make, not the MSI's.
+        winerun.wine_program(ctx, "msiexec", "/i", windows_path(msis[0]),
+                             "REBOOT=ReallySuppress", "INSTALL_DESKTOP_SHORTCUT_PROPERTY=#0",
+                             "/l*v", windows_path(log), allow_failure=True, timeout=SETUP_TIMEOUT)
+    if not probe.has_affinity(ctx.prefix):
+        raise InstallError(f"msiexec did not install Affinity; see affinity-msi.log in the "
+                           f"prefix folder, and {KNOWN_ISSUES_URL}")
+
+
+def install(ctx: Context) -> None:
+    installer, downloaded = choose_installer(ctx)
+    ctx.log("Affinity's setup window is open: click Install, then Close when it says it is done")
+    winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+    if not probe.has_affinity(ctx.prefix):
+        if not ctx.ask("Install Affinity from its MSI package?", MSI_QUESTION):
+            if downloaded:
+                installer.unlink(missing_ok=True)
+            raise InstallError("Affinity was not installed: the setup ended without it, and "
+                               f"the MSI package was not installed. See {KNOWN_ISSUES_URL}")
+        install_from_msi(ctx, installer)
+    version = probe.affinity_version(ctx.prefix)
+    if downloaded:
+        keep(installer, version)
+    ctx.log(f"Affinity {version} installed" if version else "Affinity installed")

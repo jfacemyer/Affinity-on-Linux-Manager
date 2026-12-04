@@ -62,7 +62,11 @@ def build_prefix(root: Path) -> Path:
     sys32 = win / "system32"
     (sys32 / "WinMetadata").mkdir(parents=True)
     (sys32 / "WinMetadata" / "Windows.winmd").write_bytes(WINMD)
-    (sys32 / "msvcp140.dll").write_bytes(b"vc")
+    (sys32 / "msvcp140.dll").write_bytes(b"MZ" + b"Wine builtin DLL")    # as in real prefixes
+    (sys32 / "vcruntime140.dll").write_bytes(b"MZ microsoft")
+    clr = win / "Microsoft.NET" / "Framework64" / "v4.0.30319"
+    clr.mkdir(parents=True)
+    (clr / "clr.dll").write_bytes(b"MZ microsoft")
     (win / "Fonts").mkdir()
     fonts = {}
     for name, file in checks.CORE_FONTS:
@@ -78,8 +82,9 @@ def build_prefix(root: Path) -> Path:
         r"Control Panel\\Desktop": {"LogPixels": "dword:000000c0"},
         r"Software\\Wine\\DllOverrides": {"d3d12": '"native,builtin"', "d3d12core": '"native,builtin"'},
         r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
+        r"Software\\Wine\\AppDefaults\\msedgewebview2.exe": {"Version": '"win7"'},
     }))
-    (p / "winetricks.log").write_text("dotnet48\nvcrun2022\ncorefonts\n")
+    (p / "winetricks.log").write_text("dotnet48\nvcrun2022\ncorefonts\nmsxml3\nmsxml6\n")
     app = p / "drive_c" / "Program Files" / "Affinity" / "Affinity"
     app.mkdir(parents=True)
     (app / "Affinity.exe").write_bytes(b"MZ")
@@ -213,8 +218,8 @@ def test_no_affinity(prefix):
 
 
 def test_missing_dotnet_and_renderer(prefix):
-    for name, old in (("system.reg", '"Release"=dword:00080eb1\n'), ("user.reg", '"renderer"="vulkan"\n')):
-        (prefix / name).write_text((prefix / name).read_text().replace(old, ""))
+    (prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll").unlink()
+    (prefix / "user.reg").write_text((prefix / "user.reg").read_text().replace('"renderer"="vulkan"\n', ""))
     problems = only_problem(prefix)
     assert problems["dotnet48"][0] is State.MISSING
     assert problems["renderer"][0] is State.MISSING
@@ -234,3 +239,11 @@ def test_one_failing_check_does_not_hide_the_rest(prefix, monkeypatch):
 ])
 def test_recommended_dpi_matches_the_old_installer(w, h, scale, dpi):
     assert checks.recommended_dpi(w, h, scale) == dpi
+
+
+def test_wine_mono_and_wines_own_cpp_runtime_are_not_mistaken_for_microsofts(prefix):
+    win = prefix / "drive_c/windows"
+    (win / "Microsoft.NET/Framework64/v4.0.30319/clr.dll").write_bytes(b"MZ Wine builtin DLL")
+    (win / "system32/vcruntime140.dll").write_bytes(b"MZ Wine builtin DLL")
+    problems = only_problem(prefix)
+    assert problems["dotnet48"][0] is State.MISSING and problems["vcrun2022"][0] is State.MISSING
