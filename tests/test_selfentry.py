@@ -18,6 +18,7 @@ def env(tmp_path, monkeypatch):
     launcher.parent.mkdir()
     launcher.write_text("# launcher")
     monkeypatch.setenv("AFFINITY_MANAGER_LAUNCHER", str(launcher))
+    monkeypatch.delenv("AFFINITY_MANAGER_SELF_REPO", raising=False)
     return launcher
 
 
@@ -55,3 +56,10 @@ def test_remove_takes_away_only_ours(env):
     selfentry.write()
     assert selfentry.remove()
     assert not selfentry.path().exists()
+
+
+def test_an_entry_from_another_source_keeps_checking_there(env, monkeypatch):
+    monkeypatch.setenv("AFFINITY_MANAGER_SELF_REPO", "https://git.example.org/o/m")
+    text = selfentry.write().read_text()
+    assert (f"Exec=env AFFINITY_MANAGER_REPO=https://git.example.org/o/m "
+            f"{sys.executable} {env} --cached") in text

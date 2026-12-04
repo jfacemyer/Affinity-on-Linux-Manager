@@ -45,8 +45,12 @@ def mark_offered() -> None:
 
 
 def build(launcher: Path) -> str:
-    command = " ".join(desktopentry.exec_quote(a)
-                       for a in (sys.executable, str(launcher), "--cached"))
+    args = [sys.executable, str(launcher), "--cached"]
+    # A manager installed from somewhere other than the public repository (a
+    # testing Forgejo) keeps checking there, not on GitHub.
+    if selfupdate.repo() != selfupdate.DEFAULT_REPO:
+        args = ["env", f"AFFINITY_MANAGER_REPO={selfupdate.repo()}", *args]
+    command = " ".join(desktopentry.exec_quote(a) for a in args)
     lines = [
         "[Desktop Entry]",
         "Type=Application",
