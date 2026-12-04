@@ -3978,6 +3978,7 @@ class ManagerWindow(QMainWindow):
         self.refresh()
 
     def apply_theme(self):
+        ui.apply_app(QApplication.instance())
         ui.apply(self)
         # A dynamic-property selector is resolved when the widget is polished,
         # so a restyle after the fact needs the polish redone by hand.
@@ -6030,11 +6031,9 @@ def main():
     # Before any dialog: a question that pops up while the user is typing
     # elsewhere must not be answered by the next keystroke.
     keyguard.install(app)
-    # The stylesheet only -- ui.apply() also sets WA_StyledBackground, which is
-    # a widget attribute and not one a QApplication accepts. This is here so the
-    # conflict dialogs below, which appear before any window exists, are not
-    # system-default grey while the rest of the application is themed.
-    app.setStyleSheet(ui.stylesheet())
+    # Style, palette and stylesheet for the whole application, before any
+    # window: the conflict dialogs below appear first and must match.
+    ui.apply_app(app)
 
     # Before the window, because the answer can be "do not open one". Two
     # managers means two writers to the prefix list and two of them driving the

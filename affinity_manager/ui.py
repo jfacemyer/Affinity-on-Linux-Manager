@@ -1,43 +1,191 @@
-"""The installer's own look, reused.
+"""The manager's look: the AoLM themes, or the desktop's own.
 
-The manager sits beside AffinityOnLinux and drives it, so the two looking like
-different applications would misrepresent how they relate. Its widgets and all
-three of its themes are therefore used directly -- from the installer itself,
-loaded by aol.py, not from a copy.
+AoLM Dark (the default) and AoLM Light are the manager's own: dark or light
+gray, with blue and gold highlights. Each is one table of colors
+(PALETTES), applied twice -- as a Qt palette, so every widget Qt draws is
+colored, including ones written later; and through one stylesheet template,
+for the few things a palette cannot do (rounded cards, the top bar, the
+primary button). A new screen is themed by using the existing object names,
+not by writing more stylesheet.
 
-There used to be a copy: aol_ui.py, 1,410 lines lifted verbatim with
-ast.get_source_segment, because the manager could not rely on a checkout being
-importable. It is gone. A copy of somebody else's stylesheets can go stale
-without a word, and the only thing that would have told you is a screenshot.
+System changes nothing: the desktop's style and palette, high contrast
+included, are left alone.
 
-The theme methods apply their stylesheet by calling self.setStyleSheet() with a
-literal, so there is no getter to call, and constructing the installer's window
-to reach one is not an option here -- it starts timers and background work the
-moment it exists. They are instead called unbound against a small recorder,
-which gets the genuine text with no side effects. Verified byte for byte
-against the copy before it was deleted: mattscreative 9392, dark 9207, light
-9207, identical in all three.
+Every text color here clears WCAG AA (4.5:1) against the background it sits
+on; tests/test_theme.py measures them. The brand blue #1177DD falls just short
+under white text (4.46), so filled buttons and selections use #0F6BC6.
+
+The two widgets below still come from the installer until it is folded in.
 """
 
 from __future__ import annotations
 
-import functools
 import os
+import string
 
 from PyQt6.QtCore import Qt
 
 from . import aol, settings
 
-THEMES = ("mattscreative", "dark", "light")
-DISPLAY_NAMES = {"mattscreative": "Mattscreative", "dark": "Dark", "light": "Light"}
-DEFAULT_THEME = "mattscreative"
-_APPLY_METHODS = {
-    "mattscreative": "_apply_mattscreative_theme",
-    "dark": "_apply_dark_theme",
-    "light": "_apply_light_theme",
+THEMES = ("aolm-dark", "aolm-light", "system")
+DISPLAY_NAMES = {"aolm-dark": "AoLM Dark", "aolm-light": "AoLM Light", "system": "System"}
+DEFAULT_THEME = "aolm-dark"
+# What the old installer-borrowed themes become, so a saved choice carries over.
+LEGACY = {"mattscreative": "aolm-dark", "dark": "aolm-dark", "light": "aolm-light"}
+
+PALETTES: dict[str, dict[str, str]] = {
+    "aolm-dark": {
+        "bg": "#2B2D31",          # the window
+        "surface": "#33363B",     # cards, the top bar
+        "base": "#222427",        # lists, text fields, the log
+        "alt": "#282A2E",         # alternate list rows
+        "raised": "#3C4046",      # buttons
+        "raised_hover": "#474B52",
+        "border": "#4A4E55",
+        "text": "#E8E9EB",
+        "dim": "#A9ADB4",         # captions, secondary text
+        "faint": "#7A7E86",       # disabled
+        "blue": "#1177DD",        # focus, borders, the logo's blue
+        "blue_fill": "#0F6BC6",   # filled buttons and selections (white text)
+        "blue_text": "#5AA8FF",   # headings and links on this background
+        "gold": "#FFCC00",
+        "on_gold": "#1E1F22",
+        "ok": "#5CC98A",
+        "warn": "#FFCC00",
+        "bad": "#FF7A70",
+        "danger": "#C0392B",
+        "danger_hover": "#D64535",
+        "scroll": "#4A4E55",
+        "scroll_hover": "#5C616A",
+    },
+    "aolm-light": {
+        "bg": "#E6E7EA",
+        "surface": "#F0F1F3",
+        "base": "#FAFAFB",
+        "alt": "#F1F2F4",
+        "raised": "#D9DBDF",
+        "raised_hover": "#CDD0D5",
+        "border": "#B3B7BE",
+        "text": "#1E1F22",
+        "dim": "#4C5057",
+        "faint": "#8A8E95",
+        "blue": "#1177DD",
+        "blue_fill": "#0F6BC6",
+        "blue_text": "#0055AA",
+        "gold": "#EEBB00",
+        "on_gold": "#1E1F22",
+        "ok": "#1B6E41",
+        "warn": "#7A5700",        # gold is too pale for text on light gray
+        "bad": "#A8231B",
+        "danger": "#B3261E",
+        "danger_hover": "#C8342B",
+        "scroll": "#B3B7BE",
+        "scroll_hover": "#9DA2AA",
+    },
 }
 
+# The text colors and what each sits on, for the contrast test.
+TEXT_PAIRS = (("text", "bg"), ("text", "surface"), ("text", "base"), ("dim", "bg"),
+              ("dim", "surface"), ("blue_text", "bg"), ("blue_text", "surface"),
+              ("ok", "bg"), ("warn", "bg"), ("bad", "bg"), ("on_gold", "gold"))
+
+_TEMPLATE = """
+QWidget { background-color: $bg; color: $text; font-size: 13px; }
+QMainWindow, QDialog, QMessageBox { background-color: $bg; }
+QWidget#contentArea, QScrollArea, QScrollArea > QWidget > QWidget { background-color: $bg; }
+QScrollArea { border: none; }
+
+QFrame#topBar { background-color: $surface; border: none; border-bottom: 2px solid $gold; }
+QFrame#topBar QLabel { background: transparent; }
+QLabel#titleLabel { font-size: 18px; font-weight: 600; color: $text; }
+QFrame#updateBar { background-color: $surface; border: none; border-left: 4px solid $gold; }
+QFrame#updateBar QLabel { background: transparent; }
+
+QFrame#buttonCard, QFrame#statusCard { background-color: $surface; border: 1px solid $border;
+    border-radius: 10px; }
+QFrame#buttonCard QLabel, QFrame#statusCard QLabel { background: transparent; }
+QLabel#sectionTitle, QLabel#statusTitle { font-size: 15px; font-weight: 600; color: $blue_text;
+    background: transparent; }
+QLabel#descriptionLabel, QLabel#statusText, QLabel#cardCaption { color: $dim;
+    background: transparent; border: none; }
+QLabel#cautionText { color: $warn; background: transparent; }
+
+QPushButton { background-color: $raised; color: $text; border: 1px solid $border;
+    border-radius: 6px; padding: 7px 14px; }
+QPushButton:hover { background-color: $raised_hover; }
+QPushButton:pressed { background-color: $border; }
+QPushButton:focus { border: 1px solid $blue; }
+QPushButton:disabled { color: $faint; background-color: $bg; border-color: $raised; }
+QPushButton[class="primary"], QPushButton#okButton { background-color: $blue_fill; color: #FFFFFF;
+    border: 1px solid $blue_fill; font-weight: 600; }
+QPushButton[class="primary"]:hover, QPushButton#okButton:hover { background-color: $gold;
+    color: $on_gold; border-color: $gold; }
+QPushButton[class="primary"]:disabled, QPushButton#okButton:disabled { background-color: $raised;
+    color: $faint; border-color: $raised; }
+QPushButton[class="danger"] { background-color: $danger; color: #FFFFFF; border-color: $danger; }
+QPushButton[class="danger"]:hover { background-color: $danger_hover; }
+QPushButton[class="danger"]:disabled { background-color: $raised; color: $faint; border-color: $raised; }
+QPushButton#themeToggle, QPushButton#zoomButton { padding: 5px 12px; }
+
+QLineEdit, QSpinBox, QPlainTextEdit, QTextEdit { background-color: $base; color: $text;
+    border: 1px solid $border; border-radius: 6px; padding: 6px;
+    selection-background-color: $blue_fill; selection-color: #FFFFFF; }
+QLineEdit:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus { border-color: $blue; }
+QComboBox { background-color: $raised; color: $text; border: 1px solid $border;
+    border-radius: 6px; padding: 5px 10px; combobox-popup: 0; }
+QComboBox:hover { border-color: $blue; }
+QComboBox:disabled { color: $faint; }
+QComboBox::drop-down { border: 0; width: 22px; }
+QComboBox QAbstractItemView { background-color: $base; color: $text; border: 1px solid $border;
+    outline: 0; padding: 4px; selection-background-color: $blue_fill; selection-color: #FFFFFF; }
+QComboBox QAbstractItemView::item { min-height: 26px; padding: 0 8px; }
+
+QTreeWidget, QTreeView, QListView, QTableView { background-color: $base; color: $text;
+    alternate-background-color: $alt; border: 1px solid $border; border-radius: 8px; outline: 0; }
+QTreeView::item, QListView::item { padding: 6px 4px; }
+QTreeView::item:selected, QListView::item:selected { background-color: $blue_fill; color: #FFFFFF; }
+QTreeView::item:hover:!selected, QListView::item:hover:!selected { background-color: $alt; }
+QHeaderView::section { background-color: $surface; color: $dim; border: 0;
+    border-bottom: 1px solid $border; padding: 6px; }
+
+QProgressBar { background-color: $base; border: 1px solid $border; border-radius: 5px;
+    text-align: center; color: $text; min-height: 10px; }
+QProgressBar::chunk { background-color: $blue; border-radius: 4px; }
+
+QGroupBox { border: 1px solid $border; border-radius: 8px; margin-top: 14px; padding-top: 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: $blue_text; }
+QTabWidget::pane { border: 1px solid $border; border-radius: 6px; }
+QTabBar::tab { background: $raised; color: $dim; padding: 6px 14px; border: 1px solid $border;
+    border-bottom: none; border-top-left-radius: 6px; border-top-right-radius: 6px; }
+QTabBar::tab:selected { background: $surface; color: $text; border-bottom: 2px solid $gold; }
+
+QMenu { background-color: $base; color: $text; border: 1px solid $border; padding: 4px; }
+QMenu::item { padding: 6px 18px; }
+QMenu::item:selected { background-color: $blue_fill; color: #FFFFFF; }
+QToolTip { background-color: $surface; color: $text; border: 1px solid $blue; padding: 5px; }
+
+QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: $scroll; border-radius: 5px; min-height: 30px; }
+QScrollBar::handle:horizontal { background: $scroll; border-radius: 5px; min-width: 30px; }
+QScrollBar::handle:hover { background: $scroll_hover; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+
+QCheckBox { spacing: 8px; background: transparent; }
+"""
+
+# The few rules System still needs: heading sizes, and a caption must not sit
+# on a band of its own. Sizes and weights only -- no colors.
+_SYSTEM = """
+QLabel#titleLabel { font-size: 18px; font-weight: 600; }
+QLabel#sectionTitle, QLabel#statusTitle { font-size: 15px; font-weight: 600; }
+QLabel#cardCaption { background: transparent; border: none; }
+"""
+
 _stylesheet_cache: dict[str, str] = {}
+_system_look: dict[str, object] = {}
+
 
 # The installer's own widgets. Resolved on use rather than at import, so that
 # a manager whose installer cannot be found still starts and can say so.
@@ -47,225 +195,6 @@ def log_widget_class():
 
 def spinner_class():
     return aol.module().ProgressSpinner
-
-
-class _Recorder:
-    """Stands in for the installer's window while a copied theme method runs.
-
-    Captures the stylesheet instead of applying it, and resolves the sibling
-    methods some of them call -- the dialog stylesheets are composed from each
-    other -- off the installer's own class. Unbound methods are plain functions,
-    so binding one to the recorder works exactly as binding the copy did."""
-
-    def __init__(self):
-        self.css = ""
-
-    def setStyleSheet(self, value):
-        self.css = value or ""
-
-    def __getattr__(self, name):
-        try:
-            target = getattr(aol.cls(), name, None)
-        except aol.NotAvailable:
-            raise AttributeError(name)
-        if target is None or not callable(target):
-            raise AttributeError(name)
-        return functools.partial(target, self)
-
-
-def _installer_stylesheet(theme: str) -> str:
-    """The stylesheet the installer would apply for this theme."""
-    try:
-        method = getattr(aol.cls(), _APPLY_METHODS.get(theme, ""), None)
-    except aol.NotAvailable:
-        return ""
-    if method is None:
-        return ""
-    try:
-        recorder = _Recorder()
-        method(recorder)
-        return recorder.css
-    except Exception:
-        # A theme that will not render is not worth taking the window down for;
-        # the fallback below is plain but works.
-        return ""
-
-
-# Widgets the installer has no need for and therefore does not style, written
-# against the same palette so a table does not look bolted onto the theme.
-# Horizontal scrollbars are here for that reason: the theme styles vertical
-# ones only, because nothing in the installer ever scrolls sideways, and a
-# table under it otherwise gets the unstyled default -- a white bar.
-_SUPPLEMENT = {
-    "mattscreative": """
-        QScrollBar:horizontal { background-color: #120B1F; height: 10px;
-            border-radius: 5px; margin: 0; }
-        QScrollBar::handle:horizontal { background-color: #3a2a5e;
-            border-radius: 5px; min-width: 30px; }
-        QScrollBar::handle:horizontal:hover { background-color: #4a3a6e; }
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-        QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-    
-        QTreeWidget, QTreeView { background-color: #1A1128; color: #E6E0EE;
-            border: 1px solid #2E1F47; border-radius: 8px; }
-        QTreeWidget::item { padding: 7px 4px; }
-        QTreeWidget::item:selected { background-color: #04BEEF; color: #120B1F; }
-        QHeaderView::section { background-color: #241736; color: #B8A9C9;
-            border: 0; padding: 7px; }
-        QLineEdit { background-color: #1A1128; color: #E6E0EE;
-            border: 1px solid #2E1F47; border-radius: 6px; padding: 7px; }
-        QCheckBox { color: #E6E0EE; }
-        QLabel#cautionText { color: #F5A623; }
-        QComboBox { background-color: #1A1128; color: #E6E0EE;
-            border: 1px solid #3a2a5e; border-radius: 6px; padding: 6px 10px; }
-        QComboBox:hover { border-color: #5a4a8e; }
-        QComboBox:disabled { color: #6A5E7C; }
-        QComboBox::drop-down { border: 0; width: 22px; }
-        QComboBox { combobox-popup: 0; }
-        QComboBox QAbstractItemView { background-color: #0A0614; color: #E6E0EE;
-            border: 1px solid #5a4a8e; border-radius: 4px; padding: 4px;
-            outline: 0; selection-background-color: #8FDDF7; selection-color: #0A0614; }
-        QComboBox QAbstractItemView::item { min-height: 26px; padding: 0 8px; }
-        QComboBox QAbstractItemView::item:hover,
-        QComboBox QAbstractItemView::item:selected { background-color: #8FDDF7; color: #0A0614; }
-        QPushButton#actionButton[class="primary"]:disabled {
-            background-color: #241736; color: #6A5E7C;
-            border: 1px solid #2E1F47; }
-    """,
-    "dark": """
-        QScrollBar:horizontal { background-color: #1a1a1a; height: 10px;
-            border-radius: 5px; margin: 0; }
-        QScrollBar::handle:horizontal { background-color: #3d3d3d;
-            border-radius: 5px; min-width: 30px; }
-        QScrollBar::handle:horizontal:hover { background-color: #4d4d4d; }
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-        QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-    
-        QTreeWidget, QTreeView { background-color: #1a1a1a; color: #e6e6e6;
-            border: 1px solid #333; border-radius: 8px; }
-        QTreeWidget::item { padding: 7px 4px; }
-        QTreeWidget::item:selected { background-color: #0078d4; color: #fff; }
-        QHeaderView::section { background-color: #262626; color: #cfcfcf;
-            border: 0; padding: 7px; }
-        QLineEdit { background-color: #1a1a1a; color: #e6e6e6;
-            border: 1px solid #3c3c3c; border-radius: 6px; padding: 7px; }
-        QLabel#cautionText { color: #E8B339; }
-        QComboBox { background-color: #262626; color: #e6e6e6;
-            border: 1px solid #3c3c3c; border-radius: 6px; padding: 6px 10px; }
-        QComboBox:hover { border-color: #5a5a5a; }
-        QComboBox:disabled { color: #777777; }
-        QComboBox::drop-down { border: 0; width: 22px; }
-        QComboBox { combobox-popup: 0; }
-        QComboBox QAbstractItemView { background-color: #0f0f0f; color: #e6e6e6;
-            border: 1px solid #555555; border-radius: 4px; padding: 4px;
-            outline: 0; selection-background-color: #8CC8F2; selection-color: #0f0f0f; }
-        QComboBox QAbstractItemView::item { min-height: 26px; padding: 0 8px; }
-        QComboBox QAbstractItemView::item:hover,
-        QComboBox QAbstractItemView::item:selected { background-color: #8CC8F2; color: #0f0f0f; }
-        QPushButton#actionButton[class="primary"]:disabled {
-            background-color: #2a2a2a; color: #777;
-            border: 1px solid #3a3a3a; }
-    """,
-    "light": """
-        QScrollBar:horizontal { background-color: #f5f5f7; height: 10px;
-            border-radius: 5px; margin: 0; }
-        QScrollBar::handle:horizontal { background-color: #d0d0d0;
-            border-radius: 5px; min-width: 30px; }
-        QScrollBar::handle:horizontal:hover { background-color: #c0c0c0; }
-        QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
-        QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-    
-        QTreeWidget, QTreeView { background-color: #ffffff; color: #1c1c1c;
-            border: 1px solid #d0d0d0; border-radius: 8px; }
-        QTreeWidget::item { padding: 7px 4px; }
-        QTreeWidget::item:selected { background-color: #0078d4; color: #fff; }
-        QHeaderView::section { background-color: #f0f0f0; color: #444;
-            border: 0; padding: 7px; }
-        QLineEdit { background-color: #ffffff; color: #1c1c1c;
-            border: 1px solid #c8c8c8; border-radius: 6px; padding: 7px; }
-        QLabel#cautionText { color: #8A5A00; }
-        QComboBox { background-color: #ffffff; color: #1c1c1c;
-            border: 1px solid #c8c8c8; border-radius: 6px; padding: 6px 10px; }
-        QComboBox:hover { border-color: #9a9a9a; }
-        QComboBox:disabled { color: #9a9a9a; }
-        QComboBox::drop-down { border: 0; width: 22px; }
-        QComboBox { combobox-popup: 0; }
-        QComboBox QAbstractItemView { background-color: #e4e6ec; color: #1c1c1c;
-            border: 1px solid #a8acb8; border-radius: 4px; padding: 4px;
-            outline: 0; selection-background-color: #a9d2f5; selection-color: #10243a; }
-        QComboBox QAbstractItemView::item { min-height: 26px; padding: 0 8px; }
-        QComboBox QAbstractItemView::item:hover,
-        QComboBox QAbstractItemView::item:selected { background-color: #a9d2f5; color: #10243a; }
-        QPushButton#actionButton[class="primary"]:disabled {
-            background-color: #e8e8e8; color: #9a9a9a;
-            border: 1px solid #d0d0d0; }
-    """,
-}
-
-FALLBACK_STYLESHEET = """
-QWidget { background: #120B1F; color: #E6E0EE;
-          font-family: 'Segoe UI', 'Noto Sans', sans-serif; font-size: 13px; }
-QPushButton#actionButton, QPushButton { background: #241736; border: 1px solid #2E1F47;
-          border-radius: 8px; padding: 9px 15px; color: #E6E0EE; }
-QPushButton:hover:enabled { background: #2E1F47; }
-QPushButton:disabled { color: #6A5E7C; }
-QFrame#buttonCard, QFrame#statusCard { background: #1A1128;
-          border: 1px solid #2E1F47; border-radius: 10px; }
-QLabel#sectionTitle, QLabel#titleLabel { font-size: 16px; font-weight: 600; }
-QLabel#descriptionLabel, QLabel#statusText { color: #B8A9C9; }
-QLabel#cautionText { color: #F5A623; }
-"""
-
-
-# Rules that are the same whichever theme is worn.
-#
-# cardCaption: the line under each of Back up / Clone / Snapshots. As a plain
-# descriptionLabel it picked up the installer theme's label background and sat
-# on a darker band inside the card, which read as a text field.
-#
-# QPushButton:disabled: the installer styles only its own named buttons for
-# the disabled state, and its themes set a text colour that overrides Qt's
-# own greying -- so every plain button in every dialog here looked exactly
-# the same switched off as on. Verify on an unfinished backup was "a button
-# that does nothing".
-_COMMON = """
-QLabel#cardCaption { background: transparent; border: none; }
-QPushButton:disabled { color: rgba(140, 140, 140, 120); }
-"""
-
-# Checkboxes. Under Fusion, the installer's two dark themes draw an unticked
-# box in the background colour -- no box at all, just the label -- so the
-# tick that arms Remove read as a sentence rather than a control. A visible
-# box in every theme, filled with a white tick when ticked. The tick is an SVG
-# because a stylesheet can only draw an image from a file; it is written to
-# the cache, and without it a ticked box is still unmistakably filled.
-_CHECK_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
-    'viewBox="0 0 16 16"><path d="M3.2 8.4l3 3 6.6-7" fill="none" '
-    'stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" '
-    'stroke-linejoin="round"/></svg>')
-
-
-def _check_image() -> str:
-    return _cached_svg("check.svg", _CHECK_SVG)
-
-
-# The dropdown arrow. Styling a QComboBox's border takes Fusion's arrow away
-# with it, which left the dropdowns looking like text fields; drawn here in
-# each theme's text colour, from the cache like the tick.
-_ARROW_COLOURS = {"mattscreative": "#E6E0EE", "dark": "#e6e6e6", "light": "#1c1c1c"}
-
-
-def _arrow_rules(theme: str) -> str:
-    colour = _ARROW_COLOURS.get(theme, "#E6E0EE")
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" '
-           'viewBox="0 0 12 12"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" fill="none" '
-           f'stroke="{colour}" stroke-width="1.8" stroke-linecap="round" '
-           'stroke-linejoin="round"/></svg>')
-    image = _cached_svg(f"arrow-{theme}.svg", svg)
-    if not image:
-        return ""
-    return f'\nQComboBox::down-arrow {{ image: url("{image}"); width: 12px; height: 12px; }}\n'
 
 
 def _cached_svg(name: str, svg: str) -> str:
@@ -287,30 +216,48 @@ def _cached_svg(name: str, svg: str) -> str:
         return ""
 
 
-def _checkbox_rules() -> str:
-    image = _check_image()
+_CHECK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
+    'viewBox="0 0 16 16"><path d="M3.2 8.4l3 3 6.6-7" fill="none" '
+    'stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" '
+    'stroke-linejoin="round"/></svg>')
+
+
+def _checkbox_rules(c: dict[str, str]) -> str:
+    """A visible box in both AoLM themes, blue with a white tick when ticked.
+    Fusion otherwise draws an unticked box in the background color, so the
+    tick that arms Remove read as a sentence. The same box for the tick column
+    of a list, which a view draws itself."""
+    image = _cached_svg("check.svg", _CHECK_SVG)
     tick = f' image: url("{image}");' if image else ""
-    # The same box for the tick column of a list -- the removal list, Clean,
-    # Copy settings' drive letters -- which a view draws itself, not as a
-    # QCheckBox, and which was just as invisible.
     rules = []
     for widget in ("QCheckBox", "QTreeView", "QListView"):
         rules.append(f"""
 {widget}::indicator {{ width: 16px; height: 16px; border-radius: 3px;
-                       border: 2px solid rgb(150, 150, 165);
-                       background: transparent; }}
-{widget}::indicator:hover {{ border-color: rgb(200, 200, 215); }}
-{widget}::indicator:checked {{ background: #7C5CD6; border-color: #7C5CD6;{tick} }}
-{widget}::indicator:indeterminate {{ background: rgba(124, 92, 214, 0.45);
-                                     border-color: #7C5CD6; }}
-{widget}::indicator:disabled {{ border-color: rgba(140, 140, 140, 90); }}
-{widget}::indicator:checked:disabled {{ background: rgba(124, 92, 214, 0.4);
-                                        border-color: rgba(124, 92, 214, 0.4); }}""")
-    return "\nQCheckBox { spacing: 8px; }" + "".join(rules) + "\n"
+    border: 2px solid {c["dim"]}; background: {c["base"]}; }}
+{widget}::indicator:hover {{ border-color: {c["blue"]}; }}
+{widget}::indicator:checked {{ background: {c["blue_fill"]}; border-color: {c["blue_fill"]};{tick} }}
+{widget}::indicator:indeterminate {{ background: {c["blue"]}; border-color: {c["blue_fill"]}; }}
+{widget}::indicator:disabled {{ border-color: {c["faint"]}; }}
+{widget}::indicator:checked:disabled {{ background: {c["faint"]}; border-color: {c["faint"]}; }}""")
+    return "".join(rules) + "\n"
+
+
+def _arrow_rules(theme: str, c: dict[str, str]) -> str:
+    """The dropdown arrow: styling a QComboBox's border takes Fusion's away."""
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" '
+           'viewBox="0 0 12 12"><path d="M2.5 4.5l3.5 3.5 3.5-3.5" fill="none" '
+           f'stroke="{c["text"]}" stroke-width="1.8" stroke-linecap="round" '
+           'stroke-linejoin="round"/></svg>')
+    image = _cached_svg(f"arrow-{theme}.svg", svg)
+    if not image:
+        return ""
+    return f'\nQComboBox::down-arrow {{ image: url("{image}"); width: 12px; height: 12px; }}\n'
 
 
 def current_theme() -> str:
     theme = settings.get("theme", DEFAULT_THEME)
+    theme = LEGACY.get(theme, theme)
     return theme if theme in THEMES else DEFAULT_THEME
 
 
@@ -324,15 +271,68 @@ def next_theme(theme: str | None = None) -> str:
     return THEMES[(THEMES.index(theme) + 1) % len(THEMES)]
 
 
+def colors(theme: str | None = None) -> dict[str, str] | None:
+    """The theme's color table; None for System, which has none of its own."""
+    return PALETTES.get(theme or current_theme())
+
+
 def stylesheet(theme: str | None = None) -> str:
     theme = theme or current_theme()
     if theme not in _stylesheet_cache:
-        base = _installer_stylesheet(theme) or FALLBACK_STYLESHEET
-        _stylesheet_cache[theme] = (base + _SUPPLEMENT.get(theme, "") + _COMMON
-                                    + _checkbox_rules() + _arrow_rules(theme))
+        c = PALETTES.get(theme)
+        if c is None:
+            css = _SYSTEM
+        else:
+            css = (string.Template(_TEMPLATE).substitute(c)
+                   + _checkbox_rules(c) + _arrow_rules(theme, c))
+        _stylesheet_cache[theme] = css
     return _stylesheet_cache[theme]
+
+
+def palette(theme: str | None = None):
+    """The QPalette for an AoLM theme, so what the stylesheet does not reach
+    -- message boxes, native menus, Qt's own drawing -- matches it."""
+    from PyQt6.QtGui import QColor, QPalette
+    c = PALETTES[theme or current_theme()]
+    pal = QPalette()
+    role, group = QPalette.ColorRole, QPalette.ColorGroup
+    for r, key in ((role.Window, "bg"), (role.WindowText, "text"), (role.Base, "base"),
+                   (role.AlternateBase, "alt"), (role.Text, "text"), (role.Button, "raised"),
+                   (role.ButtonText, "text"), (role.ToolTipBase, "surface"),
+                   (role.ToolTipText, "text"), (role.PlaceholderText, "faint"),
+                   (role.Highlight, "blue_fill"), (role.Link, "blue_text"),
+                   (role.LinkVisited, "blue_text"), (role.Mid, "border"), (role.Dark, "border"),
+                   (role.Light, "raised_hover"), (role.Midlight, "raised")):
+        pal.setColor(r, QColor(c[key]))
+    pal.setColor(role.HighlightedText, QColor("#FFFFFF"))
+    pal.setColor(role.BrightText, QColor(c["gold"]))
+    for r in (role.WindowText, role.Text, role.ButtonText):
+        pal.setColor(group.Disabled, r, QColor(c["faint"]))
+    return pal
+
+
+def apply_app(app, theme: str | None = None) -> None:
+    """The whole application: style, palette and stylesheet. System puts back
+    the style and palette the desktop gave, recorded on the first call."""
+    from PyQt6.QtWidgets import QStyleFactory
+    theme = theme or current_theme()
+    if not _system_look:
+        _system_look["style"] = app.style().name()
+        _system_look["palette"] = app.palette()
+    if theme in PALETTES:
+        fusion = QStyleFactory.create("Fusion")
+        if fusion is not None:
+            app.setStyle(fusion)
+        app.setPalette(palette(theme))
+    else:
+        native = QStyleFactory.create(str(_system_look["style"]))
+        if native is not None:
+            app.setStyle(native)
+        app.setPalette(_system_look["palette"])
+    app.setStyleSheet(stylesheet(theme))
 
 
 def apply(widget, theme: str | None = None) -> None:
     widget.setStyleSheet(stylesheet(theme))
     widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+

@@ -53,14 +53,6 @@ def test_loading_starts_no_gui_and_no_threads():
 
 
 @needs_installer
-def test_all_three_themes_still_produce_a_stylesheet():
-    for theme in ui.THEMES:
-        css = ui.stylesheet(theme)
-        assert len(css) > 1000, f"{theme} produced {len(css)} characters"
-        assert "QPushButton" in css
-
-
-@needs_installer
 def test_the_widgets_resolve_to_classes():
     assert isinstance(ui.log_widget_class(), type)
     assert isinstance(ui.spinner_class(), type)
