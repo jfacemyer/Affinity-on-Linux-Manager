@@ -1,0 +1,159 @@
+"""The install engine: components that check themselves, and a runner.
+
+An install is a list of components (Wine, Windows components, Affinity, the
+loader...). Each one can say what state it is in and can bring itself to the
+right state. The runner asks each in turn and installs only what is not
+already there, so running an install again after a failure carries on where
+it stopped, and running it on a finished prefix repairs whatever is missing.
+
+There is no rollback. The manager always installs into a new prefix, so a
+failed install is a folder to delete, and the install the user works in is
+never touched.
+
+The same status() answers drive the prefix's state panel: what each component
+is, whether it is there, whether a newer one exists, and what to do about it.
+Nothing here touches the user interface or the network; components do their
+own work and report through the Context.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+
+class State(enum.Enum):
+    OK = "ok"                # present and current
+    OUTDATED = "outdated"    # present, a newer one is available
+    MISSING = "missing"      # not there yet
+    BROKEN = "broken"        # there, but not working (detail says how)
+    UNKNOWN = "unknown"      # cannot tell, e.g. the prefix is not readable
+
+    @property
+    def needs_install(self) -> bool:
+        """MISSING and BROKEN are what an install fixes. OUTDATED is left to
+        the user: updating is offered, never done behind his back."""
+        return self in (State.MISSING, State.BROKEN)
+
+
+@dataclass(frozen=True)
+class Status:
+    state: State
+    detail: str = ""                # one line: "Wine 11.22-r3"
+    available: str | None = None    # the newer version, when OUTDATED
+
+
+@dataclass
+class Context:
+    """What a component gets to work with."""
+    prefix: Path
+    options: dict[str, object] = field(default_factory=dict)
+    log: Callable[[str], None] = lambda _line: None
+    cancelled: Callable[[], bool] = lambda: False
+
+
+class Component(Protocol):
+    key: str                 # stable id: "wine", "affinity"
+    title: str               # what the user sees: "Wine"
+    summary: str             # the tooltip: one sentence
+    details: str             # the in-depth help, for those who want it
+    requires: tuple[str, ...]
+    needs_interaction: bool  # a Windows dialog will need a click
+
+    def status(self, ctx: Context) -> Status: ...
+    def install(self, ctx: Context) -> None: ...
+
+
+class InstallError(Exception):
+    """A component could not be installed. The message is for the user."""
+
+
+class Cancelled(Exception):
+    pass
+
+
+def ordered(components: Iterable[Component]) -> list[Component]:
+    """Components in an order that puts each after what it requires.
+
+    Stable: among components free to go, the given order is kept, so the list
+    a caller writes is the order the user sees unless a requirement says
+    otherwise."""
+    pending = list(components)
+    keys = {c.key for c in pending}
+    for c in pending:
+        unknown = [r for r in c.requires if r not in keys]
+        if unknown:
+            raise ValueError(f"{c.key} requires {', '.join(unknown)}, "
+                             "which is not in this install")
+    done: set[str] = set()
+    out: list[Component] = []
+    while pending:
+        for c in pending:
+            if all(r in done for r in c.requires):
+                out.append(c)
+                done.add(c.key)
+                pending.remove(c)
+                break
+        else:
+            raise ValueError("circular requirements: "
+                             + ", ".join(c.key for c in pending))
+    return out
+
+
+class Event(enum.Enum):
+    CHECKING = "checking"
+    SKIPPED = "skipped"      # already in the right state
+    INSTALLING = "installing"
+    INSTALLED = "installed"
+    FAILED = "failed"
+
+
+Listener = Callable[[Event, Component, Status | None, str], None]
+
+
+def survey(components: Sequence[Component], ctx: Context) -> list[tuple[Component, Status]]:
+    """Every component's status, for the prefix's state panel. A component
+    whose check itself fails is reported UNKNOWN rather than stopping the
+    survey: one unreadable piece must not hide the state of the rest."""
+    out = []
+    for c in ordered(components):
+        try:
+            out.append((c, c.status(ctx)))
+        except Exception as exc:  # noqa: BLE001 -- reported, not swallowed
+            out.append((c, Status(State.UNKNOWN, f"could not check: {exc}")))
+    return out
+
+
+def run(components: Sequence[Component], ctx: Context,
+        listener: Listener = lambda *_: None) -> None:
+    """Bring every component to an installed state, in requirement order.
+
+    A component already OK or OUTDATED is skipped. After installing, its
+    status is checked again: a component that says it installed but still
+    reports MISSING or BROKEN is a failure, not a success, because the next
+    step would build on it. Raises InstallError on the first failure and
+    Cancelled if ctx.cancelled() turns true between components."""
+    for c in ordered(components):
+        if ctx.cancelled():
+            raise Cancelled()
+        listener(Event.CHECKING, c, None, "")
+        before = c.status(ctx)
+        if not before.state.needs_install:
+            listener(Event.SKIPPED, c, before, "")
+            continue
+        listener(Event.INSTALLING, c, before, "")
+        try:
+            c.install(ctx)
+        except InstallError as exc:
+            listener(Event.FAILED, c, before, str(exc))
+            raise
+        after = c.status(ctx)
+        if after.state.needs_install:
+            message = (f"{c.title} still reports {after.state.value} after "
+                       f"installing" + (f": {after.detail}" if after.detail else ""))
+            listener(Event.FAILED, c, after, message)
+            raise InstallError(message)
+        listener(Event.INSTALLED, c, after, "")
