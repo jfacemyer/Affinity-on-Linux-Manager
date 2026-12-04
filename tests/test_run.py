@@ -9,7 +9,6 @@ import io
 import os
 import sys
 import tarfile
-import time
 from pathlib import Path
 
 import pytest
@@ -23,11 +22,11 @@ COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
 
 
-def tarball(commit=COMMIT_A, extra=None, missing=(), top="affinityonlinux"):
+def tarball(commit=COMMIT_A, extra=None, missing=(), top="affinity-on-linux-manager"):
     files = {
-        "AffinityManager/AffinityLinuxManager.py": b"# the manager\n",
-        "AffinityManager/affinity_manager/__init__.py": b"",
-        "AffinityScripts/AffinityLinuxInstaller.py": b"# the installer\n",
+        "AffinityLinuxManager.py": b"# the manager\n",
+        "affinity_manager/__init__.py": b"",
+        "run.py": b"# the launcher\n",
     }
     for name in missing:
         files.pop(name)
@@ -49,10 +48,15 @@ def tarball(commit=COMMIT_A, extra=None, missing=(), top="affinityonlinux"):
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    for name in ("AFFINITY_MANAGER_REPO", "AFFINITY_MANAGER_BRANCH",
+                 "AFFINITY_MANAGER_SOURCE", "AFFINITY_MANAGER_RELEASE",
+                 "AFFINITY_MANAGER_SELF_REPO", "AFFINITY_MANAGER_LAUNCHER"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(run, "check_environment", lambda: None)
     monkeypatch.setattr(run, "in_use", lambda path: False)
     calls = []
-    served = {"data": tarball()}
+    served = {"data": tarball(), "tag": "v1.0.0"}
 
     def download(url):
         calls.append(url)
@@ -60,65 +64,101 @@ def env(tmp_path, monkeypatch):
             raise served["data"]
         return served["data"]
 
+    def latest(repo_url, timeout=30):
+        calls.append(f"latest:{repo_url}")
+        if isinstance(served["tag"], Exception):
+            raise served["tag"]
+        return served["tag"]
+
     monkeypatch.setattr(run, "download", download)
+    monkeypatch.setattr(run, "latest_release", latest)
     started = []
     return type("Env", (), {
-        "root": run.cache_root(run.BRANCH), "calls": calls, "served": served,
-        "started": started,
+        "root": run.cache_root(None), "calls": calls, "served": served,
+        "started": started, "tmp": tmp_path,
         "go": staticmethod(lambda *args: run.main(list(args),
                                                   run=lambda exe, cmd: started.append(cmd))),
     })()
 
 
-def test_it_downloads_the_branch_and_starts_the_manager_from_it(env):
+def copy_of(command):
+    return Path(command[1]).parent
+
+
+def test_it_downloads_the_latest_release_and_starts_it(env):
     assert env.go("--some-flag") == 0
-    assert env.calls == [f"{run.REPO}/archive/{run.BRANCH}.tar.gz"]
+    assert env.calls == [f"latest:{run.REPO}", f"{run.REPO}/archive/v1.0.0.tar.gz"]
     command = env.started[0]
     assert command[0] == sys.executable
-    entry = Path(command[1])
-    assert entry.name == "AffinityLinuxManager.py" and entry.is_file()
-    assert entry.parents[1].name == COMMIT_A[:12]
-    # The installer is beside it, which is where the manager looks first.
-    assert (entry.parents[1] / "AffinityScripts" / "AffinityLinuxInstaller.py").is_file()
+    assert Path(command[1]).name == "AffinityLinuxManager.py"
+    assert copy_of(command).name == "v1.0.0"
     assert command[2:] == ["--some-flag"]
+    assert os.environ["AFFINITY_MANAGER_RELEASE"] == "v1.0.0"
 
 
-def test_the_same_commit_is_not_unpacked_twice(env):
+def test_a_release_already_here_is_not_downloaded_again(env):
     env.go()
-    first = Path(env.started[0][1])
-    marker = first.parent / "touched"
-    marker.write_text("x")
     env.go()
-    assert Path(env.started[1][1]) == first and marker.exists()
+    assert env.calls.count(f"{run.REPO}/archive/v1.0.0.tar.gz") == 1
+    assert copy_of(env.started[1]) == copy_of(env.started[0])
 
 
-def test_a_new_commit_gets_its_own_copy(env):
+def test_a_new_release_gets_its_own_copy(env):
     env.go()
-    env.served["data"] = tarball(COMMIT_B)
+    env.served["tag"] = "v1.1.0"
     env.go()
-    assert Path(env.started[1][1]).parents[1].name == COMMIT_B[:12]
-    assert len(run.copies(env.root)) == 2
+    assert copy_of(env.started[1]).name == "v1.1.0"
+    assert [p.name for p in run.copies(env.root)] == ["v1.1.0", "v1.0.0"]
+
+
+def test_the_newest_release_wins_by_version_not_by_date(env):
+    env.served["tag"] = "v1.10.0"
+    env.go()
+    env.served["tag"] = "v1.9.0"
+    env.go()                                    # unpacked later, but older
+    assert run.copies(env.root)[0].name == "v1.10.0"
+
+
+def test_cached_starts_without_touching_the_network(env):
+    env.go()
+    env.calls.clear()
+    assert env.go("--cached", "--x") == 0
+    assert env.calls == []
+    assert copy_of(env.started[1]).name == "v1.0.0"
+    assert env.started[1][2:] == ["--x"]
+
+
+def test_cached_with_nothing_cached_downloads(env):
+    assert env.go("--cached") == 0
+    assert copy_of(env.started[0]).name == "v1.0.0"
 
 
 def test_offline_starts_the_newest_copy_it_has(env):
     env.go()
-    env.served["data"] = OSError("Network is unreachable")
+    env.served["tag"] = OSError("Network is unreachable")
     assert env.go() == 0
-    assert Path(env.started[1][1]) == Path(env.started[0][1])
+    assert copy_of(env.started[1]) == copy_of(env.started[0])
 
 
 def test_offline_with_nothing_cached_refuses_and_says_why(env, capsys):
-    env.served["data"] = OSError("Network is unreachable")
+    env.served["tag"] = OSError("Network is unreachable")
     assert env.go() == 1
     assert env.started == []
     assert "no earlier copy" in capsys.readouterr().err
 
 
-def test_a_branch_without_the_manager_is_refused(env, capsys):
-    env.served["data"] = tarball(missing=["AffinityManager/AffinityLinuxManager.py"])
+def test_the_launcher_is_kept_outside_the_cache(env):
+    env.go()
+    kept = env.tmp / "data" / "AffinityOnLinux" / "manager" / "run.py"
+    assert kept.read_bytes() == b"# the launcher\n"
+    assert os.environ["AFFINITY_MANAGER_LAUNCHER"] == str(kept)
+
+
+def test_a_tarball_without_the_manager_is_refused(env, capsys):
+    env.served["data"] = tarball(missing=["AffinityLinuxManager.py"])
     assert env.go() == 1
     assert env.started == [] and run.copies(env.root) == []
-    assert "right branch" in capsys.readouterr().err
+    assert "Affinity on Linux Manager" in capsys.readouterr().err
 
 
 def test_an_interrupted_unpack_is_never_started(env, monkeypatch):
@@ -140,7 +180,7 @@ def test_an_interrupted_unpack_is_never_started(env, monkeypatch):
     assert not [p for p in env.root.iterdir() if ".partial-" in p.name]
 
 
-@pytest.mark.parametrize("name", ["affinityonlinux/../../escape.py",
+@pytest.mark.parametrize("name", ["affinity-on-linux-manager/../../escape.py",
                                   "/etc/passwd"])
 def test_a_path_escaping_the_cache_is_refused(env, name):
     info = tarfile.TarInfo(name)
@@ -153,25 +193,18 @@ def test_a_path_escaping_the_cache_is_refused(env, name):
 
 def test_a_link_in_the_tarball_is_refused(env):
     """The repository holds no links, so a tarball with one is not it."""
-    info = tarfile.TarInfo("affinityonlinux/AffinityManager/evil")
+    info = tarfile.TarInfo("affinity-on-linux-manager/evil")
     info.type = tarfile.SYMTYPE
     info.linkname = "/home"
     env.served["data"] = tarball(extra=[(info, None)])
     assert env.go() == 1 and env.started == []
 
 
-def test_without_a_commit_in_the_header_the_contents_name_the_copy(env):
-    env.served["data"] = tarball(commit=None)
-    env.go()
-    assert Path(env.started[0][1]).parents[1].name.startswith("sha256-")
-
-
 def test_old_copies_are_pruned_but_never_one_in_use(env, monkeypatch):
+    env.root.mkdir(parents=True)
     for i in range(5):
-        env.served["data"] = tarball(f"{i:x}" * 40)
-        env.go()
-        os.utime(Path(env.started[-1][1]).parents[1], (time.time() + i, time.time() + i))
-    oldest = sorted(run.copies(env.root), key=lambda p: p.stat().st_mtime)[0]
+        run.extract(tarball(), env.root / f"v1.{i}.0")
+    oldest = run.copies(env.root)[-1]
     monkeypatch.setattr(run, "in_use", lambda path: path == oldest)
     run.prune(env.root)
     left = run.copies(env.root)
@@ -179,12 +212,33 @@ def test_old_copies_are_pruned_but_never_one_in_use(env, monkeypatch):
     assert len(left) == run.KEEP + 1
 
 
-def test_the_branch_and_repository_can_be_overridden(env, monkeypatch):
-    monkeypatch.setenv("AFFINITY_MANAGER_REPO", "https://example.org/me/AffinityOnLinux/")
+def test_a_branch_runs_its_head_in_its_own_cache(env, monkeypatch):
+    monkeypatch.setenv("AFFINITY_MANAGER_REPO", "https://example.org/me/Manager/")
     monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "feature/x")
     env.go()
-    assert env.calls[-1] == "https://example.org/me/AffinityOnLinux/archive/feature/x.tar.gz"
+    assert env.calls == ["https://example.org/me/Manager/archive/feature/x.tar.gz"]
+    assert copy_of(env.started[0]).name == COMMIT_A[:12]
     assert run.cache_root("feature/x").name == "feature-x"
+    assert os.environ["AFFINITY_MANAGER_SOURCE"] == f"feature/x @ {COMMIT_A[:12]}"
+    assert "AFFINITY_MANAGER_RELEASE" not in os.environ
+
+
+def test_without_a_commit_in_the_header_the_contents_name_the_copy(env, monkeypatch):
+    monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "dev")
+    env.served["data"] = tarball(commit=None)
+    env.go()
+    assert copy_of(env.started[0]).name.startswith("sha256-")
+
+
+def test_the_manager_source_is_handed_on_under_its_own_name(env, monkeypatch):
+    """The installer reads AFFINITY_MANAGER_REPO/_BRANCH for its own files, so
+    the manager's repository must not reach it under those names."""
+    monkeypatch.setenv("AFFINITY_MANAGER_REPO", "https://git.example.org/o/r")
+    monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "staging")
+    env.go()
+    assert os.environ["AFFINITY_MANAGER_SELF_REPO"] == "https://git.example.org/o/r"
+    assert "AFFINITY_MANAGER_REPO" not in os.environ
+    assert "AFFINITY_MANAGER_BRANCH" not in os.environ
 
 
 def test_a_missing_pyqt6_stops_before_downloading(env, monkeypatch, capsys):
@@ -196,42 +250,21 @@ def test_a_missing_pyqt6_stops_before_downloading(env, monkeypatch, capsys):
     assert env.calls == [] and "pacman" in capsys.readouterr().err
 
 
-def test_the_url_in_the_docstring_is_the_one_the_code_uses():
-    """The docstring's curl line is what people copy. It must name this file
-    on the branch the code downloads."""
-    expected = run.raw_url(run.REPO, run.BRANCH, "AffinityManager/run.py")
-    assert expected in run.__doc__
+@pytest.mark.parametrize("tag,version", [("v1.3.0", (1, 3, 0)), ("2.0.10", (2, 0, 10)),
+                                         ("v1.3", None), ("nightly", None)])
+def test_release_tags_are_versions(tag, version):
+    assert run.version_of(tag) == version
 
 
-def test_the_manager_is_told_which_commit_it_is_running(env, monkeypatch):
-    """A tarball is not a git checkout; without this the manager could only
-    say 'shipped with this manager' about a build nobody could identify."""
-    monkeypatch.delenv("AFFINITY_MANAGER_SOURCE", raising=False)
-    env.go()
-    assert os.environ["AFFINITY_MANAGER_SOURCE"] == f"{run.BRANCH} @ {COMMIT_A[:12]}"
-    monkeypatch.delenv("AFFINITY_MANAGER_SOURCE")
+def test_release_api_urls_are_spelled_for_the_service():
+    assert run.latest_release_url("https://github.com/o/r") == \
+        "https://api.github.com/repos/o/r/releases/latest"
+    assert run.latest_release_url("https://git.example.org/o/r") == \
+        "https://git.example.org/api/v1/repos/o/r/releases/latest"
 
 
-def test_the_readme_gives_the_same_command():
-    """The README's curl line is the one people copy. If the repository or
-    branch moves, it must move with the code."""
-    readme = (ROOT / "README.md").read_text()
-    url = run.raw_url(run.REPO, run.BRANCH, "AffinityManager/run.py")
-    assert f"curl -sSL {url} | python3" in readme
-
-
-def test_raw_urls_are_spelled_for_the_service():
-    assert run.raw_url("https://github.com/o/r", "main", "a/b.py") == \
-        "https://github.com/o/r/raw/main/a/b.py"
-    assert run.raw_url("https://git.example.org/o/r", "dev", "a/b.py") == \
-        "https://git.example.org/o/r/raw/branch/dev/a/b.py"
-
-
-def test_the_source_used_is_passed_on(env, monkeypatch):
-    """The installer fetches its own files from wherever this run came from,
-    so a staging run must hand its repository and branch down."""
-    monkeypatch.setenv("AFFINITY_MANAGER_REPO", "https://git.example.org/o/r")
-    monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "staging")
-    env.go()
-    assert os.environ["AFFINITY_MANAGER_REPO"] == "https://git.example.org/o/r"
-    assert os.environ["AFFINITY_MANAGER_BRANCH"] == "staging"
+def test_the_docstring_and_readme_give_the_command_the_code_uses():
+    """The curl line is what people copy; it must name this file on main."""
+    url = run.raw_url(run.REPO, "main", "run.py")
+    assert url in run.__doc__
+    assert f"curl -sSL {url} | python3" in (ROOT / "README.md").read_text()

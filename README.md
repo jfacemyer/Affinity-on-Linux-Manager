@@ -13,22 +13,22 @@ Windows environment with Affinity in it. The manager calls them prefixes.
 ## Running it
 
 ```sh
-curl -sSL https://github.com/jfacemyer/Linux-Affinity-Manager/raw/main/AffinityManager/run.py | python3
+curl -sSL https://github.com/jfacemyer/Affinity-on-Linux-Manager/raw/main/run.py | python3
 ```
 
-That downloads the manager into `~/.cache/AffinityOnLinux/` and starts it. It
-fetches again on every run, so it is always current, and works offline from the
-last copy. It installs nothing on your system: no launcher, no package, no
-`sudo`. Deleting the cache folder is always safe.
+That downloads the latest release of the manager into
+`~/.cache/AffinityOnLinux/` and starts it. Run this way it always starts the
+latest release, and works offline from the last copy. It installs nothing on
+your system. Deleting the cache folder is always safe.
 
 It needs Python 3.10 or newer and PyQt6. If PyQt6 is missing it prints the
-command for your distribution; the installer can also install it for you.
+command for your distribution.
 
 From a clone instead:
 
 ```sh
-git clone https://github.com/jfacemyer/Linux-Affinity-Manager.git
-python3 Linux-Affinity-Manager/AffinityManager/AffinityLinuxManager.py
+git clone https://github.com/jfacemyer/Affinity-on-Linux-Manager.git
+python3 Affinity-on-Linux-Manager/AffinityLinuxManager.py
 ```
 
 ## What it does

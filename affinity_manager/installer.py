@@ -25,9 +25,20 @@ ENV_SCRIPT = "AFFINITY_INSTALLER_SCRIPT"
 # that work is upstream, a checkout sitting on main has an installer that will
 # ignore the prefix it is handed -- so which branch is in use is not a detail,
 # and is reported rather than assumed.
-PREFERRED_REMOTE = (os.environ.get("AFFINITY_MANAGER_REPO", "").strip().rstrip("/")
+#
+# The installer has its own source, separate from the manager's: the manager
+# lives in Affinity-on-Linux-Manager, the installer in the Affinity on Linux
+# repository. AFFINITY_INSTALLER_REPO / AFFINITY_INSTALLER_BRANCH override it.
+PREFERRED_REMOTE = (os.environ.get("AFFINITY_INSTALLER_REPO", "").strip().rstrip("/")
                     or "https://github.com/jfacemyer/Linux-Affinity-Manager") + ".git"
-PREFERRED_BRANCH = os.environ.get("AFFINITY_MANAGER_BRANCH", "").strip() or "main"
+PREFERRED_BRANCH = os.environ.get("AFFINITY_INSTALLER_BRANCH", "").strip() or "main"
+
+# The installer fetches its own files from AFFINITY_MANAGER_REPO/_BRANCH -- a
+# name from when both lived in one repository. Point those at the installer's
+# source, for the copy loaded in-process and for every child, so it never
+# fetches from the manager's repository. run.py has already consumed them.
+os.environ["AFFINITY_MANAGER_REPO"] = PREFERRED_REMOTE.removesuffix(".git")
+os.environ["AFFINITY_MANAGER_BRANCH"] = PREFERRED_BRANCH
 ENV_INSTALL_DIR = "AFFINITY_INSTALL_DIR"
 ENV_INSTALLER_FILE = "AFFINITY_INSTALLER_FILE"
 
