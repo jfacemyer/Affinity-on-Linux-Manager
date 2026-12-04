@@ -79,6 +79,7 @@ from affinity_manager import (
     removal,
     renaming,
     snapshots,
+    startcheck,
     oplock,
     prefixlog,
     prefixstate,
@@ -4347,6 +4348,8 @@ class ManagerWindow(QMainWindow):
         # is remembered with the rest of the layout.
         self.state_panel = StatePanel(self)
         self.state_panel.fix_requested.connect(self.fix_components)
+        self.state_panel.start_requested.connect(self.start_and_check)
+        self.state_panel.reports = registry.manager_dir() / "startchecks"
         self.state_split = QSplitter(Qt.Orientation.Vertical)
         self.state_split.setChildrenCollapsible(False)
         self.state_split.addWidget(self.tree)
@@ -5852,6 +5855,47 @@ class ManagerWindow(QMainWindow):
         title = (f"{chosen[0][0].name} removed" if len(chosen) == 1
                  else f"{len(chosen)} prefixes removed")
         QMessageBox.information(self, title, "\n".join(report[:60]))
+
+    def start_and_check(self):
+        """Start Affinity through the prefix's menu command, wait until it is
+        up, read what it really uses, save that with the date, and leave it
+        open (item 16). Refused while any Affinity runs, in any prefix."""
+        entry = self.selected_entry()
+        if not entry:
+            return
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        running = startcheck.affinity_anywhere()
+        if running:
+            QMessageBox.information(
+                self, "Close Affinity first",
+                "Affinity is already running. Start and check starts Affinity itself, and a "
+                "second Affinity can take the first down. Close it, then try again.")
+            return
+        try:
+            command, _ = defaultentry.launch_command(path)
+        except FileNotFoundError as exc:
+            QMessageBox.warning(self, "Cannot start Affinity", str(exc))
+            return
+
+        def work(progress):
+            return startcheck.run(path, command.run)
+
+        self._run_task(name, "Start and check", f"Starting Affinity in {name}", work,
+                       lambda report, error: self._start_checked(name, report, error))
+
+    def _start_checked(self, name, report, error):
+        if error:
+            prefixlog.write(name, f"Start and check: {error}")
+            QMessageBox.warning(self, "Start and check", error)
+            return
+        saved = startcheck.save(report, registry.manager_dir() / "startchecks")
+        problems = [f.what for f in report.findings if f.state == startcheck.PROBLEM]
+        prefixlog.write(name, f"Start and check: {report.outcome} "
+                        + (f"Problems: {', '.join(problems)}. " if problems else "")
+                        + f"Saved as {saved.name}")
+        self.state_panel.refresh()
+        box = QMessageBox.warning if report.worst == startcheck.PROBLEM else QMessageBox.information
+        box(self, f"Start and check: {name}", startcheck.summary(report))
 
     def fix_components(self, keys):
         """The state panel's Update / Install / Repair, and Update all.

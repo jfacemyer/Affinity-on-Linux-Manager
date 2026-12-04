@@ -12,6 +12,7 @@ manager yet shows its button switched off, saying so.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
@@ -61,12 +62,14 @@ class CheckThread(QThread):
 
 class StatePanel(QFrame):
     fix_requested = pyqtSignal(object)  # ty: ignore[missing-argument]  -- a list of keys, or None for all
+    start_requested = pyqtSignal()  # ty: ignore[missing-argument]  -- the stubs mark arguments required
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("statusCard")
         self._prefix: Path | None = None
         self._results: list = []
+        self.reports: Path | None = None      # where Start and check keeps its results
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
@@ -80,8 +83,10 @@ class StatePanel(QFrame):
         self.check_button.setToolTip("Read the prefix again. Changes nothing.")
         self.check_button.clicked.connect(self.refresh)
         self.start_button = QPushButton("Start and check…")
-        self.start_button.setToolTip(NOT_YET)
+        self.start_button.setToolTip("Start Affinity, see what it really uses (GPU, Vulkan, "
+                                     "vkd3d-proton, OpenCL, the loader), and leave it open.")
         self.start_button.setEnabled(False)
+        self.start_button.clicked.connect(self.start_requested.emit)
         self.update_all = QPushButton("Update all")
         self.update_all.setProperty("class", "primary")
         self.update_all.setToolTip("Install, repair or update everything listed that the manager can.")
@@ -135,6 +140,7 @@ class StatePanel(QFrame):
         self.summary.setText("Checking…")
         self.check_button.setEnabled(False)
         self.update_all.setEnabled(False)
+        self.start_button.setEnabled(False)
         thread = CheckThread(self._prefix)
         thread.done.connect(self._checked)
         _running.add(thread)
@@ -151,6 +157,24 @@ class StatePanel(QFrame):
             return
         self._results = results
         self._fill()
+
+    def last_start_check(self) -> str:
+        """"Last started and checked 2026-12-04 18:02: all OK", from the newest
+        saved result for this prefix, or ""."""
+        if self.reports is None or self._prefix is None:
+            return ""
+        saved = sorted(self.reports.glob(f"{self._prefix.name}-*.json"))
+        if not saved:
+            return ""
+        try:
+            data = json.loads(saved[-1].read_text())
+        except (OSError, ValueError):
+            return ""
+        states = {f.get("state") for f in data.get("findings", [])}
+        word = ("problems found" if "problem" in states else
+                "some things unknown" if "unknown" in states else "all OK")
+        when = str(data.get("started", "")).replace("T", " ")[:16]
+        return f"Last started and checked {when}: {word}"
 
     def restyle(self) -> None:
         """After a theme change: the state colors come from the theme."""
@@ -208,6 +232,11 @@ class StatePanel(QFrame):
         parts = [f"{ok} of {total} OK"]
         if problems:
             parts.append(f"{problems} to update or repair")
+        last = self.last_start_check()
+        if last:
+            parts.append(last)
         self.summary.setText(" · ".join(parts))
+        has_affinity = any(comp.key == "affinity" and st.state is State.OK for comp, st in self._results)
+        self.start_button.setEnabled(has_affinity)
         self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
         self.update_all.setEnabled(fixable > 0)
