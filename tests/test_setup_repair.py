@@ -298,3 +298,24 @@ def test_a_lost_link_in_an_old_installer_prefix_gets_the_old_name(wine_env):
     checks.fix(env.ctx, ["wine"])
     assert (env.prefix / "ElementalWarriorWine").resolve().name == "11.22-r3"
     assert not (env.prefix / "Affinity-on-Linux-Wine").exists()
+
+
+def test_an_own_copy_of_a_listed_build_is_offered_for_sharing(wine_env, tmp_path):
+    env = wine_env
+    own = tmp_path / "own" / "ElementalWarrior-wine-11.22"
+    (own / "bin").mkdir(parents=True)
+    (own / "bin" / "wine").write_bytes(b"#!wine 11.22-r3")
+    (own / "lib/wine/x86_64-unix").mkdir(parents=True)
+    (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"r3")
+    cat = env.ctx.options["catalog"]
+    object.__setattr__(cat.wine[0], "fingerprint", {"lib/wine/x86_64-unix/ntdll.so": sha(b"r3")})
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    (env.prefix / "ElementalWarriorWine").symlink_to(own)
+    comp = next(c for c in checks.components() if c.key == "wine")
+    st = comp.status(env.ctx)
+    assert st.state is State.OUTDATED and comp.action_label(st) == "Share"
+    checks.fix(env.ctx, ["wine"])
+    assert (env.prefix / "ElementalWarriorWine").resolve().name == "11.22-r3"
+    assert env.calls == []                      # the same build: no wineboot
+    assert (own / "bin" / "wine").exists()       # left for Clean
+    assert comp.status(env.ctx).state is State.OK

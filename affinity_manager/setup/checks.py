@@ -138,6 +138,14 @@ class Check:
     def install(self, ctx: Context) -> None:
         raise InstallError(f"Setting up {self.title} from the manager is not built yet.")
 
+    def action_label(self, status: Status) -> str | None:
+        """The panel button's word, when the state's own (Update, Install,
+        Repair) would mislead."""
+        return None
+
+
+SHARED = "shared"
+
 
 class WineCheck(Check):
     def status(self, ctx: Context) -> Status:
@@ -163,9 +171,19 @@ class WineCheck(Check):
         newer = cat.newer_revision(build)
         if newer:
             return Status(State.OUTDATED, f"Wine {build.id} ({where})", available=newer.id)
+        if not shared:
+            # The same build the store has: sharing it frees this copy (about
+            # 800 MB) and changes nothing about how Wine runs.
+            return Status(State.OUTDATED, f"Wine {build.id} (its own copy)",
+                          available=f"{build.id}, {SHARED}")
         rec = cat.recommended_wine()
         hint = "" if build.id == rec.id else f"; {rec.id} is recommended"
         return Status(State.OK, f"Wine {build.id} ({where}){hint}")
+
+    def action_label(self, status: Status) -> str | None:
+        if status.available and status.available.endswith(SHARED):
+            return "Share"
+        return None
 
     def _target(self, ctx: Context) -> catalog_mod.WineBuild:
         """The build an install or update moves this prefix to. A newer
@@ -194,6 +212,7 @@ class WineCheck(Check):
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
         build = self._target(ctx)
+        sharing = self.status(ctx).available == f"{build.id}, {SHARED}"
         ctx.log(f"Getting Wine {build.id}")
         unpacked = _piece_artifact(ctx, build)
         link = store.wine_link(ctx.prefix) or (ctx.prefix / new_link_name(ctx.prefix))
@@ -205,6 +224,11 @@ class WineCheck(Check):
         tmp.symlink_to(unpacked)
         tmp.replace(link)
         ctx.log(f"{link.name} now points to the shared Wine {build.id}")
+        if sharing:
+            # The very same build: nothing for wineboot to update. The old
+            # copy stays in the prefix until Clean offers it.
+            ctx.log("The prefix's own copy of this Wine is no longer used; Clean can remove it")
+            return
         update_prefix(ctx, unpacked)
 
 

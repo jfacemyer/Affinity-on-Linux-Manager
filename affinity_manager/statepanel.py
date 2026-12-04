@@ -189,13 +189,14 @@ class StatePanel(QFrame):
                 self.tree.addTopLevelItem(item)
                 if st.state in ACTIONS:
                     problems += 1
-                    button = QPushButton(ACTIONS[st.state])
+                    label = comp.action_label(st) or ACTIONS[st.state]
+                    button = QPushButton(label)
                     button.setStyleSheet("padding: 0 14px;")
                     button.setFixedHeight(26)
                     item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
                     if checks.fixable(comp):
                         fixable += 1
-                        button.setToolTip(f"{ACTIONS[st.state]} {comp.title}"
+                        button.setToolTip(f"{label} {comp.title}"
                                           + (f" to {st.available}" if st.available else ""))
                         button.clicked.connect(lambda _=False, k=comp.key: self.fix_requested.emit([k]))
                     else:

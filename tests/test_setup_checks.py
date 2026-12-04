@@ -154,7 +154,7 @@ def test_own_copy_is_identified_by_fingerprint(prefix, tmp_path):
     (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(NTDLL)
     (prefix / "Affinity-on-Linux-Wine").unlink()
     (prefix / "ElementalWarriorWine").symlink_to(own)
-    assert states(prefix)["wine"] == (State.OK, "Wine 11.22-r3 (its own copy)")
+    assert states(prefix)["wine"] == (State.OUTDATED, "Wine 11.22-r3 (its own copy)")
     (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"another build")
     state, detail = states(prefix)["wine"]
     assert state is State.OUTDATED and "does not list" in detail
