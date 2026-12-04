@@ -49,6 +49,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QSplitter,
     QStackedWidget,
     QProgressBar,
     QPushButton,
@@ -92,6 +93,7 @@ from affinity_manager import (
     uistate,
     maintenance,
 )
+from affinity_manager.statepanel import StatePanel
 
 
 class UpdateCheckThread(QThread):
@@ -3576,7 +3578,7 @@ class InstallAppImageDialog(SizedDialog):
 
 class ManagerWindow(QMainWindow):
     COLUMNS = ["Name", "Flags", "Affinity", "Wine", "Size", "State", "Path"]
-    DEFAULT_SIZE = (1080, 560)
+    DEFAULT_SIZE = (1080, 760)
 
     def __init__(self):
         super().__init__()
@@ -3980,6 +3982,7 @@ class ManagerWindow(QMainWindow):
     def apply_theme(self):
         ui.apply_app(QApplication.instance())
         ui.apply(self)
+        self.state_panel.restyle()
         # A dynamic-property selector is resolved when the widget is polished,
         # so a restyle after the fact needs the polish redone by hand.
         for button in self.findChildren(QPushButton):
@@ -4313,7 +4316,18 @@ class ManagerWindow(QMainWindow):
         self.tree.header().sectionResized.connect(self._columns_changed)
         self.tree.header().sectionMoved.connect(self._columns_moved)
         self.tree.itemSelectionChanged.connect(self._remember_selection)
-        middle_layout.addWidget(self.tree, 1)
+
+        # Under the list, the selected prefix's components and their state.
+        # A splitter, so the user decides how much of each to see; the split
+        # is remembered with the rest of the layout.
+        self.state_panel = StatePanel(self)
+        self.state_split = QSplitter(Qt.Orientation.Vertical)
+        self.state_split.setChildrenCollapsible(False)
+        self.state_split.addWidget(self.tree)
+        self.state_split.addWidget(self.state_panel)
+        self.state_split.setStretchFactor(0, 1)
+        self.state_split.setStretchFactor(1, 2)
+        middle_layout.addWidget(self.state_split, 1)
 
         # The action line: what is happening, and beside it how far along.
         # Determinate where there is something to count, indeterminate where
@@ -4776,6 +4790,9 @@ class ManagerWindow(QMainWindow):
             self._auto_sizing = True
             self.tree.header().restoreState(header)
             self._auto_sizing = False
+        split = uistate.get_bytes("state-split")
+        if split is not None:
+            self.state_split.restoreState(split)
 
     def _keep_on_screen(self):
         """A window last closed on a monitor that is gone would open where
@@ -4792,12 +4809,15 @@ class ManagerWindow(QMainWindow):
 
     def _save_layout(self):
         uistate.put_bytes("main-window", self.saveGeometry())
+        uistate.put_bytes("state-split", self.state_split.saveState())
 
     def reset_layout(self):
         """Settings' "Reset window layout": back to how a first start looks."""
         uistate.reset()
         self.showNormal()
         self.resize(*self.DEFAULT_SIZE)
+        third = self.state_split.height() // 3
+        self.state_split.setSizes([third, self.state_split.height() - third])
         header = self.tree.header()
         self._auto_sizing = True
         for logical in range(header.count()):
@@ -4967,6 +4987,10 @@ class ManagerWindow(QMainWindow):
             return
         entry = self.selected_entry()
         self._follow_selection(entry)
+        if entry is None:
+            self.state_panel.show_prefix(None, None)
+        elif self.state_panel._prefix != Path(entry["path"]):
+            self.state_panel.show_prefix(entry["name"], entry["path"])
         for b in (
             self.launch_button,
             self.installer_button,

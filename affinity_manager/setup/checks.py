@@ -97,6 +97,7 @@ class Check:
     details: str = ""
     requires: tuple[str, ...] = ()
     needs_interaction: bool = False
+    group: str = ""          # the heading it sits under in the panel
 
     def status(self, ctx: Context) -> Status:
         raise NotImplementedError
@@ -355,25 +356,36 @@ class OpenClCheck(Check):
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
 
 
+WINE_AND_WINDOWS = "Wine and Windows"
+AFFINITY = "Affinity"
+ADD_ONS = "Affinity on Linux add-ons"
+GROUPS = (WINE_AND_WINDOWS, AFFINITY, ADD_ONS)
+
+
 def components() -> list[Check]:
-    """Everything the instant check looks at, in the order the panel shows it."""
+    """Everything the instant check looks at, in install order, which is the
+    order the panel shows it."""
+    W, A, X = WINE_AND_WINDOWS, AFFINITY, ADD_ONS
     return [
-        WineCheck("wine", "Wine", "The Wine build this prefix runs on."),
-        DotNetCheck("dotnet48", ".NET Framework 4.8", "Affinity 3 is a .NET 4.8 application."),
-        VcRuntimeCheck("vcrun2022", "Visual C++ runtime", "Microsoft's C++ runtime, for Affinity's native code."),
-        FontsCheck("fonts", "Core fonts", "Tahoma, Arial and the other fonts Affinity's interface uses."),
-        WindowsVersionCheck("winver", "Windows version", "The Windows version Wine reports to Affinity."),
-        RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL."),
-        DpiCheck("dpi", "Interface size", "How large Affinity draws its interface."),
+        WineCheck("wine", "Wine", "The Wine build this prefix runs on.", group=W),
+        DotNetCheck("dotnet48", ".NET Framework 4.8", "Affinity 3 is a .NET 4.8 application.", group=W),
+        VcRuntimeCheck("vcrun2022", "Visual C++ runtime",
+                       "Microsoft's C++ runtime, for Affinity's native code.", group=W),
+        FontsCheck("fonts", "Core fonts", "Tahoma, Arial and the other fonts Affinity's interface uses.",
+                   group=W),
+        WindowsVersionCheck("winver", "Windows version", "The Windows version Wine reports to Affinity.",
+                            group=W),
+        RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.", group=W),
+        DpiCheck("dpi", "Interface size", "How large Affinity draws its interface.", group=W),
         WinMetadataCheck("winmetadata", "WinRT metadata",
-                         "What lets a running Affinity receive documents and the Canva sign-in."),
-        AffinityCheck("affinity", "Affinity", "Affinity itself."),
-        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window."),
+                         "What lets a running Affinity receive documents and the Canva sign-in.", group=W),
+        AffinityCheck("affinity", "Affinity", "Affinity itself.", group=A),
+        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", group=A),
         Vkd3dCheck("vkd3d-proton", "vkd3d-proton", "Affinity's Direct3D 12 drawing, on Vulkan.",
-                   requires=("affinity",)),
+                   requires=("affinity",), group=X),
         LoaderCheck("loader", "Affinity on Linux loader", "Fixes to Affinity's own code, applied as it starts.",
-                    requires=("affinity",)),
+                    requires=("affinity",), group=X),
         LauncherCheck("launcher", "Launcher", "Opens documents from the file manager and completes the sign-in.",
-                      requires=("affinity",)),
-        OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters."),
+                      requires=("affinity",), group=X),
+        OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters.", group=X),
     ]
