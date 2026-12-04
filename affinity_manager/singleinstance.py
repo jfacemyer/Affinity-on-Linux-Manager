@@ -120,7 +120,9 @@ def check(version: str) -> Conflict:
     existing = read_lock()
     if existing:
         pid = int(existing["pid"])
-        if _alive(pid) and "python" in _cmdline(pid).lower():
+        # Our own pid is not a conflict: "Update and restart" execs the new
+        # release in place, so the process that wrote the lock is this one.
+        if pid != os.getpid() and _alive(pid) and "python" in _cmdline(pid).lower():
             other = existing.get("version")
             if other == version:
                 return Conflict(

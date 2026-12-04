@@ -35,14 +35,20 @@ def test_nothing_running_is_clear(manager_dir, monkeypatch):
 
 def test_same_version_already_running_is_refused(manager_dir, monkeypatch):
     write_lock(manager_dir, os.getpid(), "1.0")     # our own pid: certainly alive
+    # A live python process that is not this one: the test process, seen as
+    # if from another manager.
+    monkeypatch.setattr(si.os, "getpid", lambda: 1)
     c = si.check("1.0")
     assert c.action == si.REFUSE and not c.may_start
-    assert str(os.getpid()) in c.detail
+    assert str(c.pid) in c.detail
 
 
 def test_a_different_version_only_warns(manager_dir, monkeypatch):
     """Refusing would make a half-upgraded machine unusable."""
     write_lock(manager_dir, os.getpid(), "0.9")
+    # A live python process that is not this one: the test process, seen as
+    # if from another manager.
+    monkeypatch.setattr(si.os, "getpid", lambda: 1)
     c = si.check("1.0")
     assert c.action == si.WARN and c.may_start
     assert "0.9" in c.detail and "1.0" in c.detail
@@ -99,3 +105,10 @@ def test_installer_scan_cannot_match_this_process(manager_dir):
     """It scans command lines, so it must exclude itself -- the same
     self-matching trap that afprocs.sh had."""
     assert all(pid != os.getpid() for pid, _ in si.find_standalone_installer())
+
+
+def test_our_own_pid_is_not_a_conflict(manager_dir):
+    """Update and restart execs the new release in place, so the lock it
+    finds was written by this very process."""
+    write_lock(manager_dir, os.getpid(), "0.9")
+    assert si.check("1.0").action == si.CLEAR

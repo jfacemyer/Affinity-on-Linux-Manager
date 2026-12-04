@@ -1,0 +1,113 @@
+"""Is there a newer release of the manager, and moving to it.
+
+run.py tells the manager which release it is (AFFINITY_MANAGER_RELEASE) and
+where the kept launcher is (AFFINITY_MANAGER_LAUNCHER). A manager started any
+other way -- from a clone, or from a branch for testing -- has no release, and
+is never offered an update: there is nothing sensible to compare it with.
+
+The check is one small request with a short timeout, made off the UI thread
+by the caller. Any failure is silence. Being offline is normal, and a manager
+that complains about it at every start would be worse than one that never
+checks.
+
+Updating is never done without being asked. "Update and restart" runs the
+kept launcher without --cached, which downloads the latest release and starts
+it in place of this process.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import settings
+
+TIMEOUT = 5                      # seconds; a slow answer is no answer
+SKIP_KEY = "skipped_manager_release"
+DEFAULT_REPO = "https://github.com/jfacemyer/Affinity-on-Linux-Manager"
+
+_TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+
+
+def version_of(tag: str) -> tuple[int, int, int] | None:
+    m = _TAG.fullmatch((tag or "").strip())
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+@dataclass(frozen=True)
+class Release:
+    tag: str
+    notes: str          # the release's own text, Markdown
+    url: str            # its page, for "What's new" in a browser
+
+
+def current() -> str | None:
+    """The release this manager is, or None if it was not started as one."""
+    tag = os.environ.get("AFFINITY_MANAGER_RELEASE", "").strip()
+    return tag if version_of(tag) else None
+
+
+def launcher() -> Path | None:
+    raw = os.environ.get("AFFINITY_MANAGER_LAUNCHER", "").strip()
+    path = Path(raw) if raw else None
+    return path if path is not None and path.is_file() else None
+
+
+def repo() -> str:
+    return (os.environ.get("AFFINITY_MANAGER_SELF_REPO", "").strip().rstrip("/")
+            or DEFAULT_REPO)
+
+
+def api_url(repo_url: str) -> str:
+    if repo_url.startswith("https://github.com/"):
+        return ("https://api.github.com/repos/"
+                + repo_url.removeprefix("https://github.com/") + "/releases/latest")
+    host, _, owner_name = repo_url.partition("://")[2].partition("/")
+    return f"https://{host}/api/v1/repos/{owner_name}/releases/latest"
+
+
+def fetch_latest(repo_url: str | None = None, timeout: float = TIMEOUT) -> Release | None:
+    """The latest release, or None for any failure at all."""
+    request = urllib.request.Request(api_url(repo_url or repo()),
+                                     headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.load(response)
+    except (OSError, ValueError):
+        return None
+    tag = str(data.get("tag_name", ""))
+    if version_of(tag) is None:
+        return None
+    return Release(tag=tag, notes=str(data.get("body") or ""),
+                   url=str(data.get("html_url") or ""))
+
+
+def worth_offering(latest: Release | None, running: str | None = None) -> bool:
+    """Offer it if it is newer than what runs and the user has not skipped it."""
+    running = current() if running is None else running
+    if latest is None or running is None:
+        return False
+    new, old = version_of(latest.tag), version_of(running)
+    if new is None or old is None or new <= old:
+        return False
+    return settings.get(SKIP_KEY) != latest.tag
+
+
+def skip(release: Release) -> None:
+    """Not this one. A later release is offered again."""
+    settings.set(SKIP_KEY, release.tag)
+
+
+def restart_command(argv: list[str] | None = None) -> list[str] | None:
+    """The command that downloads the latest release and starts it, or None
+    when there is no kept launcher to run."""
+    path = launcher()
+    if path is None:
+        return None
+    args = [a for a in (sys.argv[1:] if argv is None else argv) if a != "--cached"]
+    return [sys.executable, str(path), *args]

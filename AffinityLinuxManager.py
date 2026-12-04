@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import html
+import os
 import re
 import shutil
 import sys
@@ -83,11 +84,24 @@ from affinity_manager import (
     probe,
     release,
     renderer,
+    selfupdate,
     singleinstance,
     registry,
     ui,
     maintenance,
 )
+
+
+class UpdateCheckThread(QThread):
+    """Ask once, off the UI thread, whether a newer release exists. Any
+    failure is silence: selfupdate.fetch_latest returns None for it."""
+
+    found = pyqtSignal(object)
+
+    def run(self):
+        latest = selfupdate.fetch_latest()
+        if selfupdate.worth_offering(latest):
+            self.found.emit(latest)
 
 
 class ProbeThread(QThread):
@@ -3519,6 +3533,85 @@ class ManagerWindow(QMainWindow):
         # the list behind them already shows what they name.
         QTimer.singleShot(0, self._report_interrupted)
         QTimer.singleShot(0, self._first_run)
+        # The manager's own update check. Only a release started by run.py
+        # has something to compare with; anything else skips it at once.
+        self._update = None
+        self._restart_pending = False
+        self._update_thread = None
+        if selfupdate.current() is not None:
+            QTimer.singleShot(0, self._start_update_check)
+        self._lock_timer.timeout.connect(self._restart_if_free)
+
+    # ── the manager's own updates ────────────────────────────────────────────
+
+    def _start_update_check(self):
+        self._update_thread = UpdateCheckThread()
+        self._update_thread.found.connect(self._offer_update)
+        self._update_thread.start()
+
+    def _offer_update(self, release):
+        self._update = release
+        self.update_label.setText(
+            f"Version {release.tag.lstrip('v')} of the manager is available "
+            f"(this is {selfupdate.current().lstrip('v')}).")
+        self.update_now.setEnabled(selfupdate.restart_command() is not None)
+        self.update_bar.show()
+
+    def _show_whats_new(self):
+        release = self._update
+        if release is None:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(f"What's new in {release.tag.lstrip('v')}")
+        box.setTextFormat(Qt.TextFormat.MarkdownText)
+        box.setText(release.notes.strip() or "This release has no notes.")
+        page = box.addButton("Open the release page", QMessageBox.ButtonRole.ActionRole) \
+            if release.url else None
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if page is not None and box.clickedButton() is page:
+            QDesktopServices.openUrl(QUrl(release.url))
+
+    def _update_later(self):
+        """Asked again at the next start."""
+        self.update_bar.hide()
+
+    def _skip_update(self):
+        if self._update is not None:
+            selfupdate.skip(self._update)
+        self.update_bar.hide()
+
+    def _update_and_restart(self):
+        """Never in the middle of an operation: an install or a backup cut
+        off by a restart is exactly the damage the lock is there to stop."""
+        if self.lock.held() is not None:
+            self._restart_pending = True
+            self.update_now.setEnabled(False)
+            self.update_label.setText(
+                "The manager will update and restart when the current operation finishes.")
+            return
+        self._restart()
+
+    def _restart_if_free(self):
+        if self._restart_pending and self.lock.held() is None:
+            self._restart_pending = False
+            self._restart()
+
+    def _restart(self):
+        command = selfupdate.restart_command()
+        if command is None:
+            return
+        self.update_label.setText("Downloading the new version…")
+        QApplication.processEvents()
+        # The new release takes this process over, pid and all; the lock is
+        # given up first so nothing is left claiming to be the old version.
+        singleinstance.release()
+        try:
+            os.execv(command[0], command)
+        except OSError as exc:
+            singleinstance.acquire(__version__)
+            self.update_label.setText(f"Could not restart into the new version: {exc}")
+            self.update_now.setEnabled(True)
 
     # ── the first run ────────────────────────────────────────────────────────
 
@@ -3906,6 +3999,34 @@ class ManagerWindow(QMainWindow):
         top_layout.addWidget(self.theme_button)
 
         main_layout.addWidget(top_bar)
+
+        # ── a newer release of the manager, when there is one ────────────────
+        self.update_bar = QFrame()
+        self.update_bar.setObjectName("updateBar")
+        update_layout = QHBoxLayout(self.update_bar)
+        update_layout.setContentsMargins(20, 6, 20, 6)
+        self.update_label = QLabel()
+        update_layout.addWidget(self.update_label, 1)
+        whats_new = QPushButton("What's new")
+        whats_new.setToolTip("This release's notes")
+        whats_new.clicked.connect(self._show_whats_new)
+        self.update_now = self._primary(QPushButton("Update and restart"))
+        self.update_now.setStyleSheet("padding: 4px 16px;")
+        self.update_now.setToolTip(
+            "Download the new version and restart the manager into it. "
+            "Your prefixes and settings are not touched.")
+        self.update_now.clicked.connect(self._update_and_restart)
+        later = QPushButton("Later")
+        later.setToolTip("Hide this until the manager is next started")
+        later.clicked.connect(self._update_later)
+        skip = QPushButton("Skip this version")
+        skip.setToolTip("Do not offer this version again; a later one will be offered")
+        skip.clicked.connect(self._skip_update)
+        for button in (whats_new, self.update_now, later, skip):
+            button.setMinimumHeight(28)
+            update_layout.addWidget(button)
+        self.update_bar.hide()
+        main_layout.addWidget(self.update_bar)
 
         # ── content: cards on the left, the prefixes in the middle ───────────
         content = QWidget()
