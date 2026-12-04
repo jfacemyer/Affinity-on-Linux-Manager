@@ -329,7 +329,7 @@ class DotNetCheck(Check):
         was_right = winver.status(ctx).state is State.OK
         _winetricks(ctx, "dotnet48")
         if was_right and winver.status(ctx).state is not State.OK:
-            winerun.wine_program(ctx, "winecfg", "-v", "win11")
+            winver.install(ctx)
             ctx.log("Set the Windows version back to Windows 11 after .NET")
 
 
@@ -421,6 +421,16 @@ class FontsCheck(Check):
             ctx.log(note)
 
 
+WIN11_KEYS = (r"Software\\Microsoft\\Windows NT\\CurrentVersion",
+              r"Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion")
+WIN11_CONTROL_KEY = r"System\\ControlSet001\\Control\\Windows"
+WIN11_VALUES = {
+    "CSDVersion": '""', "CurrentBuild": '"22000"', "CurrentBuildNumber": '"22000"',
+    "CurrentMajorVersionNumber": "dword:0000000a", "CurrentMinorVersionNumber": "dword:00000000",
+    "CurrentVersion": '"6.3"', "ProductName": '"Microsoft Windows 11"', "UBR": "dword:0000024c",
+}
+
+
 class WindowsVersionCheck(Check):
     def status(self, ctx: Context) -> Status:
         values = _reg(ctx.prefix, "system.reg", r"Software\\Microsoft\\Windows NT\\CurrentVersion")
@@ -433,8 +443,19 @@ class WindowsVersionCheck(Check):
         return Status(State.BROKEN, f"{product}; Affinity is tested on Windows 11")
 
     def install(self, ctx: Context) -> None:
+        """Written straight into system.reg with Wine stopped (decision 13):
+        exactly what `winecfg -v win11` changes on Wine 11.22, measured from a
+        Windows 10 prefix and from the Windows 7 one dotnet48 leaves."""
         require_quiet(ctx.prefix)
-        winerun.wine_program(ctx, "winecfg", "-v", "win11")
+        reg = ctx.prefix / "system.reg"
+        if not reg.is_file():
+            raise InstallError("The prefix has no system.reg yet; set up Wine first.")
+        for key in WIN11_KEYS:
+            if not regfile.read_values(reg, key):
+                raise InstallError(f"system.reg has no {key} key; set up Wine first.")
+        for key in WIN11_KEYS:
+            regfile.set_values(reg, key, {f'"{n}"': f'"{n}"={v}' for n, v in WIN11_VALUES.items()})
+        regfile.set_values(reg, WIN11_CONTROL_KEY, {'"CSDVersion"': '"CSDVersion"=dword:00000000'})
         ctx.log("Set the Windows version to Windows 11")
 
 

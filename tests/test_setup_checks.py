@@ -77,6 +77,9 @@ def build_prefix(root: Path) -> Path:
         r"Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full": {"Release": "dword:00080eb1"},
         r"Software\\Microsoft\\Windows NT\\CurrentVersion": {"ProductName": '"Microsoft Windows 11"',
                                                              "CurrentBuild": '"22000"'},
+        r"Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion": {
+            "ProductName": '"Microsoft Windows 11"', "CurrentBuild": '"22000"'},
+        r"System\\ControlSet001\\Control\\Windows": {"CSDVersion": "dword:00000000"},
     }))
     (p / "user.reg").write_text(reg({
         r"Control Panel\\Desktop": {"LogPixels": "dword:000000c0"},

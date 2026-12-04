@@ -205,17 +205,10 @@ def test_dotnet_runs_the_pinned_winetricks_without_force(env):
                           .replace('"CurrentBuild"="22000"', '"CurrentBuild"="7601"'))
 
     wine = FakeWine(effect=dotnet)
-
-    def run(argv, **kw):
-        if argv[1:] == ["winecfg", "-v", "win11"]:
-            sysreg.write_text(sysreg.read_text().replace('"Microsoft Windows 7"', '"Microsoft Windows 11"')
-                              .replace('"CurrentBuild"="7601"', '"CurrentBuild"="22000"'))
-        return wine(argv, **kw)
-
-    env.ctx.options["run"] = run
+    env.ctx.options["run"] = wine
     checks.fix(env.ctx, ["dotnet48"])
     assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "dotnet48"]]
-    assert any(a[1:] == ["winecfg", "-v", "win11"] for a in wine.argv)
+    assert not any("winecfg" in a for a in wine.argv)       # written, not run
     assert state(env, "winver") is State.OK
     assert '"winemenubuilder.exe"=""' in (env.prefix / "user.reg").read_text()
     assert state(env, "dotnet48") is State.OK
@@ -410,3 +403,24 @@ def test_webview2_without_its_windows_7_setting_is_repaired_without_wine(env):
     checks.fix(env.ctx, ["webview2"])
     assert '"Version"="win7"' in reg.read_text() and wine.argv == []
     assert state(env, "webview2") is State.OK
+
+
+def test_windows_11_is_written_as_winecfg_writes_it(env):
+    """The values `winecfg -v win11` changes, measured on Wine 11.22 from the
+    Windows 7 that dotnet48 leaves; both views of the key and the service pack."""
+    sysreg = env.prefix / "system.reg"
+    sysreg.write_text(sysreg.read_text().replace('"Microsoft Windows 11"', '"Microsoft Windows 7"')
+                      .replace('"CurrentBuild"="22000"', '"CurrentBuild"="7601"')
+                      .replace('"CSDVersion"=dword:00000000', '"CSDVersion"=dword:00000100'))
+    assert state(env, "winver") is State.BROKEN
+    env.ctx.options["run"] = FakeWine()
+    checks.fix(env.ctx, ["winver"])
+    assert state(env, "winver") is State.OK
+    from affinity_manager import regfile
+    for key in checks.WIN11_KEYS:
+        values = {n: e.rstrip("\n") for n, e in regfile.read_values(sysreg, key).items()}
+        assert values['"CurrentVersion"'] == '"CurrentVersion"="6.3"'
+        assert values['"CurrentMajorVersionNumber"'] == '"CurrentMajorVersionNumber"=dword:0000000a'
+        assert values['"UBR"'] == '"UBR"=dword:0000024c'
+    control = regfile.read_values(sysreg, checks.WIN11_CONTROL_KEY)
+    assert control['"CSDVersion"'].rstrip("\n") == '"CSDVersion"=dword:00000000'
