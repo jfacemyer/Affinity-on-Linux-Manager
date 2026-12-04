@@ -84,6 +84,7 @@ from affinity_manager import (
     probe,
     release,
     renderer,
+    selfentry,
     selfupdate,
     singleinstance,
     registry,
@@ -3053,6 +3054,15 @@ class SettingsDialog(SizedDialog):
         self.theme.setCurrentIndex(ui.THEMES.index(self._original_theme))
         form.addRow("Theme", self.theme)
 
+        self.menu_entry = QCheckBox("Show the manager in the application menu")
+        self.menu_entry.setChecked(selfentry.exists())
+        self.menu_entry.setEnabled(selfentry.exists() or selfupdate.launcher() is not None)
+        self.menu_entry.setToolTip(
+            "The menu entry opens the manager at once from the copy already "
+            "downloaded, then offers any newer version. Available when the "
+            "manager was started with its curl command.")
+        form.addRow("", self.menu_entry)
+
         note = QLabel(
             f"Prefixes are created as subdirectories of the base directory, "
             f"alongside a '{registry.MANAGER_SUBDIR}' subdirectory holding this "
@@ -3131,6 +3141,16 @@ class SettingsDialog(SizedDialog):
         chosen_backups = self.backup_location.text().strip()
         if chosen_backups and Path(chosen_backups).expanduser() != self._original_backups:
             backups.set_default_location(chosen_backups)
+
+        if self.menu_entry.isChecked() != selfentry.exists():
+            try:
+                if self.menu_entry.isChecked():
+                    selfentry.write()
+                else:
+                    selfentry.remove()
+            except (OSError, RuntimeError) as e:
+                QMessageBox.warning(self, "Menu entry", str(e))
+                return
 
         theme = self.theme.currentData()
         if theme != self._original_theme:
@@ -3540,9 +3560,29 @@ class ManagerWindow(QMainWindow):
         self._update_thread = None
         if selfupdate.current() is not None:
             QTimer.singleShot(0, self._start_update_check)
+        QTimer.singleShot(0, self._offer_menu_entry)
         self._lock_timer.timeout.connect(self._restart_if_free)
 
     # ── the manager's own updates ────────────────────────────────────────────
+
+    def _offer_menu_entry(self):
+        """Once. Either answer is remembered; Settings can change it later."""
+        if not selfentry.should_offer():
+            return
+        selfentry.mark_offered()
+        answer = QMessageBox.question(
+            self, "Add the manager to your menu?",
+            "Add Affinity on Linux Manager to your application menu?\n\n"
+            "It will open at once from the copy already downloaded, and offer "
+            "newer versions when there are any. You can remove it in Settings.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            selfentry.write()
+        except (OSError, RuntimeError) as e:
+            QMessageBox.warning(self, "Menu entry", str(e))
+            return
+        self.status.setText("Added Affinity on Linux Manager to the application menu.")
 
     def _start_update_check(self):
         self._update_thread = UpdateCheckThread()
