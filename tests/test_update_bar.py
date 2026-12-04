@@ -39,6 +39,7 @@ def win(monkeypatch):
     w = types.SimpleNamespace(lock=Lock(), update_label=Label(), update_now=Label(),
                               update_bar=Label(), _restart_pending=False,
                               _update=selfupdate.Release("v1.1.0", "", ""),
+                              _save_layout=lambda: None,
                               execs=execs, released=released)
     for name in ("_update_and_restart", "_restart_if_free", "_restart",
                  "_skip_update", "_update_later"):

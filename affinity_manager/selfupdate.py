@@ -115,6 +115,7 @@ def restart_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ if environ is None else environ)
     env["AFFINITY_MANAGER_REPO"] = repo()
     env.pop("AFFINITY_MANAGER_BRANCH", None)
+    env.pop("AFFINITY_MANAGER_FROM_URL", None)
     return env
 
 

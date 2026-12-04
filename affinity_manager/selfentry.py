@@ -1,4 +1,8 @@
-"""A menu entry for the manager itself. Opt-in, offered once.
+"""A menu entry for the manager itself. Opt-in.
+
+Offered the first time a release starts, and after that whenever it is
+started by pasting the curl line again while there is no entry. Opened from
+the menu or restarted after an update, it never asks.
 
 It runs the launcher kept in ~/.local/share with --cached, so the
 manager opens at once from the copy already downloaded and then checks for a
@@ -9,6 +13,7 @@ development checkout would break the day that checkout moves.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -34,10 +39,17 @@ def is_ours(p: Path) -> bool:
         return False
 
 
+def from_url() -> bool:
+    """Started by pasting the curl line (the launcher says so)."""
+    return os.environ.get("AFFINITY_MANAGER_FROM_URL") == "1"
+
+
 def should_offer() -> bool:
-    """Once, to a release with a kept launcher, and not if it is already there."""
-    return (selfupdate.launcher() is not None and not exists()
-            and not settings.get(OFFERED_KEY))
+    """To a release with a kept launcher and no entry: the first time, and
+    again each time it is started from the URL."""
+    if selfupdate.launcher() is None or exists():
+        return False
+    return from_url() or not settings.get(OFFERED_KEY)
 
 
 def mark_offered() -> None:

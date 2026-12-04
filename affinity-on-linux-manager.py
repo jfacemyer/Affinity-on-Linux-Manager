@@ -365,6 +365,12 @@ def keep_launcher(copy: Path) -> Path | None:
     return target
 
 
+def from_url() -> bool:
+    """True when this file was piped into python3, not run from a file."""
+    here = globals().get("__file__")
+    return not here or not Path(here).is_file()
+
+
 def main(argv=None, run=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     cached = "--cached" in argv
@@ -403,6 +409,14 @@ def main(argv=None, run=None) -> int:
     os.environ.pop("AFFINITY_MANAGER_BRANCH", None)
     if launcher is not None:
         os.environ["AFFINITY_MANAGER_LAUNCHER"] = str(launcher)
+    # Started by pasting the curl line, rather than from the kept copy (the
+    # menu entry, or "Update and restart"): the manager offers a menu entry
+    # then, every time there is none, since that is how someone who said no
+    # once and keeps pasting the line shows he wants one after all.
+    if from_url():
+        os.environ["AFFINITY_MANAGER_FROM_URL"] = "1"
+    else:
+        os.environ.pop("AFFINITY_MANAGER_FROM_URL", None)
     # exec, not a child process: the manager then IS this process, so closing
     # it ends everything and its single-instance check sees one manager.
     (run or os.execv)(sys.executable, command)

@@ -271,3 +271,16 @@ def test_the_docstring_and_readme_give_the_command_the_code_uses():
     url = run.raw_url(run.REPO, "main", "affinity-on-linux-manager.py")
     assert f"curl -fsSL {url} | python3" in run.__doc__
     assert f"curl -fsSL {url} | python3" in (ROOT / "README.md").read_text()
+
+
+def test_piped_from_the_url_it_says_so(env, monkeypatch):
+    monkeypatch.setattr(run, "from_url", lambda: True)
+    env.go()
+    assert os.environ["AFFINITY_MANAGER_FROM_URL"] == "1"
+    monkeypatch.setattr(run, "from_url", lambda: False)
+    env.go("--cached")
+    assert "AFFINITY_MANAGER_FROM_URL" not in os.environ
+
+
+def test_run_from_its_file_it_is_not_from_the_url():
+    assert not run.from_url()

@@ -19,6 +19,7 @@ def env(tmp_path, monkeypatch):
     launcher.write_text("# launcher")
     monkeypatch.setenv("AFFINITY_MANAGER_LAUNCHER", str(launcher))
     monkeypatch.delenv("AFFINITY_MANAGER_SELF_REPO", raising=False)
+    monkeypatch.delenv("AFFINITY_MANAGER_FROM_URL", raising=False)
     return launcher
 
 
@@ -63,3 +64,18 @@ def test_an_entry_from_another_source_keeps_checking_there(env, monkeypatch):
     text = selfentry.write().read_text()
     assert (f"Exec=env AFFINITY_MANAGER_REPO=https://git.example.org/o/m "
             f"{sys.executable} {env} --cached") in text
+
+
+def test_started_from_the_url_it_asks_again(env, monkeypatch):
+    selfentry.mark_offered()
+    monkeypatch.setenv("AFFINITY_MANAGER_FROM_URL", "1")
+    assert selfentry.should_offer()
+    selfentry.write()
+    assert not selfentry.should_offer()     # not once it is there
+
+
+def test_from_the_menu_it_asks_only_the_first_time(env, monkeypatch):
+    monkeypatch.delenv("AFFINITY_MANAGER_FROM_URL", raising=False)
+    assert selfentry.should_offer()
+    selfentry.mark_offered()
+    assert not selfentry.should_offer()

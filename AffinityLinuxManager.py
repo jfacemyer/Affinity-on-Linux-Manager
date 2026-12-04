@@ -89,6 +89,7 @@ from affinity_manager import (
     singleinstance,
     registry,
     ui,
+    uistate,
     maintenance,
 )
 
@@ -216,6 +217,28 @@ class SizedDialog(QDialog):
         if not getattr(self, "_fitted", False):
             self._fitted = True
             fit_to_contents(self, min_width=self.FIT_MIN_WIDTH)
+            # A size the user dragged it to last time wins over the fitted
+            # one, made to fit the screen it opens on now.
+            saved = uistate.dialog_size(type(self).__name__)
+            screen = self.screen() or QApplication.primaryScreen()
+            if saved and screen:
+                avail = screen.availableGeometry()
+                self.resize(*uistate.clamp(*saved, avail.width(), avail.height()))
+            self._placed_size = self.size()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Spontaneous means the window system did it: the user dragging an
+        # edge. The first configure after showing is spontaneous too, but
+        # arrives at the size already set, so it is not mistaken for a choice.
+        placed = getattr(self, "_placed_size", None)
+        if event.spontaneous() and placed is not None and event.size() != placed:
+            self._user_sized = True
+
+    def hideEvent(self, event):
+        if getattr(self, "_user_sized", False):
+            uistate.put_dialog_size(type(self).__name__, self.width(), self.height())
+        super().hideEvent(event)
 
 
 SPONSOR_TEXT = """
@@ -1123,9 +1146,11 @@ class CarrySettingsDialog(SizedDialog):
         source = self.chosen_source()
         if source is None:
             chosen = QFileDialog.getExistingDirectory(
-                self, "Prefix or Settings folder to copy from", str(Path.home()))
+                self, "Prefix or Settings folder to copy from",
+                uistate.start_dir("copy-settings-from", Path.home()))
             if not chosen:
                 return
+            uistate.remember_dir("copy-settings-from", chosen)
             source = prefsseed.resolve_source(chosen)
             if source is None:
                 QMessageBox.warning(
@@ -1940,10 +1965,11 @@ class NewPrefixDialog(SizedDialog):
         chosen, _ = QFileDialog.getOpenFileName(
             self,
             "Affinity installer",
-            str(Path.home()),
+            uistate.start_dir("affinity-installer", Path.home()),
             "Installers (*.exe);;All files (*)",
         )
         if chosen:
+            uistate.remember_dir("affinity-installer", chosen)
             self.installer_file.setText(chosen)
 
     def _accept(self):
@@ -2577,7 +2603,12 @@ class BackupDialog(SizedDialog):
             layout.addWidget(note)
             if level == backups.LEVEL_PROGRAM and not probe.has_affinity(self.prefix):
                 radio.setEnabled(False)
-        self.levels.buttons()[0].setChecked(True)
+        # The level last used, if this prefix allows it; else the first.
+        # Harmless to remember: every level is a real backup, and the dialog
+        # shows the size of each before anything is written.
+        remembered = [b for b in self.levels.buttons()
+                      if b.property("level") == uistate.get("backup-level") and b.isEnabled()]
+        (remembered or self.levels.buttons())[0].setChecked(True)
         layout.addSpacing(6)
 
         self.where_label = QLabel("")
@@ -2635,6 +2666,7 @@ class BackupDialog(SizedDialog):
         return button.property("level") if button else backups.LEVEL_FULL
 
     def _level_changed(self):
+        uistate.put("backup-level", self.level())
         self.size = self.sizes[self.level()]
         full = self.level() == backups.LEVEL_FULL
         self.host.setEnabled(full)
@@ -2658,9 +2690,11 @@ class BackupDialog(SizedDialog):
 
     def _choose(self):
         chosen = QFileDialog.getExistingDirectory(
-            self, "Where should the backup go?", str(Path.home()))
+            self, "Where should the backup go?",
+            uistate.start_dir("backup-to", Path.home()))
         if not chosen:
             return
+        uistate.remember_dir("backup-to", chosen)
         radio = self._add_location(
             backups.describe_location(chosen, self.prefix, "chosen now"))
         radio.setChecked(True)
@@ -3063,6 +3097,15 @@ class SettingsDialog(SizedDialog):
             "manager was started with its curl command.")
         form.addRow("", self.menu_entry)
 
+        self.reset_layout = QPushButton("Reset window layout")
+        self.reset_layout.setObjectName("actionButton")
+        self.reset_layout.setToolTip(
+            "Forget the window's size and position, the column widths, the "
+            "sizes of dialogs, the selected prefix and the folders file "
+            "choosers open in. Nothing else is changed.")
+        self.reset_layout.clicked.connect(self._reset_layout)
+        form.addRow("Layout", self.reset_layout)
+
         note = QLabel(
             f"Prefixes are created as subdirectories of the base directory, "
             f"alongside a '{registry.MANAGER_SUBDIR}' subdirectory holding this "
@@ -3157,6 +3200,15 @@ class SettingsDialog(SizedDialog):
             ui.set_theme(theme)
             self.theme_changed = True
         self.accept()
+
+    def _reset_layout(self):
+        reset = getattr(self.parent(), "reset_layout", None)
+        if reset is not None:
+            reset()
+        uistate.reset()
+        self._user_sized = False          # or this dialog saves its own size back
+        self.reset_layout.setText("Window layout reset")
+        self.reset_layout.setEnabled(False)
 
     def _pick_backups(self):
         chosen = QFileDialog.getExistingDirectory(
@@ -3287,11 +3339,12 @@ class AppImageDialog(SizedDialog):
 
     def _upgrade(self):
         found = appimagerun.candidates()
-        start = str(found[0]) if found else str(Path.home())
+        start = str(found[0]) if found else uistate.start_dir("appimage", Path.home())
         chosen, _ = QFileDialog.getOpenFileName(
             self, "The newer AppImage", start, "AppImages (*.AppImage *.appimage);;All files (*)")
         if not chosen:
             return
+        uistate.remember_dir("appimage", chosen)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             status = appimagerun.status(chosen, self.path)
@@ -3383,12 +3436,13 @@ class AppImageDialog(SizedDialog):
 
     def _locate(self):
         found = appimagerun.candidates()
-        start = str(found[0]) if found else str(Path.home())
+        start = str(found[0]) if found else uistate.start_dir("appimage", Path.home())
         chosen, _ = QFileDialog.getOpenFileName(
             self, "The AppImage that runs this install", start,
             "AppImages (*.AppImage *.appimage);;All files (*)")
         if not chosen:
             return
+        uistate.remember_dir("appimage", chosen)
         appimage.remember_image(self.path, chosen)
         self._done("Located", [f"{self.entry['name']} now runs from {chosen}."], None)
 
@@ -3476,9 +3530,11 @@ class InstallAppImageDialog(SizedDialog):
 
     def _browse_image(self):
         chosen, _ = QFileDialog.getOpenFileName(
-            self, "An Affinity AppImage", self.image.text() or str(Path.home()),
+            self, "An Affinity AppImage",
+            self.image.text() or uistate.start_dir("appimage", Path.home()),
             "AppImages (*.AppImage *.appimage);;All files (*)")
         if chosen:
+            uistate.remember_dir("appimage", chosen)
             self.image.setText(chosen)
             self._update()
 
@@ -3520,6 +3576,7 @@ class InstallAppImageDialog(SizedDialog):
 
 class ManagerWindow(QMainWindow):
     COLUMNS = ["Name", "Flags", "Affinity", "Wine", "Size", "State", "Path"]
+    DEFAULT_SIZE = (1080, 560)
 
     def __init__(self):
         super().__init__()
@@ -3539,9 +3596,10 @@ class ManagerWindow(QMainWindow):
         # the update bar and the release pages talk about.
         running = (selfupdate.current() or "").lstrip("v") or __version__
         self.setWindowTitle(f"Affinity on Linux Manager {running}")
-        self.resize(1080, 560)
+        self.resize(*self.DEFAULT_SIZE)
         ui.apply(self)
         self._build()
+        self._restore_layout()
         self._ensure_manager_dir()
         self.refresh()
         # The watchdog. Every release ought to be explicit and in this file it
@@ -3648,6 +3706,8 @@ class ManagerWindow(QMainWindow):
         QApplication.processEvents()
         # The new release takes this process over, pid and all; the lock is
         # given up first so nothing is left claiming to be the old version.
+        # exec skips closeEvent, so the layout is saved here.
+        self._save_layout()
         singleinstance.release()
         try:
             os.execve(command[0], command, selfupdate.restart_env())
@@ -4243,6 +4303,15 @@ class ManagerWindow(QMainWindow):
         self.tree.header().setSectionResizeMode(
             len(self.COLUMNS) - 1, QHeaderView.ResizeMode.Stretch
         )
+        # Columns the user widened or moved are remembered; until then they
+        # fit their contents on every refresh. _auto_sizing tells the two
+        # kinds of resize apart, since Qt reports both through one signal.
+        self._auto_sizing = False
+        self._repopulating = False
+        self._first_fill = True
+        self.tree.header().sectionResized.connect(self._columns_changed)
+        self.tree.header().sectionMoved.connect(self._columns_moved)
+        self.tree.itemSelectionChanged.connect(self._remember_selection)
         middle_layout.addWidget(self.tree, 1)
 
         # The action line: what is happening, and beside it how far along.
@@ -4694,6 +4763,77 @@ class ManagerWindow(QMainWindow):
 
     # ── listing ──────────────────────────────────────────────────────────────
 
+    # ── the layout, remembered ──────────────────────────────────────────────
+
+    def _restore_layout(self):
+        geometry = uistate.get_bytes("main-window")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+            self._keep_on_screen()
+        header = uistate.get_bytes("prefix-columns")
+        if header is not None:
+            self._auto_sizing = True
+            self.tree.header().restoreState(header)
+            self._auto_sizing = False
+
+    def _keep_on_screen(self):
+        """A window last closed on a monitor that is gone would open where
+        nobody can see it. Qt brings most such windows back by itself; this
+        catches the rest."""
+        frame = self.frameGeometry()
+        if any(s.availableGeometry().intersects(frame) for s in QApplication.screens()):
+            return
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(self.width(), avail.width()), min(self.height(), avail.height()))
+            self.move(avail.center() - self.rect().center())
+
+    def _save_layout(self):
+        uistate.put_bytes("main-window", self.saveGeometry())
+
+    def reset_layout(self):
+        """Settings' "Reset window layout": back to how a first start looks."""
+        uistate.reset()
+        self.showNormal()
+        self.resize(*self.DEFAULT_SIZE)
+        header = self.tree.header()
+        self._auto_sizing = True
+        for logical in range(header.count()):
+            header.moveSection(header.visualIndex(logical), logical)
+        self._auto_sizing = False
+        self._fit_columns()
+
+    def _fit_columns(self):
+        if uistate.get("prefix-columns"):
+            return
+        self._auto_sizing = True
+        for i in range(len(self.COLUMNS) - 1):
+            self.tree.resizeColumnToContents(i)
+        self._auto_sizing = False
+
+    def _columns_changed(self, logical, *_):
+        # The last column stretches with the window, so its width is not a
+        # choice anyone made.
+        if self._auto_sizing or logical == len(self.COLUMNS) - 1:
+            return
+        uistate.put_bytes("prefix-columns", self.tree.header().saveState())
+
+    def _columns_moved(self, *_):
+        if not self._auto_sizing:
+            uistate.put_bytes("prefix-columns", self.tree.header().saveState())
+
+    def _remember_selection(self):
+        if self._repopulating:
+            return
+        entry = self.selected_entry()
+        if entry is not None:
+            uistate.put("selected-prefix", entry["name"])
+
+    def closeEvent(self, event):
+        self._save_layout()
+        super().closeEvent(event)
+
     def refresh(self):
         self._check_installer()
         self.base_label.setText(
@@ -4701,7 +4841,16 @@ class ManagerWindow(QMainWindow):
             f"(metadata in {registry.MANAGER_SUBDIR}/)"
         )
         self.reg.load()
+        # The selection survives a refresh. On the first one it is the prefix
+        # that was selected when the manager last closed.
+        keep = {item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()}
+        if self._first_fill:
+            self._first_fill = False
+            saved = uistate.get("selected-prefix")
+            keep = {saved} if isinstance(saved, str) else set()
+        self._repopulating = True
         self.tree.clear()
+        self._repopulating = False
         if not self.reg.entries:
             self.status.setText(
                 "Nothing managed yet. 'New prefix' creates one under the base "
@@ -4729,8 +4878,9 @@ class ManagerWindow(QMainWindow):
             )
             item.setData(0, Qt.ItemDataRole.UserRole, entry["name"])
             self.tree.addTopLevelItem(item)
-        for i in range(len(self.COLUMNS) - 1):
-            self.tree.resizeColumnToContents(i)
+            if entry["name"] in keep:
+                item.setSelected(True)
+        self._fit_columns()
 
         self.refresh_button.setEnabled(False)
         self.probe_thread = ProbeThread(self.reg.entries)
@@ -4762,8 +4912,7 @@ class ManagerWindow(QMainWindow):
             item.setText(4, probe.human_size(info["size"]) if info["exists"] else "—")
             item.setData(4, Qt.ItemDataRole.UserRole, info)
             self._show_condition(item, info)
-        for i in range(len(self.COLUMNS) - 1):
-            self.tree.resizeColumnToContents(i)
+        self._fit_columns()
         self._selection_changed()
 
     def _show_condition(self, item, info):
@@ -4982,10 +5131,12 @@ class ManagerWindow(QMainWindow):
 
     def adopt(self):
         chosen = QFileDialog.getExistingDirectory(
-            self, "Existing Affinity prefix", str(Path.home())
+            self, "Existing Affinity prefix",
+            uistate.start_dir("adopt-prefix", Path.home())
         )
         if not chosen:
             return
+        uistate.remember_dir("adopt-prefix", chosen)
         if not probe.is_prefix(chosen):
             reply = QMessageBox.question(
                 self,
