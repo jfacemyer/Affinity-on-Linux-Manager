@@ -188,3 +188,113 @@ def test_set_values_replaces_and_adds(tmp_path):
     assert '"d3d12core"' in values
     assert regfile.read_values(reg, "Next") == {'"x"': '"x"="y"\n'}
     assert regfile.set_values(reg, key, {'"d3d12"': '"d3d12"="native,builtin"'}) == []
+
+
+# ── Wine ─────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def wine_env(env, tmp_path):
+    """Two revisions of 11.22 in the catalog, as real (tiny) archives, and a
+    wineboot that does what the real one does to WinMetadata."""
+    served = {}
+
+    def build(ident, rev, recommended):
+        data = tar_of("w", {"bin/wine": b"#!wine " + ident.encode(), "bin/wineserver": b"#!ws"})
+        url = f"https://e.org/{ident}.tar.xz"
+        served[url] = data
+        return {"id": ident, "version": "11.22", "revision": rev, "recommended": recommended,
+                "url": url, "sha256": sha(data), "size": len(data), "top": "w"}
+
+    old = env.ctx.options["catalog"]
+    cat = catalog.parse({"schema": 1, "wine": [build("11.22-r3", 3, True), build("11.22-r2", 2, False)],
+                         "pieces": {}})
+    object.__setattr__(cat, "pieces", old.pieces)
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[1:] == ["wineboot", "-u"]:
+            (env.prefix / "drive_c/windows/system32/WinMetadata/windows.foundation.winmd").write_bytes(b"w")
+
+    inner = env.ctx.options["fetch"]
+
+    def fetch(url, dest, progress, total):
+        if url in served:
+            Path(dest).write_bytes(served[url])
+        else:
+            inner(url, dest, progress, total)
+
+    env.ctx.options.update(catalog=cat, run=run, fetch=fetch)
+    env.calls = calls
+    env.store_wine = tmp_path / "base" / "Store" / "wine"
+    return env
+
+
+def test_a_missing_wine_link_is_made_to_the_shared_build(wine_env):
+    env = wine_env
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    checks.fix(env.ctx, ["wine"])
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    assert link.resolve() == (env.store_wine / "11.22-r3").resolve()
+    assert [a[1:] for a in env.calls] == [["wineboot", "-u"], ["-w"]]
+    winmd = env.prefix / "drive_c/windows/system32/WinMetadata"
+    assert (winmd / ".wine-shadowed/windows.foundation.winmd").exists()
+    assert state(env, "winmetadata") is State.OK
+
+
+def test_an_older_revision_is_updated_in_place(wine_env, tmp_path):
+    env = wine_env
+    r2 = env.store_wine / "11.22-r2"
+    (r2 / "bin").mkdir(parents=True)
+    (r2 / "bin" / "wine").write_text("#!")
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.symlink_to(r2)
+    assert state(env, "wine") is State.OUTDATED
+    checks.fix(env.ctx, ["wine"])
+    assert link.resolve().name == "11.22-r3" and state(env, "wine") is State.OK
+
+
+def test_the_old_link_name_is_kept(wine_env, tmp_path):
+    env = wine_env
+    own = tmp_path / "own" / "ElementalWarrior-wine-11.22"
+    (own / "bin").mkdir(parents=True)
+    (own / "bin" / "wine").write_text("#!")
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    (env.prefix / "ElementalWarriorWine").symlink_to(own)
+    checks.fix(env.ctx, ["wine"])                      # an unlisted 11.22: same version, in place
+    assert (env.prefix / "ElementalWarriorWine").resolve().name == "11.22-r3"
+    assert not (env.prefix / "Affinity-on-Linux-Wine").exists()
+    assert (own / "bin" / "wine").exists()            # the old copy is left for Clean
+
+
+def test_a_different_wine_version_is_left_to_clone(wine_env, tmp_path):
+    env = wine_env
+    own = tmp_path / "own" / "ElementalWarrior-wine-10.10"
+    (own / "bin").mkdir(parents=True)
+    (own / "bin" / "wine").write_text("#!")
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.symlink_to(own)
+    with pytest.raises(InstallError, match="Clone"):
+        checks.fix(env.ctx, ["wine"])
+    assert link.resolve() == own.resolve() and env.calls == []
+
+
+def test_a_wine_folder_in_place_of_the_link_is_left_alone(wine_env):
+    env = wine_env
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.mkdir()                                       # no bin/wine: MISSING-ish, but a real folder
+    with pytest.raises(InstallError, match="not a link"):
+        checks.fix(env.ctx, ["wine"])
+    assert link.is_dir() and not link.is_symlink()
+
+
+def test_a_lost_link_in_an_old_installer_prefix_gets_the_old_name(wine_env):
+    env = wine_env
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    (env.prefix / "ElementalWarrior-wine-11.22" / "bin").mkdir(parents=True)
+    checks.fix(env.ctx, ["wine"])
+    assert (env.prefix / "ElementalWarriorWine").resolve().name == "11.22-r3"
+    assert not (env.prefix / "Affinity-on-Linux-Wine").exists()

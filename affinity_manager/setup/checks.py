@@ -22,8 +22,10 @@ What the states mean here:
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,14 +105,8 @@ def require_quiet(prefix: Path) -> None:
 def _piece(ctx: Context, kind: str) -> Path:
     """A pinned piece, unpacked in the store (downloaded the first time)."""
     art = _cat(ctx)[kind]
-    fetch = ctx.options.get("fetch")
     ctx.log(f"Getting {art.file_name} ({art.version})")
-    try:
-        if callable(fetch):
-            return store.unpack(art, fetch=fetch, base=_base(ctx))
-        return store.unpack(art, base=_base(ctx))
-    except store.StoreError as exc:
-        raise InstallError(str(exc)) from exc
+    return _piece_artifact(ctx, art)
 
 
 def _place(source: Path, dest: Path) -> None:
@@ -170,6 +166,104 @@ class WineCheck(Check):
         rec = cat.recommended_wine()
         hint = "" if build.id == rec.id else f"; {rec.id} is recommended"
         return Status(State.OK, f"Wine {build.id} ({where}){hint}")
+
+    def _target(self, ctx: Context) -> catalog_mod.WineBuild:
+        """The build an install or update moves this prefix to. A newer
+        revision of the same Wine version is an in-place update; a different
+        version is not done here (Clone with the new Wine instead, so the old
+        install stays to go back to)."""
+        cat = _cat(ctx)
+        link = store.wine_link(ctx.prefix)
+        rec = cat.recommended_wine()
+        if link is None or not (link.resolve() / "bin" / "wine").is_file():
+            return rec
+        target = link.resolve()
+        build_id = store.linked_build(ctx.prefix, _base(ctx))
+        build = cat.wine_by_id(build_id) if build_id else cat.identify_wine(lambda rel: _sha(target / rel))
+        if build is not None:
+            return cat.newer_revision(build) or build
+        m = re.search(r"(\d+\.\d+)", target.name)
+        version = m[1] if m else ""
+        same = [w for w in cat.wine if w.version == version]
+        if same:
+            return max(same, key=lambda w: w.revision)
+        raise InstallError(f"This prefix runs Wine {version or target.name}; moving it to Wine "
+                           f"{rec.version} is a version change. Clone the prefix with the new "
+                           "Wine instead, so this one stays as it is to go back to.")
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        build = self._target(ctx)
+        ctx.log(f"Getting Wine {build.id}")
+        unpacked = _piece_artifact(ctx, build)
+        link = store.wine_link(ctx.prefix) or (ctx.prefix / new_link_name(ctx.prefix))
+        if link.exists() and not link.is_symlink():
+            raise InstallError(f"{link.name} in this prefix is a folder, not a link; "
+                               "leaving it alone.")
+        tmp = link.with_name(link.name + ".aolm-new")
+        tmp.unlink(missing_ok=True)
+        tmp.symlink_to(unpacked)
+        tmp.replace(link)
+        ctx.log(f"{link.name} now points to the shared Wine {build.id}")
+        update_prefix(ctx, unpacked)
+
+
+def new_link_name(prefix: Path) -> str:
+    """The name for a Wine link a prefix has lost. A prefix the old installer
+    made (it holds an ElementalWarrior-wine-* folder) gets the old name back,
+    because its menu entries and launchers run <prefix>/ElementalWarriorWine;
+    any other gets the new one."""
+    if any(Path(prefix).glob("ElementalWarrior-wine-*")):
+        return store.WINE_LINKS[1]
+    return store.WINE_LINKS[0]
+
+
+def _piece_artifact(ctx: Context, art) -> Path:
+    fetch = ctx.options.get("fetch")
+    try:
+        if callable(fetch):
+            return store.unpack(art, fetch=fetch, base=_base(ctx))
+        return store.unpack(art, base=_base(ctx))
+    except store.StoreError as exc:
+        raise InstallError(str(exc)) from exc
+
+
+WINEBOOT_TIMEOUT = 600
+
+
+def wine_env(prefix: Path) -> dict[str, str]:
+    env = dict(os.environ)
+    env.update(WINEPREFIX=str(prefix), WINEDEBUG="-all",
+               # No host menu entries or file types from Wine's own menu builder.
+               WINEDLLOVERRIDES="winemenubuilder.exe=d")
+    return env
+
+
+def update_prefix(ctx: Context, wine_dir: Path) -> None:
+    """wineboot -u under the new Wine, then wait for its wineserver to exit,
+    so the registry is on disk before anything reads it. Doing this here
+    rather than leaving it to Affinity's next start means the files wineboot
+    restores (Wine's shadowing .winmd files) are moved aside now, not found
+    broken later."""
+    run = ctx.options.get("run")
+    runner = run if callable(run) else subprocess.run
+    env = wine_env(ctx.prefix)
+    ctx.log("Updating the prefix for this Wine (wineboot)")
+    try:
+        runner([str(wine_dir / "bin" / "wine"), "wineboot", "-u"], env=env,
+               timeout=WINEBOOT_TIMEOUT, check=True, capture_output=True)
+        runner([str(wine_dir / "bin" / "wineserver"), "-w"], env=env,
+               timeout=WINEBOOT_TIMEOUT, check=False, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise InstallError(f"wineboot did not finish: {exc}") from exc
+    folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
+    if (folder / "Windows.winmd").is_file():
+        moved = shadowing_winmds(folder)
+        if moved:
+            (folder / ".wine-shadowed").mkdir(exist_ok=True)
+            for name in moved:
+                (folder / name).replace(folder / ".wine-shadowed" / name)
+            ctx.log(f"Moved aside the {len(moved)} winmd files wineboot put back")
 
 
 class DotNetCheck(Check):
