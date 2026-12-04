@@ -93,6 +93,8 @@ from affinity_manager import (
     uistate,
     maintenance,
 )
+from affinity_manager.setup import checks as setup_checks
+from affinity_manager.setup import engine as setup_engine
 from affinity_manager.statepanel import StatePanel
 
 
@@ -4321,6 +4323,7 @@ class ManagerWindow(QMainWindow):
         # A splitter, so the user decides how much of each to see; the split
         # is remembered with the rest of the layout.
         self.state_panel = StatePanel(self)
+        self.state_panel.fix_requested.connect(self.fix_components)
         self.state_split = QSplitter(Qt.Orientation.Vertical)
         self.state_split.setChildrenCollapsible(False)
         self.state_split.addWidget(self.tree)
@@ -5826,6 +5829,53 @@ class ManagerWindow(QMainWindow):
         title = (f"{chosen[0][0].name} removed" if len(chosen) == 1
                  else f"{len(chosen)} prefixes removed")
         QMessageBox.information(self, title, "\n".join(report[:60]))
+
+    def fix_components(self, keys):
+        """The state panel's Update / Install / Repair, and Update all.
+
+        checks.fix does the work and refuses by itself while anything runs,
+        but asking first gives a sentence instead of an error. Pieces come
+        from the shared store under the base folder, downloaded once and
+        verified against the catalog."""
+        entry = self.selected_entry()
+        if not entry:
+            return
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        activity = liveness.scan(path)
+        if activity.state != liveness.QUIET:
+            QMessageBox.information(
+                self, "Close it first",
+                f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
+                "leftovers), then try again.")
+            return
+        notes: list[str] = []
+
+        def work(progress):
+            ctx = setup_engine.Context(prefix=path, log=notes.append,
+                                       options={"base": registry.base_dir()})
+            try:
+                return setup_checks.fix(ctx, keys)
+            except setup_engine.InstallError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+        what = "Update all" if keys is None else "Update " + ", ".join(keys)
+        self._run_task(name, what, f"Updating {name}", work,
+                       lambda done, error: self._components_fixed(name, notes, done, error))
+
+    def _components_fixed(self, name, notes, done, error):
+        prefixlog.write(name, "State panel: " + ("; ".join(notes) or "nothing to do")
+                        + (f"; stopped: {error}" if error else ""))
+        self.state_panel.refresh()
+        if error:
+            QMessageBox.warning(self, "Not finished",
+                                f"{error}\n\n" + ("Done before it stopped:\n" + "\n".join(notes)
+                                                  if notes else "Nothing was changed."))
+            return
+        if done:
+            QMessageBox.information(
+                self, "Done",
+                "\n".join(f"{c.title}: {b.state.value} → {a.state.value}" for c, b, a in done)
+                + "\n\nStart Affinity again to use the changes.")
 
     def check_fonts_selected(self):
         """Repair the selected prefix's font registrations (installer code).

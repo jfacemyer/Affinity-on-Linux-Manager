@@ -4,15 +4,17 @@ Filled by the read-only checks (setup.checks) on a background thread -- they
 take about a fifth of a second, which is a visible stutter on every click if
 run inline. Results for a prefix that is no longer selected are dropped.
 
-Read-only for now: Check now works; the Update, Install and Repair buttons are
-shown but off until each component can install itself.
+A row's Update, Install or Repair button, and Update all, ask the window to
+run checks.fix through its usual operation lock (fix_requested); the panel
+does no changing itself. A component that cannot install itself from the
+manager yet shows its button switched off, saying so.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QFrame,
@@ -37,7 +39,7 @@ ACTIONS = {State.OUTDATED: "Update", State.MISSING: "Install", State.BROKEN: "Re
 # For System, which has no color table: readable on light and dark desktops alike.
 SYSTEM_COLORS = {"ok": "#2E9D5B", "warn": "#B07800", "bad": "#D0342C", "dim": "#808080",
                  "blue_text": ""}
-NOT_YET = "Not built yet: this panel only checks, for now."
+NOT_YET = "The manager cannot set this up yet."
 
 _running: set[QThread] = set()
 
@@ -58,6 +60,8 @@ class CheckThread(QThread):
 
 
 class StatePanel(QFrame):
+    fix_requested = pyqtSignal(object)  # ty: ignore[missing-argument]  -- a list of keys, or None for all
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("statusCard")
@@ -80,8 +84,9 @@ class StatePanel(QFrame):
         self.start_button.setEnabled(False)
         self.update_all = QPushButton("Update all")
         self.update_all.setProperty("class", "primary")
-        self.update_all.setToolTip(NOT_YET)
+        self.update_all.setToolTip("Install, repair or update everything listed that the manager can.")
         self.update_all.setEnabled(False)
+        self.update_all.clicked.connect(lambda: self.fix_requested.emit(None))
         for b in (self.check_button, self.start_button, self.update_all):
             head.addWidget(b)
         lay.addLayout(head)
@@ -129,6 +134,7 @@ class StatePanel(QFrame):
             return
         self.summary.setText("Checking…")
         self.check_button.setEnabled(False)
+        self.update_all.setEnabled(False)
         thread = CheckThread(self._prefix)
         thread.done.connect(self._checked)
         _running.add(thread)
@@ -159,19 +165,17 @@ class StatePanel(QFrame):
         self.tree.clear()
         bold = QFont(self.tree.font())
         bold.setBold(True)
-        problems = 0
+        problems = fixable = 0
         for group in checks.GROUPS:
             rows = [(comp, st) for comp, st in self._results if getattr(comp, "group", "") == group]
             if not rows:
                 continue
-            heading = QTreeWidgetItem(["", group])
-            heading.setFirstColumnSpanned(True)
+            heading = QTreeWidgetItem([group])
             heading.setFont(0, bold)
             if c.get("blue_text"):
                 heading.setForeground(0, QColor(c["blue_text"]))
             self.tree.addTopLevelItem(heading)
-            heading.setText(0, group)
-            heading.setText(1, "")
+            heading.setFirstColumnSpanned(True)     # only takes once the item is in the tree
             for comp, st in rows:
                 glyph, word = WORDS[st.state]
                 detail = st.detail + (f"  →  {st.available}" if st.available else "")
@@ -186,9 +190,17 @@ class StatePanel(QFrame):
                 if st.state in ACTIONS:
                     problems += 1
                     button = QPushButton(ACTIONS[st.state])
-                    button.setEnabled(False)
-                    button.setToolTip(NOT_YET)
-                    button.setStyleSheet("padding: 2px 12px; margin: 2px 0;")
+                    button.setStyleSheet("padding: 0 14px;")
+                    button.setFixedHeight(26)
+                    item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
+                    if checks.fixable(comp):
+                        fixable += 1
+                        button.setToolTip(f"{ACTIONS[st.state]} {comp.title}"
+                                          + (f" to {st.available}" if st.available else ""))
+                        button.clicked.connect(lambda _=False, k=comp.key: self.fix_requested.emit([k]))
+                    else:
+                        button.setEnabled(False)
+                        button.setToolTip(NOT_YET)
                     self.tree.setItemWidget(item, 3, button)
         ok = sum(1 for _, st in self._results if st.state is State.OK)
         total = len(self._results)
@@ -196,4 +208,5 @@ class StatePanel(QFrame):
         if problems:
             parts.append(f"{problems} to update or repair")
         self.summary.setText(" · ".join(parts))
-        self.update_all.setText(f"Update all ({problems})" if problems else "Update all")
+        self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
+        self.update_all.setEnabled(fixable > 0)

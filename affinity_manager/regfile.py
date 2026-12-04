@@ -5,11 +5,13 @@ user.reg, userdef.reg -- and rewrites them from memory when the wineserver
 exits. So these functions are only for a prefix nobody is running: an edit
 made under a live wineserver is silently overwritten when it stops.
 
-Deliberately small. It reads one key's values and adds values that are
-missing. It never changes or removes a value: the one job it has is carrying
-font registrations into a prefix that lacks them, and "fill in what is
-missing" is the only rule that cannot break a registration the destination
-already has.
+Deliberately small. It reads one key's values, adds values that are missing,
+and sets values the manager owns. add_values never changes a value: carrying
+font registrations into a prefix that lacks them, "fill in what is missing"
+is the only rule that cannot break a registration the destination already
+has. set_values is for settings whose right value is the manager's to say
+(the d3d12 overrides), where a different value is the fault. Nothing here
+removes a value.
 
 The files are read as Latin-1, which maps every byte to one character and
 back, so whatever Wine wrote -- its \\x escapes, or bytes from an older Wine --
@@ -147,6 +149,49 @@ def add_values(path, key: str, entries: dict[str, str]) -> list[str]:
         pass
     tmp.replace(path)
     return list(new)
+
+
+def set_values(path, key: str, entries: dict[str, str]) -> list[str]:
+    """Make each entry's value what it says, replacing a value of the same
+    name (case-insensitive, as Wine compares) or adding it. Returns the names
+    changed or added; a value that already reads exactly so is left alone.
+
+    For the settings the manager owns -- the d3d12 overrides, say -- where the
+    right value is known and a different one is the fault. add_values stays
+    the tool for carrying someone else's values across. Same atomic write."""
+    path = Path(path)
+    have = read_values(path, key)
+    lower = {n.lower(): n for n in have}
+    changed = [n for n, e in entries.items()
+               if have.get(lower.get(n.lower(), ""), "").rstrip("\r\n") != e.rstrip("\r\n")]
+    replace = {lower[n.lower()]: entries[n] for n in changed if n.lower() in lower}
+    if replace:
+        lines = _lines(path)
+        span = _section(lines, key)
+        assert span is not None             # have is non-empty, so the key is there
+        start, end = span
+        out = lines[:start]
+        i = start
+        while i < end:
+            name = _value_name(lines[i])
+            if name in replace:
+                entry = replace.pop(name)
+                out.append(entry if entry.endswith("\n") else entry + "\n")
+                while lines[i].rstrip("\r\n").endswith("\\") and i + 1 < end:
+                    i += 1                      # the old value's continuation lines
+            else:
+                out.append(lines[i])
+            i += 1
+        out.extend(lines[end:])
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("".join(out), encoding=ENCODING)
+        try:
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+        except OSError:
+            pass
+        tmp.replace(path)
+    add_values(path, key, {n: entries[n] for n in changed if n.lower() not in lower})
+    return changed
 
 
 # ── font registrations ───────────────────────────────────────────────────────

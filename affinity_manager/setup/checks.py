@@ -23,10 +23,11 @@ What the states mean here:
 from __future__ import annotations
 
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import probe, regfile, renderer
+from .. import liveness, probe, regfile, renderer
 from . import catalog as catalog_mod
 from . import store
 from .engine import Context, InstallError, State, Status
@@ -84,6 +85,42 @@ def _path_option(ctx: Context, name: str) -> Path | None:
 
 def _base(ctx: Context) -> Path | None:
     return _path_option(ctx, "base")
+
+
+# ── changing a prefix ────────────────────────────────────────────────────────
+
+
+def require_quiet(prefix: Path) -> None:
+    """Nothing of Wine may run in a prefix being changed: the wineserver
+    writes the registry back from memory when it exits, over any edit, and a
+    running Affinity holds the files being replaced."""
+    scan = liveness.scan(prefix)
+    if scan.state != liveness.QUIET:
+        raise InstallError(f"Something is running in this prefix ({scan.summary()}). "
+                           "Close Affinity, and wait for Wine to finish, then try again.")
+
+
+def _piece(ctx: Context, kind: str) -> Path:
+    """A pinned piece, unpacked in the store (downloaded the first time)."""
+    art = _cat(ctx)[kind]
+    fetch = ctx.options.get("fetch")
+    ctx.log(f"Getting {art.file_name} ({art.version})")
+    try:
+        if callable(fetch):
+            return store.unpack(art, fetch=fetch, base=_base(ctx))
+        return store.unpack(art, base=_base(ctx))
+    except store.StoreError as exc:
+        raise InstallError(str(exc)) from exc
+
+
+def _place(source: Path, dest: Path) -> None:
+    """Copy one file into the prefix, writable: the store's copy is read-only,
+    and Affinity's own updater must be able to replace what lands beside it."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".aolm-new")
+    shutil.copyfile(source, tmp)
+    tmp.chmod(0o644)
+    tmp.replace(dest)
 
 
 # ── the components ───────────────────────────────────────────────────────────
@@ -197,6 +234,20 @@ class FontsCheck(Check):
                           "registered, e.g. " + ", ".join(missing[:3]))
         return Status(State.OK, f"all {len(CORE_FONTS)} core fonts registered")
 
+    def install(self, ctx: Context) -> None:
+        """Register core fonts whose files are there. Fonts not on disk need
+        winetricks, which comes later; a registration naming another Wine's
+        font folder is reported, since removing values is not done here."""
+        require_quiet(ctx.prefix)
+        fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
+        on_disk = {f'"{name} (TrueType)"': f'"{name} (TrueType)"="{file}"\n'
+                   for name, file in CORE_FONTS if (fonts_dir / file).is_file()}
+        if not on_disk:
+            raise InstallError("The core font files are not in the prefix; installing them "
+                               "needs winetricks, which the manager cannot run yet.")
+        for note in regfile.add_font_registrations(ctx.prefix, {"system.reg": on_disk}):
+            ctx.log(note)
+
 
 class WindowsVersionCheck(Check):
     def status(self, ctx: Context) -> Status:
@@ -220,6 +271,15 @@ class RendererCheck(Check):
         if value.lower() == "gl":
             return Status(State.OK, "OpenGL (chosen)")
         return Status(State.BROKEN, f"renderer {value!r}, which Affinity's drawing cannot use")
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if renderer.renderer_setting(ctx.prefix) is not None:
+            raise InstallError("The renderer is set to something unexpected; "
+                               "change it in Configure rather than here.")
+        if not renderer.restore_vulkan(ctx.prefix):
+            raise InstallError("Could not set the renderer to Vulkan.")
+        ctx.log("Set Wine's renderer to Vulkan")
 
 
 class DpiCheck(Check):
@@ -247,12 +307,22 @@ def recommended_dpi(width_px: int, height_px: int, scale: float) -> int:
     return max(by_resolution, by_scale)
 
 
+def shadowing_winmds(folder: Path) -> list[str]:
+    """Wine's own per-namespace files (windows.storage.winmd and the rest,
+    lower case, from wine.inf), which RoResolveNamespace finds before the
+    combined Windows.winmd. Any .winmd but that one."""
+    if not folder.is_dir():
+        return []
+    return sorted(p.name for p in folder.iterdir()
+                  if p.suffix.lower() == ".winmd" and p.name != "Windows.winmd")
+
+
 class WinMetadataCheck(Check):
     def status(self, ctx: Context) -> Status:
         art = _cat(ctx)["winmetadata"]
         folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
         winmd = folder / "Windows.winmd"
-        shadows = sorted(p.name for p in folder.glob("Windows.*.winmd")) if folder.is_dir() else []
+        shadows = shadowing_winmds(folder)
         if not winmd.is_file():
             return Status(State.MISSING, "Windows.winmd is not installed")
         if shadows:
@@ -261,6 +331,24 @@ class WinMetadataCheck(Check):
         if _sha(winmd) != art.files["Windows.winmd"]:
             return Status(State.BROKEN, "Windows.winmd is not the pinned file")
         return Status(State.OK, "Windows.winmd")
+
+    def install(self, ctx: Context) -> None:
+        """The combined Windows.winmd, and Wine's shadowing files moved aside
+        (into .wine-shadowed, as the installer does: they are Wine's, and
+        wineboot puts them back whenever the prefix is updated, which is why
+        this check exists)."""
+        require_quiet(ctx.prefix)
+        source = _piece(ctx, "winmetadata") / "Windows.winmd"
+        folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
+        _place(source, folder / "Windows.winmd")
+        aside = folder / ".wine-shadowed"
+        moved = shadowing_winmds(folder)
+        if moved:
+            aside.mkdir(exist_ok=True)
+            for name in moved:
+                (folder / name).replace(aside / name)
+            ctx.log(f"Moved {len(moved)} of Wine's per-namespace winmd files aside")
+        ctx.log("Installed Windows.winmd")
 
 
 class AffinityCheck(Check):
@@ -302,10 +390,29 @@ class Vkd3dCheck(Check):
             return Status(State.BROKEN, "the d3d12 overrides are missing, so Wine's own D3D12 is used")
         return Status(State.OK, f"vkd3d-proton {art.version}")
 
+    def install(self, ctx: Context) -> None:
+        """The two DLLs beside Affinity.exe -- where Affinity's own load
+        finds them first -- and native-first overrides so Wine uses them."""
+        require_quiet(ctx.prefix)
+        if not probe.has_affinity(ctx.prefix):
+            raise InstallError("Affinity is not installed, and vkd3d-proton goes beside it.")
+        unpacked = _piece(ctx, "vkd3d-proton")
+        app = probe.affinity_dir(ctx.prefix)
+        for rel in _cat(ctx)["vkd3d-proton"].files:
+            _place(unpacked / rel, app / rel.rsplit("/", 1)[-1])
+        changed = regfile.set_values(ctx.prefix / "user.reg", r"Software\\Wine\\DllOverrides",
+                                     {'"d3d12"': '"d3d12"="native,builtin"',
+                                      '"d3d12core"': '"d3d12core"="native,builtin"'})
+        if changed:
+            ctx.log("Set the d3d12 overrides to native first")
+        ctx.log(f"Installed vkd3d-proton {_cat(ctx)['vkd3d-proton'].version}")
+
 
 # AffinityPluginLoader's files, which the loader replaces; any left behind
 # would load the old one.
 APL_FILES = ("AffinityHook.exe", "AffinityBootstrap.dll", "AffinityPluginLoader.dll")
+# Its settings, carried to the loader's names: old -> new.
+APL_SETTINGS = {"apl.toml": "aol.toml", "winefix.toml": "fixes.toml"}
 
 
 class LoaderCheck(Check):
@@ -326,6 +433,42 @@ class LoaderCheck(Check):
             return Status(State.OUTDATED, label, available=art.version)
         return Status(State.OK, f"loader {art.version}")
 
+    def install(self, ctx: Context) -> None:
+        """Every file of the pinned loader into Affinity's folder, then the
+        old loader retired exactly as the installer does it: its settings
+        carried to the new names, its files removed, and an old WineFix
+        d2d1.dll renamed aside."""
+        require_quiet(ctx.prefix)
+        if not probe.has_affinity(ctx.prefix):
+            raise InstallError("Affinity is not installed, and the loader goes beside it.")
+        unpacked = _piece(ctx, "loader")
+        app = probe.affinity_dir(ctx.prefix)
+        count = 0
+        for f in sorted(unpacked.rglob("*")):
+            if f.is_file() and f.name != store.MARKER:
+                _place(f, app / f.relative_to(unpacked))
+                count += 1
+        ctx.log(f"Installed {count} files of loader {_cat(ctx)['loader'].version}")
+        apl = app / "apl"
+        for old, new in APL_SETTINGS.items():
+            src, dest = apl / "config" / old, app / "aol" / "config" / new
+            if src.is_file() and not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                ctx.log(f"Kept your settings from {old} as aol/config/{new}")
+        removed = [n for n in APL_FILES if (app / n).is_file()]
+        for n in removed:
+            (app / n).unlink()
+        if apl.is_dir():
+            shutil.rmtree(apl)
+            removed.append("apl/")
+        if removed:
+            ctx.log("Removed AffinityPluginLoader, which this loader replaces: " + ", ".join(removed))
+        beside = app / "d2d1.dll"
+        if beside.is_file():
+            beside.replace(beside.with_name("d2d1.dll.winefix-old"))
+            ctx.log("An old WineFix d2d1.dll was shadowing Wine's; renamed to d2d1.dll.winefix-old")
+
 
 class LauncherCheck(Check):
     def status(self, ctx: Context) -> Status:
@@ -338,6 +481,15 @@ class LauncherCheck(Check):
         if sha != art.sha256:
             return Status(State.OUTDATED, "affinity-on-linux.exe, not the current build", available=art.version)
         return Status(State.OK, f"affinity-on-linux.exe ({art.version})")
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if not probe.has_affinity(ctx.prefix):
+            raise InstallError("Affinity is not installed, and the launcher goes beside it.")
+        unpacked = _piece(ctx, "launcher")
+        _place(unpacked / "affinity-on-linux.exe",
+               probe.affinity_dir(ctx.prefix) / "affinity-on-linux.exe")
+        ctx.log("Installed affinity-on-linux.exe")
 
 
 class OpenClCheck(Check):
@@ -389,3 +541,35 @@ def components() -> list[Check]:
                       requires=("affinity",), group=X),
         OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters.", group=X),
     ]
+
+
+def fixable(component: Check) -> bool:
+    """Whether this component can bring itself right from the manager yet."""
+    return type(component).install is not Check.install
+
+
+def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = True):
+    """Install, repair or update the chosen components (all that can, if
+    keys is None), in order, checking each again afterwards. Unlike
+    engine.run, an OUTDATED component is updated: the user asked for it.
+
+    Returns [(component, before, after)]. Stops at the first failure with
+    InstallError, after anything before it was done."""
+    wanted = [c for c in components() if (keys is None or c.key in keys)]
+    done = []
+    for comp in wanted:
+        before = comp.status(ctx)
+        due = before.state.needs_install or (include_updates and before.state is State.OUTDATED)
+        if not due:
+            continue
+        if not fixable(comp):
+            if keys is None:
+                continue
+            raise InstallError(f"Setting up {comp.title} from the manager is not built yet.")
+        comp.install(ctx)
+        after = comp.status(ctx)
+        done.append((comp, before, after))
+        if after.state.needs_install or (include_updates and after.state is State.OUTDATED):
+            raise InstallError(f"{comp.title} still reports {after.state.value} after the change"
+                               + (f": {after.detail}" if after.detail else ""))
+    return done
