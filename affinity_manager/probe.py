@@ -87,6 +87,22 @@ def affinity_version(prefix) -> str | None:
     return _pe_product_version(exe) if exe.is_file() else None
 
 
+# A prefix's link to the Wine it runs: the manager's name first, then the old
+# installer's. wine_builds lists a link too (it is the only Wine a prefix on
+# the shared store has); Clean and the build lists leave it out by name.
+WINE_LINKS = ("Affinity-on-Linux-Wine", "ElementalWarriorWine")
+
+
+def wine_link(prefix) -> Path | None:
+    """The prefix's Wine link (or the old installer's real folder of that
+    name), under whichever name it has; None if it has neither."""
+    for name in WINE_LINKS:
+        p = Path(prefix).expanduser() / name
+        if p.is_symlink() or p.exists():
+            return p
+    return None
+
+
 def wine_builds(prefix) -> list[str]:
     """Wine builds installed inside the prefix, newest-looking last.
 
@@ -138,7 +154,7 @@ def active_wine(prefix) -> str | None:
     running = wine_of_running(p)
     if running:
         return running
-    link = p / "ElementalWarriorWine"
+    link = wine_link(p) or p / WINE_LINKS[1]
     if link.is_symlink():
         try:
             target = os.readlink(link)
@@ -147,7 +163,7 @@ def active_wine(prefix) -> str | None:
             return f"{Path(target).name} (link)"
         except OSError:
             pass
-    builds = [b for b in wine_builds(prefix) if b != "ElementalWarriorWine"]
+    builds = [b for b in wine_builds(prefix) if b not in WINE_LINKS]
     return builds[-1] if builds else None
 
 

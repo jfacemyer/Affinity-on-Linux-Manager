@@ -32,13 +32,13 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from .. import registry
+from .. import probe, registry
 from .catalog import Artifact
 
 MARKER = ".store.json"
 # The names a prefix's Wine link has had: the new one first, then the one
 # every prefix made by the old installer carries. Both are read, forever.
-WINE_LINKS = ("Affinity-on-Linux-Wine", "ElementalWarriorWine")
+WINE_LINKS = probe.WINE_LINKS
 
 Progress = Callable[[int, int], None]     # (bytes done, bytes total)
 

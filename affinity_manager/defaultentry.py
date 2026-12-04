@@ -92,7 +92,7 @@ def launch_command(prefix) -> tuple[commands.Command, bool]:
         command.group, command.label = "Menu", MENU_LABEL
         return command, appimagerun.takes_documents(prefix)
     app = probe.affinity_dir(prefix)
-    link = prefix / "ElementalWarriorWine"
+    link = probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]
     wine = link / "bin" / "wine"
     build = link.resolve().name if link.exists() else ""
     if not wine.is_file():

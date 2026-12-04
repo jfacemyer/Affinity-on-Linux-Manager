@@ -184,7 +184,7 @@ def launch_affinity(prefix, *, wine_build: str | None = None) -> subprocess.Pope
     build = build.removesuffix(" (link)")
     wine = prefix / build / "bin" / "wine"
     if not wine.is_file():
-        wine = prefix / "ElementalWarriorWine" / "bin" / "wine"
+        wine = (probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]) / "bin" / "wine"
     if not wine.is_file():
         # Never system Wine: it is not the build this prefix was set up with.
         raise FileNotFoundError(f"No Wine build {build} in {prefix}")

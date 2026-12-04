@@ -5924,9 +5924,9 @@ class ManagerWindow(QMainWindow):
                 f"{activity.summary()}\n\nFonts are read when Wine starts, so "
                 f"close Affinity in {name} (and end any leftovers) and check again.")
             return
-        wine = path / "ElementalWarriorWine" / "bin" / "wine"
+        wine = (probe.wine_link(path) or path / probe.WINE_LINKS[1]) / "bin" / "wine"
         if not wine.exists():
-            builds = [b for b in probe.wine_builds(path) if b != "ElementalWarriorWine"]
+            builds = [b for b in probe.wine_builds(path) if b not in probe.WINE_LINKS]
             wine = path / builds[-1] / "bin" / "wine" if builds else wine
         if not wine.exists():
             QMessageBox.warning(self, "No Wine found",

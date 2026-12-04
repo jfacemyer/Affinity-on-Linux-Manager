@@ -181,13 +181,13 @@ def protected_builds(prefix) -> set[str]:
     marks a guess from the symlink with a "(link)" suffix; strip it, because for
     this purpose a guess is still a reason to keep the build."""
     p = Path(prefix).expanduser()
-    keep = {"ElementalWarriorWine"}
+    keep = set(probe.WINE_LINKS)
 
     active = probe.active_wine(p)
     if active:
         keep.add(active.removesuffix(" (link)"))
 
-    link = p / "ElementalWarriorWine"
+    link = probe.wine_link(p) or p / probe.WINE_LINKS[1]
     if link.is_symlink():
         try:
             keep.add(Path(os.readlink(link)).name)
@@ -348,7 +348,7 @@ def plan_clone(source, dest, *, keep_builds=None) -> Plan:
     if inside:
         raise DestinationInUse(f"{dst} is inside {src}.")
 
-    builds = [b for b in probe.wine_builds(src) if b != "ElementalWarriorWine"]
+    builds = [b for b in probe.wine_builds(src) if b not in probe.WINE_LINKS]
 
     if keep_builds is None:
         # No explicit choice: keep everything. Guessing from active_wine() was
@@ -374,7 +374,7 @@ def describe_builds(prefix) -> list[dict]:
     p = Path(prefix).expanduser()
     running = probe.wine_of_running(p)
     linked = None
-    link = p / "ElementalWarriorWine"
+    link = probe.wine_link(p) or p / probe.WINE_LINKS[1]
     if link.is_symlink():
         try:
             linked = Path(os.readlink(link)).name
@@ -385,7 +385,7 @@ def describe_builds(prefix) -> list[dict]:
 
     out = []
     for name in probe.wine_builds(p):
-        if name == "ElementalWarriorWine":
+        if name in probe.WINE_LINKS:
             continue
         if name == running:
             note, suggest = "running now", True
@@ -540,7 +540,7 @@ def fix_wine_symlink(prefix, *, prefer=()) -> str | None:
     Returns the build it now names, or None if the prefix has no Wine at all
     (in which case the dangling link is removed rather than left lying)."""
     p = Path(prefix).expanduser()
-    link = p / "ElementalWarriorWine"
+    link = probe.wine_link(p) or p / probe.WINE_LINKS[1]
 
     if link.is_symlink() and link.exists():
         return Path(os.readlink(link)).name
@@ -554,7 +554,7 @@ def fix_wine_symlink(prefix, *, prefer=()) -> str | None:
             return link.name
         return None
 
-    builds = [b for b in probe.wine_builds(p) if b != "ElementalWarriorWine"]
+    builds = [b for b in probe.wine_builds(p) if b not in probe.WINE_LINKS]
     if not builds:
         if link.is_symlink():
             link.unlink()
