@@ -335,7 +335,7 @@ class LauncherCheck(Check):
             return Status(State.MISSING, "affinity-on-linux.exe is not installed, so documents "
                           "cannot be opened from the file manager")
         if sha != art.sha256:
-            return Status(State.OUTDATED, "a different affinity-on-linux.exe", available=art.version)
+            return Status(State.OUTDATED, "affinity-on-linux.exe, not the current build", available=art.version)
         return Status(State.OK, f"affinity-on-linux.exe ({art.version})")
 
 
