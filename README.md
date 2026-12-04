@@ -13,7 +13,7 @@ Windows environment with Affinity in it. The manager calls them prefixes.
 ## Running it
 
 ```sh
-curl -sSL https://github.com/jfacemyer/Affinity-on-Linux-Manager/raw/main/run.py | python3
+curl -fsSL https://github.com/jfacemyer/Affinity-on-Linux-Manager/raw/main/affinity-on-linux-manager.py | python3
 ```
 
 That downloads the latest release of the manager into

@@ -1,8 +1,8 @@
 """A menu entry for the manager itself. Opt-in, offered once.
 
-It runs the launcher run.py kept in ~/.local/share with --cached, so the
+It runs the launcher kept in ~/.local/share with --cached, so the
 manager opens at once from the copy already downloaded and then checks for a
-newer release itself (selfupdate). Only offered to a manager started by run.py
+newer release itself (selfupdate). Only offered to a manager started by the launcher
 as a release: a clone has no kept launcher, and an entry pointing into a
 development checkout would break the day that checkout moves.
 """

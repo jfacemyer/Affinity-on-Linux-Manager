@@ -1,7 +1,7 @@
-"""run.py: the single file that starts the manager straight from the repository.
+"""affinity-on-linux-manager.py: the single file that starts the manager straight from the repository.
 
 Never touches the network. Each test builds a tarball shaped like a git forge's --
-one top directory, the commit in the pax header -- and hands it to run.py in
+one top directory, the commit in the pax header -- and hands it to the launcher in
 place of the download.
 """
 import importlib.util
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("bootstrap", ROOT / "run.py")
+spec = importlib.util.spec_from_file_location("bootstrap", ROOT / "affinity-on-linux-manager.py")
 run = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run)
 
@@ -26,7 +26,7 @@ def tarball(commit=COMMIT_A, extra=None, missing=(), top="affinity-on-linux-mana
     files = {
         "AffinityLinuxManager.py": b"# the manager\n",
         "affinity_manager/__init__.py": b"",
-        "run.py": b"# the launcher\n",
+        "affinity-on-linux-manager.py": b"# the launcher\n",
     }
     for name in missing:
         files.pop(name)
@@ -149,7 +149,7 @@ def test_offline_with_nothing_cached_refuses_and_says_why(env, capsys):
 
 def test_the_launcher_is_kept_outside_the_cache(env):
     env.go()
-    kept = env.tmp / "data" / "AffinityOnLinux" / "manager" / "run.py"
+    kept = env.tmp / "data" / "AffinityOnLinux" / "manager" / "affinity-on-linux-manager.py"
     assert kept.read_bytes() == b"# the launcher\n"
     assert os.environ["AFFINITY_MANAGER_LAUNCHER"] == str(kept)
 
@@ -266,7 +266,8 @@ def test_release_api_urls_are_spelled_for_the_service():
 
 
 def test_the_docstring_and_readme_give_the_command_the_code_uses():
-    """The curl line is what people copy; it must name this file on main."""
-    url = run.raw_url(run.REPO, "main", "run.py")
-    assert url in run.__doc__
-    assert f"curl -sSL {url} | python3" in (ROOT / "README.md").read_text()
+    """The curl line is what people copy; it must name this file on main, and
+    -f, so a failed download stops curl instead of feeding a 404 page to python3."""
+    url = run.raw_url(run.REPO, "main", "affinity-on-linux-manager.py")
+    assert f"curl -fsSL {url} | python3" in run.__doc__
+    assert f"curl -fsSL {url} | python3" in (ROOT / "README.md").read_text()

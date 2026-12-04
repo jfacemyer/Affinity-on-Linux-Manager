@@ -2,7 +2,7 @@
 
 The same commit is tried on a private server, then on a public staging
 branch, then published; where it was fetched from is decided by the URL it was
-started with (see run.py), never by the code. So nothing in the tree may name
+started with (see affinity-on-linux-manager.py), never by the code. So nothing in the tree may name
 the private server, and nothing may carry a personal address or an AI
 co-author line -- the files are published as they are.
 
@@ -48,4 +48,4 @@ def test_nothing_in_the_tree_names_it(what):
 
 def test_the_scan_actually_reads_the_tree():
     names = {p.name for p, _ in _text_files()}
-    assert "run.py" in names and "README.md" in names
+    assert "affinity-on-linux-manager.py" in names and "README.md" in names

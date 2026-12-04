@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the Affinity on Linux Manager straight from its repository.
 
-    curl -sSL https://github.com/jfacemyer/Affinity-on-Linux-Manager/raw/main/run.py | python3
+    curl -fsSL https://github.com/jfacemyer/Affinity-on-Linux-Manager/raw/main/affinity-on-linux-manager.py | python3
 
 The manager is a package, so it cannot be piped into python3 itself. This file
 is the single-file part: it downloads the latest release as a tarball, unpacks
@@ -10,16 +10,17 @@ starts the latest release.
 
 Nothing is installed by this file. What it leaves:
 
-    ~/.cache/AffinityOnLinux/manager/releases/<tag>/   one per release, the newest few kept
-    ~/.local/share/AffinityOnLinux/manager/run.py      a copy of this file, for the
-                                                       menu entry and for updating
+    ~/.cache/AffinityOnLinux/manager/releases/<tag>/
+        one per release, the newest few kept
+    ~/.local/share/AffinityOnLinux/manager/affinity-on-linux-manager.py
+        a copy of this file, for the menu entry and for updating
 
 Deleting either is safe; the next run downloads again.
 
-    run.py --cached   start the newest release already downloaded, without
-                      touching the network. The manager's menu entry uses this;
-                      the manager then checks for a newer release itself and
-                      asks before updating.
+    affinity-on-linux-manager.py --cached
+        start the newest release already downloaded, without touching the
+        network. The manager's menu entry uses this; the manager then checks
+        for a newer release itself and asks before updating.
 
 Offline, it starts the newest copy it already has and says so.
 
@@ -27,7 +28,7 @@ AFFINITY_MANAGER_REPO overrides the repository. AFFINITY_MANAGER_BRANCH runs a
 branch instead of a release -- that is how a commit is tried from a staging
 branch before it is released:
 
-    curl -sSL <repo>/raw/<branch>/run.py | \
+    curl -fsSL <repo>/raw/<branch>/affinity-on-linux-manager.py | \
         AFFINITY_MANAGER_REPO=<repo> AFFINITY_MANAGER_BRANCH=<branch> python3
 """
 
@@ -49,7 +50,7 @@ from pathlib import Path
 REPO = "https://github.com/jfacemyer/Affinity-on-Linux-Manager"
 
 ENTRY = Path("AffinityLinuxManager.py")
-LAUNCHER = Path("run.py")
+LAUNCHER = Path("affinity-on-linux-manager.py")
 KEEP = 3                    # copies kept, plus any still running
 MIN_PYTHON = (3, 10)
 
@@ -346,7 +347,7 @@ def obtain_branch(root: Path, repo_url: str, name: str) -> Path:
 
 
 def keep_launcher(copy: Path) -> Path | None:
-    """Keep this release's run.py where the menu entry and the manager's
+    """Keep this release's launcher where the menu entry and the manager's
     "Update and restart" can always find it, even after the cache is
     cleared. Written atomically; a failure only costs the menu entry."""
     source = copy / LAUNCHER

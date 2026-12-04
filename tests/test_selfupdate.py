@@ -70,7 +70,7 @@ def test_the_latest_release_is_read_with_its_notes(env, monkeypatch):
 
 def test_restart_runs_the_kept_launcher_without_cached(env, monkeypatch):
     assert selfupdate.restart_command(["--cached"]) is None
-    kept = env / "run.py"
+    kept = env / "affinity-on-linux-manager.py"
     kept.write_text("# launcher")
     monkeypatch.setenv("AFFINITY_MANAGER_LAUNCHER", str(kept))
     assert selfupdate.restart_command(["--cached", "--x"]) == [sys.executable, str(kept), "--x"]

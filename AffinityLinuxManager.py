@@ -3535,7 +3535,7 @@ class ManagerWindow(QMainWindow):
         # whatever this application believes, so this is a correctness matter
         # and not a preference.
         self.lock = oplock.OperationLock()
-        # The release run.py started, when there is one: that is the number
+        # The release the launcher started, when there is one: that is the number
         # the update bar and the release pages talk about.
         running = (selfupdate.current() or "").lstrip("v") or __version__
         self.setWindowTitle(f"Affinity on Linux Manager {running}")
@@ -3556,7 +3556,7 @@ class ManagerWindow(QMainWindow):
         # the list behind them already shows what they name.
         QTimer.singleShot(0, self._report_interrupted)
         QTimer.singleShot(0, self._first_run)
-        # The manager's own update check. Only a release started by run.py
+        # The manager's own update check. Only a release started by the launcher
         # has something to compare with; anything else skips it at once.
         self._update = None
         self._restart_pending = False

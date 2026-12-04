@@ -14,7 +14,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setattr(desktopentry, "refresh_menu", lambda: None)
     monkeypatch.setattr(desktopentry, "find_icon", lambda: None)
-    launcher = tmp_path / "keep" / "run.py"
+    launcher = tmp_path / "keep" / "affinity-on-linux-manager.py"
     launcher.parent.mkdir()
     launcher.write_text("# launcher")
     monkeypatch.setenv("AFFINITY_MANAGER_LAUNCHER", str(launcher))

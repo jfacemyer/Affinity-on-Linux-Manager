@@ -1,6 +1,6 @@
 """Is there a newer release of the manager, and moving to it.
 
-run.py tells the manager which release it is (AFFINITY_MANAGER_RELEASE) and
+The launcher (affinity-on-linux-manager.py) tells the manager which release it is (AFFINITY_MANAGER_RELEASE) and
 where the kept launcher is (AFFINITY_MANAGER_LAUNCHER). A manager started any
 other way -- from a clone, or from a branch for testing -- has no release, and
 is never offered an update: there is nothing sensible to compare it with.
@@ -105,10 +105,10 @@ def skip(release: Release) -> None:
 
 
 def restart_env(environ: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment for the relaunched run.py.
+    """The environment for the relaunched launcher.
 
     Inside the manager, AFFINITY_MANAGER_REPO/_BRANCH name the INSTALLER's
-    source (see installer.py). Handed to run.py as they are, a branch name
+    source (see installer.py). Handed to the launcher as they are, a branch name
     there would make it start that branch instead of the latest release, and
     the restarted manager would never be offered an update again. So: the
     manager's own repository, and no branch."""

@@ -36,7 +36,7 @@ PREFERRED_BRANCH = os.environ.get("AFFINITY_INSTALLER_BRANCH", "").strip() or "m
 # The installer fetches its own files from AFFINITY_MANAGER_REPO/_BRANCH -- a
 # name from when both lived in one repository. Point those at the installer's
 # source, for the copy loaded in-process and for every child, so it never
-# fetches from the manager's repository. run.py has already consumed them.
+# fetches from the manager's repository. The launcher has already consumed them.
 os.environ["AFFINITY_MANAGER_REPO"] = PREFERRED_REMOTE.removesuffix(".git")
 os.environ["AFFINITY_MANAGER_BRANCH"] = PREFERRED_BRANCH
 ENV_INSTALL_DIR = "AFFINITY_INSTALL_DIR"
@@ -276,8 +276,8 @@ def summary(info: dict | None = None) -> str:
     if info["branch"] and not info["on_preferred_branch"] and not info.get("vendored"):
         warning = f"  (expected {PREFERRED_BRANCH})"
     if info.get("vendored"):
-        # Started by run.py from a downloaded tarball there is no git to ask,
-        # so run.py says which branch and commit it unpacked.
+        # Started by the launcher from a downloaded tarball there is no git to ask,
+        # so the launcher says which branch and commit it unpacked.
         source = os.environ.get("AFFINITY_MANAGER_SOURCE", "").strip()
         if source and not detail:
             detail = f"downloaded: {source}"

@@ -35,7 +35,7 @@ def win(monkeypatch):
     monkeypatch.setattr(app.os, "execve", lambda exe, cmd, env: execs.append(cmd))
     monkeypatch.setattr(app.singleinstance, "release", lambda: released.append(True))
     monkeypatch.setattr(app.QApplication, "processEvents", staticmethod(lambda: None))
-    monkeypatch.setattr(selfupdate, "restart_command", lambda: ["py", "/kept/run.py"])
+    monkeypatch.setattr(selfupdate, "restart_command", lambda: ["py", "/kept/affinity-on-linux-manager.py"])
     w = types.SimpleNamespace(lock=Lock(), update_label=Label(), update_now=Label(),
                               update_bar=Label(), _restart_pending=False,
                               _update=selfupdate.Release("v1.1.0", "", ""),
@@ -48,7 +48,7 @@ def win(monkeypatch):
 
 def test_it_restarts_at_once_when_nothing_is_running(win):
     win._update_and_restart()
-    assert win.released == [True] and win.execs == [["py", "/kept/run.py"]]
+    assert win.released == [True] and win.execs == [["py", "/kept/affinity-on-linux-manager.py"]]
 
 
 def test_it_waits_for_a_running_operation(win):
@@ -60,7 +60,7 @@ def test_it_waits_for_a_running_operation(win):
     assert win.execs == []
     win.lock.op = None
     win._restart_if_free()
-    assert win.execs == [["py", "/kept/run.py"]] and not win._restart_pending
+    assert win.execs == [["py", "/kept/affinity-on-linux-manager.py"]] and not win._restart_pending
 
 
 def test_skip_remembers_the_version(win, monkeypatch):
