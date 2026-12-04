@@ -261,6 +261,8 @@ def test_release_api_urls_are_spelled_for_the_service():
         "https://api.github.com/repos/o/r/releases/latest"
     assert run.latest_release_url("https://git.example.org/o/r") == \
         "https://git.example.org/api/v1/repos/o/r/releases/latest"
+    assert run.latest_release_url("http://127.0.0.1:8080/o/r") == \
+        "http://127.0.0.1:8080/api/v1/repos/o/r/releases/latest"
 
 
 def test_the_docstring_and_readme_give_the_command_the_code_uses():

@@ -3647,7 +3647,7 @@ class ManagerWindow(QMainWindow):
         # given up first so nothing is left claiming to be the old version.
         singleinstance.release()
         try:
-            os.execv(command[0], command)
+            os.execve(command[0], command, selfupdate.restart_env())
         except OSError as exc:
             singleinstance.acquire(__version__)
             self.update_label.setText(f"Could not restart into the new version: {exc}")

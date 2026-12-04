@@ -112,8 +112,9 @@ def latest_release_url(repo_url: str) -> str:
     if repo_url.startswith("https://github.com/"):
         owner_name = repo_url.removeprefix("https://github.com/")
         return f"https://api.github.com/repos/{owner_name}/releases/latest"
-    host, _, owner_name = repo_url.partition("://")[2].partition("/")
-    return f"https://{host}/api/v1/repos/{owner_name}/releases/latest"
+    scheme, _, rest = repo_url.partition("://")
+    host, _, owner_name = rest.partition("/")
+    return f"{scheme}://{host}/api/v1/repos/{owner_name}/releases/latest"
 
 
 TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")

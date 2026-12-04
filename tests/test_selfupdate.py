@@ -74,3 +74,11 @@ def test_restart_runs_the_kept_launcher_without_cached(env, monkeypatch):
     kept.write_text("# launcher")
     monkeypatch.setenv("AFFINITY_MANAGER_LAUNCHER", str(kept))
     assert selfupdate.restart_command(["--cached", "--x"]) == [sys.executable, str(kept), "--x"]
+
+
+def test_the_restart_runs_the_latest_release_not_the_installers_branch(env, monkeypatch):
+    monkeypatch.setenv("AFFINITY_MANAGER_SELF_REPO", "https://git.example.org/o/manager")
+    env_out = selfupdate.restart_env({"AFFINITY_MANAGER_REPO": "https://x/installer",
+                                      "AFFINITY_MANAGER_BRANCH": "main", "HOME": "/h"})
+    assert env_out == {"AFFINITY_MANAGER_REPO": "https://git.example.org/o/manager",
+                       "HOME": "/h"}

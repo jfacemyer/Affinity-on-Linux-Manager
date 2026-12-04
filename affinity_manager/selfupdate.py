@@ -67,8 +67,9 @@ def api_url(repo_url: str) -> str:
     if repo_url.startswith("https://github.com/"):
         return ("https://api.github.com/repos/"
                 + repo_url.removeprefix("https://github.com/") + "/releases/latest")
-    host, _, owner_name = repo_url.partition("://")[2].partition("/")
-    return f"https://{host}/api/v1/repos/{owner_name}/releases/latest"
+    scheme, _, rest = repo_url.partition("://")
+    host, _, owner_name = rest.partition("/")
+    return f"{scheme}://{host}/api/v1/repos/{owner_name}/releases/latest"
 
 
 def fetch_latest(repo_url: str | None = None, timeout: float = TIMEOUT) -> Release | None:
@@ -101,6 +102,20 @@ def worth_offering(latest: Release | None, running: str | None = None) -> bool:
 def skip(release: Release) -> None:
     """Not this one. A later release is offered again."""
     settings.set(SKIP_KEY, release.tag)
+
+
+def restart_env(environ: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment for the relaunched run.py.
+
+    Inside the manager, AFFINITY_MANAGER_REPO/_BRANCH name the INSTALLER's
+    source (see installer.py). Handed to run.py as they are, a branch name
+    there would make it start that branch instead of the latest release, and
+    the restarted manager would never be offered an update again. So: the
+    manager's own repository, and no branch."""
+    env = dict(os.environ if environ is None else environ)
+    env["AFFINITY_MANAGER_REPO"] = repo()
+    env.pop("AFFINITY_MANAGER_BRANCH", None)
+    return env
 
 
 def restart_command(argv: list[str] | None = None) -> list[str] | None:

@@ -32,7 +32,7 @@ class Lock:
 @pytest.fixture
 def win(monkeypatch):
     execs, released = [], []
-    monkeypatch.setattr(app.os, "execv", lambda exe, cmd: execs.append(cmd))
+    monkeypatch.setattr(app.os, "execve", lambda exe, cmd, env: execs.append(cmd))
     monkeypatch.setattr(app.singleinstance, "release", lambda: released.append(True))
     monkeypatch.setattr(app.QApplication, "processEvents", staticmethod(lambda: None))
     monkeypatch.setattr(selfupdate, "restart_command", lambda: ["py", "/kept/run.py"])
@@ -71,10 +71,10 @@ def test_skip_remembers_the_version(win, monkeypatch):
 
 
 def test_a_failed_exec_takes_the_lock_back(win, monkeypatch):
-    def fail(exe, cmd):
+    def fail(exe, cmd, env):
         raise OSError("No such file")
     acquired = []
-    monkeypatch.setattr(app.os, "execv", fail)
+    monkeypatch.setattr(app.os, "execve", fail)
     monkeypatch.setattr(app.singleinstance, "acquire", lambda v: acquired.append(v))
     win._restart()
     assert acquired and "Could not restart" in win.update_label.text
