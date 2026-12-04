@@ -1,0 +1,236 @@
+"""The read-only checks behind "Check this prefix", on a fake prefix.
+
+The fake is built to look like what the installer makes: registry files in
+Wine's text format, files beside Affinity.exe, a Wine link. Each test breaks
+one thing and expects that one check, and only it, to say so.
+"""
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from affinity_manager.setup import catalog, checks
+from affinity_manager.setup.engine import Context, State, survey
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+LOADER = {"aol-bootstrap.dll": b"boot", "aol-loader.dll": b"loader", "0Harmony.dll": b"h",
+          "aol/plugins/aol-fixes.dll": b"fixes"}
+VKD3D = {"x64/d3d12.dll": b"d3d12", "x64/d3d12core.dll": b"core"}
+WINMD = b"winmd"
+LAUNCHER = b"launcher"
+NTDLL = b"ntdll r3"
+
+
+def art(kind, ident, files=None, data=b"dl"):
+    return {"id": ident, "version": ident, "url": f"https://e.org/{kind}", "sha256": sha(data),
+            "size": 1, "files": {k: sha(v) for k, v in (files or {}).items()}}
+
+
+def fake_catalog():
+    wine = {"id": "11.22-r3", "version": "11.22", "revision": 3, "recommended": True,
+            "url": "https://e.org/w", "sha256": "a" * 64, "size": 1,
+            "fingerprint": {"lib/wine/x86_64-unix/ntdll.so": sha(NTDLL)}}
+    return catalog.parse({"schema": 1, "wine": [wine, dict(wine, id="11.22-r2", revision=2, recommended=False,
+                                                         fingerprint={})],
+                          "pieces": {"loader": art("loader", "1.0.2", LOADER),
+                                     "vkd3d-proton": art("vkd3d", "3.1", VKD3D),
+                                     "winmetadata": art("winmd", "10.4", {"Windows.winmd": WINMD}),
+                                     "launcher": dict(art("launcher", "x", {"affinity-on-linux.exe": LAUNCHER},
+                                                          data=LAUNCHER))}})
+
+
+FONTS_KEY = r"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"
+
+
+def reg(sections: dict[str, dict[str, str]]) -> str:
+    out = ["WINE REGISTRY Version 2", ""]
+    for key, values in sections.items():
+        out.append(f"[{key}] 1700000000")
+        out.extend(f'"{k}"={v}' for k, v in values.items())
+        out.append("")
+    return "\n".join(out) + "\n"
+
+
+def build_prefix(root: Path) -> Path:
+    p = root / "prefix"
+    (p / "dosdevices").mkdir(parents=True)
+    win = p / "drive_c" / "windows"
+    sys32 = win / "system32"
+    (sys32 / "WinMetadata").mkdir(parents=True)
+    (sys32 / "WinMetadata" / "Windows.winmd").write_bytes(WINMD)
+    (sys32 / "msvcp140.dll").write_bytes(b"vc")
+    (win / "Fonts").mkdir()
+    fonts = {}
+    for name, file in checks.CORE_FONTS:
+        (win / "Fonts" / file).write_bytes(b"ttf")
+        fonts[f"{name} (TrueType)"] = f'"{file}"'
+    (p / "system.reg").write_text(reg({
+        FONTS_KEY: fonts,
+        r"Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full": {"Release": "dword:00080eb1"},
+        r"Software\\Microsoft\\Windows NT\\CurrentVersion": {"ProductName": '"Microsoft Windows 11"',
+                                                             "CurrentBuild": '"22000"'},
+    }))
+    (p / "user.reg").write_text(reg({
+        r"Control Panel\\Desktop": {"LogPixels": "dword:000000c0"},
+        r"Software\\Wine\\DllOverrides": {"d3d12": '"native,builtin"', "d3d12core": '"native,builtin"'},
+        r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
+    }))
+    (p / "winetricks.log").write_text("dotnet48\nvcrun2022\ncorefonts\n")
+    app = p / "drive_c" / "Program Files" / "Affinity" / "Affinity"
+    app.mkdir(parents=True)
+    (app / "Affinity.exe").write_bytes(b"MZ")
+    for rel, data in LOADER.items():
+        (app / rel).parent.mkdir(parents=True, exist_ok=True)
+        (app / rel).write_bytes(data)
+    for rel, data in VKD3D.items():
+        (app / rel.rsplit("/", 1)[-1]).write_bytes(data)
+    (app / "affinity-on-linux.exe").write_bytes(LAUNCHER)
+    webview = p / "drive_c" / "Program Files (x86)" / "Microsoft" / "EdgeWebView" / "Application" / "142.0"
+    webview.mkdir(parents=True)
+    (webview / "msedgewebview2.exe").write_bytes(b"MZ")
+    wine = root / "base" / "Store" / "wine" / "11.22-r3"
+    (wine / "bin").mkdir(parents=True)
+    (wine / "bin" / "wine").write_text("#!")
+    (p / "Affinity-on-Linux-Wine").symlink_to(wine)
+    return p
+
+
+@pytest.fixture
+def prefix(tmp_path, monkeypatch):
+    p = build_prefix(tmp_path)
+    vendors = tmp_path / "vendors"
+    vendors.mkdir()
+    monkeypatch.setattr(checks.probe, "affinity_version", lambda _p: "3.3.3.5004")
+    return p
+
+
+def ctx_for(prefix: Path) -> Context:
+    return Context(prefix=prefix, options={"catalog": fake_catalog(), "base": prefix.parent / "base",
+                                           "opencl_vendors": prefix.parent / "vendors"})
+
+
+def states(prefix: Path) -> dict[str, tuple[State, str]]:
+    return {c.key: (s.state, s.detail) for c, s in survey(checks.components(), ctx_for(prefix))}
+
+
+def only_problem(prefix: Path) -> dict[str, tuple[State, str]]:
+    return {k: v for k, v in states(prefix).items() if v[0] is not State.OK}
+
+
+def test_a_complete_prefix_is_all_ok(prefix):
+    assert only_problem(prefix) == {}
+
+
+def test_nothing_is_written(prefix):
+    before = {p: p.stat().st_mtime_ns for p in prefix.rglob("*") if p.is_file()}
+    states(prefix)
+    after = {p: p.stat().st_mtime_ns for p in prefix.rglob("*") if p.is_file()}
+    assert before == after
+
+
+def app(prefix):
+    return prefix / "drive_c" / "Program Files" / "Affinity" / "Affinity"
+
+
+def test_older_wine_revision_offers_the_newer(prefix, tmp_path):
+    link = prefix / "Affinity-on-Linux-Wine"
+    r2 = tmp_path / "base" / "Store" / "wine" / "11.22-r2"
+    (r2 / "bin").mkdir(parents=True)
+    (r2 / "bin" / "wine").write_text("#!")
+    link.unlink()
+    link.symlink_to(r2)
+    assert only_problem(prefix) == {"wine": (State.OUTDATED, "Wine 11.22-r2 (shared)")}
+
+
+def test_own_copy_is_identified_by_fingerprint(prefix, tmp_path):
+    own = tmp_path / "own" / "ElementalWarrior-wine-11.22"
+    (own / "bin").mkdir(parents=True)
+    (own / "bin" / "wine").write_text("#!")
+    (own / "lib/wine/x86_64-unix").mkdir(parents=True)
+    (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(NTDLL)
+    (prefix / "Affinity-on-Linux-Wine").unlink()
+    (prefix / "ElementalWarriorWine").symlink_to(own)
+    assert states(prefix)["wine"] == (State.OK, "Wine 11.22-r3 (its own copy)")
+    (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"another build")
+    state, detail = states(prefix)["wine"]
+    assert state is State.OUTDATED and "does not list" in detail
+
+
+def test_dangling_wine_link_is_broken(prefix, tmp_path):
+    (prefix / "Affinity-on-Linux-Wine").unlink()
+    (prefix / "Affinity-on-Linux-Wine").symlink_to(tmp_path / "gone")
+    assert only_problem(prefix)["wine"][0] is State.BROKEN
+
+
+def test_a_font_registered_from_another_wine_is_broken(prefix):
+    text = (prefix / "system.reg").read_text().replace(
+        '"Webdings (TrueType)"="webdings.ttf"',
+        '"Webdings (TrueType)"="webdings.ttf"\n"Microsoft Yahei (TrueType)"="Z:\\\\usr\\\\share\\\\wine\\\\fonts\\\\msyh.ttf"')
+    (prefix / "system.reg").write_text(text)
+    state, detail = only_problem(prefix)["fonts"]
+    assert state is State.BROKEN and "Microsoft Yahei" in detail
+
+
+def test_missing_font_registrations_are_broken(prefix):
+    text = (prefix / "system.reg").read_text().replace('"Tahoma Bold (TrueType)"="tahomabd.ttf"\n', "")
+    (prefix / "system.reg").write_text(text)
+    state, detail = only_problem(prefix)["fonts"]
+    assert state is State.BROKEN and "Tahoma Bold" in detail
+
+
+def test_shadowing_winmd_files_are_broken(prefix):
+    (prefix / "drive_c/windows/system32/WinMetadata/Windows.Foundation.winmd").write_bytes(b"x")
+    assert only_problem(prefix)["winmetadata"][0] is State.BROKEN
+
+
+def test_older_loader_is_outdated_and_apl_leftovers_are_broken(prefix):
+    (app(prefix) / "aol-loader.dll").write_bytes(b"older")
+    assert only_problem(prefix)["loader"][0] is State.OUTDATED
+    (app(prefix) / "aol-loader.dll").write_bytes(LOADER["aol-loader.dll"])
+    (app(prefix) / "AffinityHook.exe").write_bytes(b"MZ")
+    assert only_problem(prefix)["loader"][0] is State.BROKEN
+
+
+def test_vkd3d_without_overrides_is_broken(prefix):
+    text = (prefix / "user.reg").read_text().replace('"d3d12"="native,builtin"\n', "")
+    (prefix / "user.reg").write_text(text)
+    state, detail = only_problem(prefix)["vkd3d-proton"]
+    assert state is State.BROKEN and "overrides" in detail
+
+
+def test_wrong_vkd3d_file_is_broken(prefix):
+    (app(prefix) / "d3d12.dll").write_bytes(b"wine's own")
+    assert only_problem(prefix)["vkd3d-proton"][0] is State.BROKEN
+
+
+def test_no_affinity(prefix):
+    (app(prefix) / "Affinity.exe").unlink()
+    assert only_problem(prefix)["affinity"][0] is State.MISSING
+
+
+def test_missing_dotnet_and_renderer(prefix):
+    for name, old in (("system.reg", '"Release"=dword:00080eb1\n'), ("user.reg", '"renderer"="vulkan"\n')):
+        (prefix / name).write_text((prefix / name).read_text().replace(old, ""))
+    problems = only_problem(prefix)
+    assert problems["dotnet48"][0] is State.MISSING
+    assert problems["renderer"][0] is State.MISSING
+    assert set(problems) == {"dotnet48", "renderer"}
+
+
+def test_one_failing_check_does_not_hide_the_rest(prefix, monkeypatch):
+    monkeypatch.setattr(checks.FontsCheck, "status", lambda self, ctx: 1 / 0)
+    result = states(prefix)
+    assert result["fonts"][0] is State.UNKNOWN
+    assert result["affinity"][0] is State.OK
+
+
+@pytest.mark.parametrize("w, h, scale, dpi", [
+    (3840, 2160, 1.5, 192), (2560, 1440, 1.0, 144), (1920, 1080, 1.0, 96),
+    (1920, 1080, 1.25, 120), (1366, 768, 2.0, 192),
+])
+def test_recommended_dpi_matches_the_old_installer(w, h, scale, dpi):
+    assert checks.recommended_dpi(w, h, scale) == dpi

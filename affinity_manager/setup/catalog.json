@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "wine": [
+    {
+      "id": "11.22-r3",
+      "version": "11.22",
+      "revision": 3,
+      "recommended": true,
+      "opencl": "works",
+      "url": "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/11.22-r3/ElementalWarrior-wine-11.22.tar.xz",
+      "sha256": "b7fdbcb00e90e420a6f725ef5e60da0d1d829f2d747dfc2431789960a102082f",
+      "size": 111888128,
+      "top": "ElementalWarrior-wine-11.22",
+      "note": "Wine 11.22 with the full Affinity patch set",
+      "fingerprint": {
+        "lib/wine/x86_64-unix/ntdll.so": "7d972fa37ffef72edd7717aed4aaedce7dffe6fcef4a450a433f186ca12a5302",
+        "lib/wine/x86_64-unix/win32u.so": "5b77ac4764b4a7558007aea14c55f7ce466fa452cf272e2f4d73ee8ed8f5608b"
+      }
+    },
+    {
+      "id": "11.21-r6",
+      "version": "11.21",
+      "revision": 6,
+      "opencl": "works",
+      "url": "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/11.21-r6/ElementalWarrior-wine-11.21.tar.xz",
+      "sha256": "4f74e8676b4f40d4e4fc24e610187c2a6bb16a135b9cf538edf1b4f5de9523e3",
+      "size": 112690388,
+      "top": "ElementalWarrior-wine-11.21",
+      "note": "The previous release, kept as a fallback",
+      "fingerprint": {
+        "lib/wine/x86_64-unix/ntdll.so": "0395ab85beeb38e9b3dc67bade25c3219cabd12ef0e9d2a43fdd2a5cba4142c6",
+        "lib/wine/x86_64-unix/win32u.so": "dcb6eeb0aa97266bfc48c6228e9135d26af3570509d5e03f1f76c10e9a031026"
+      }
+    }
+  ],
+  "pieces": {
+    "vkd3d-proton": {
+      "id": "3.1",
+      "version": "3.1",
+      "url": "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst",
+      "sha256": "b85ea8219b71093a3924913dd7aae6172333dc0c069983ed510816d67f02120b",
+      "size": 5665978,
+      "top": "vkd3d-proton-3.1",
+      "files": {
+        "x64/d3d12.dll": "502694a5fd5e06381ef2cdb33359c5948b6a012938902ddc9e9b381841bc0ce7",
+        "x64/d3d12core.dll": "0dfd690a39ef8361ca3b64e9fd8e945b27d2c568dac5dc0dce1a45abf65914cc"
+      },
+      "note": "Affinity's Direct3D 12, on Vulkan"
+    },
+    "loader": {
+      "id": "1.0.2",
+      "version": "1.0.2",
+      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.0.2/aol-loader-1.0.2.tar.xz",
+      "sha256": "9d226a1b3f651a9a791d9cde3ba485c0d42df3aeda9c28c7a4b154addd7d7ea8",
+      "size": 673836,
+      "top": "aol-loader",
+      "files": {
+        "aol-bootstrap.dll": "d5178431d2fe1ef28c794e4d9db6be46a968fd77526db62aaabd5e0ed38c0385",
+        "aol-loader.dll": "2c750d9eed34979499c1066d078aa23935781650bdb4d88aae1c15f0b63c3cdd",
+        "0Harmony.dll": "77e6901ecc606aec66c2a972782a3779e4f50c037d2d165eb7ececdd4d8f794d",
+        "aol/plugins/aol-fixes.dll": "30b6ba482af7968d340505e89c5810a01c0dbee1fd7c1b1bf028e949d5634ba0"
+      },
+      "note": "Fixes to Affinity's own code, applied in memory"
+    },
+    "launcher": {
+      "id": "cbc4728d",
+      "version": "2026-12-03",
+      "url": "https://github.com/jfacemyer/Linux-Affinity-Manager/raw/main/AffinityHandler/affinity-on-linux.exe",
+      "sha256": "cbc4728d6673fcd278863eb6ccd292a236088d64ec510aa6929970f5d73ed120",
+      "size": 24064,
+      "files": {
+        "affinity-on-linux.exe": "cbc4728d6673fcd278863eb6ccd292a236088d64ec510aa6929970f5d73ed120"
+      },
+      "note": "Opens documents from the file manager and completes the Canva sign-in. Moves into the loader's release (item 10)."
+    },
+    "winmetadata": {
+      "id": "10.4",
+      "version": "Windows.winmd",
+      "url": "https://github.com/ryzendew/AffinityOnLinux/releases/download/10.4-Wine-Affinity/WinMetadata.tar.xz",
+      "sha256": "52d9d646d37425483367af90038a8bf88eb763576b53ef9ebc126483873eabfb",
+      "size": 2286804,
+      "top": "WinMetadata",
+      "files": {
+        "Windows.winmd": "e74592f1e74a77058d041f9c018bd30ffd10628bc839b451742a19680823098a"
+      },
+      "note": "WinRT metadata for the document handoff and the Canva sign-in. To be generated in our Wine build (item 6)."
+    },
+    "winetricks": {
+      "id": "20260125",
+      "version": "20260125",
+      "url": "https://raw.githubusercontent.com/Winetricks/winetricks/20260125/src/winetricks",
+      "sha256": "431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b",
+      "size": 830687,
+      "files": {
+        "winetricks": "431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"
+      },
+      "note": "Used for .NET 4.8 and the Visual C++ runtime only"
+    }
+  }
+}

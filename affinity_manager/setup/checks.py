@@ -1,0 +1,379 @@
+"""The checks behind "Check this prefix": is each piece there and right?
+
+Each component here answers status() by reading files and the registry --
+never by starting Wine, never by touching the network, never by writing. That
+makes the check instant, safe on a prefix that is running (Wine rewrites its
+registry files when it stops, so a value changed in the last few seconds may
+not be on disk yet; nothing worse), and safe on the user's real prefixes.
+
+install() comes later, component by component (the skeleton's step 4). Until
+a component has one it says so rather than pretending.
+
+What the states mean here:
+  OK        present and right
+  OUTDATED  present and working, but something better is on offer: a newer
+            pinned version, or a setting that no longer matches the desktop.
+            Offered to the user, never done behind his back.
+  MISSING   not there
+  BROKEN    there but wrong: not the pinned file, a shadowing leftover, a
+            dangling link. Repair puts it right.
+  UNKNOWN   cannot tell
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import probe, regfile, renderer
+from . import catalog as catalog_mod
+from . import store
+from .engine import Context, InstallError, State, Status
+
+# ── reading a prefix ─────────────────────────────────────────────────────────
+
+
+def _reg(prefix: Path, hive: str, key: str) -> dict[str, str]:
+    """{value name: data as written}, names without their quotes."""
+    out = {}
+    for name, entry in regfile.read_values(prefix / hive, key).items():
+        data = entry.split("=", 1)[1].strip() if "=" in entry else ""
+        out[name.strip('"')] = data
+    return out
+
+
+def _string(data: str | None) -> str | None:
+    if data and data.startswith('"') and data.endswith('"'):
+        return data[1:-1].replace("\\\\", "\\")
+    return None
+
+
+def _dword(data: str | None) -> int | None:
+    m = re.fullmatch(r"dword:([0-9a-fA-F]{8})", data or "")
+    return int(m[1], 16) if m else None
+
+
+def _sha(path: Path) -> str | None:
+    try:
+        return store.sha256_of(path)
+    except OSError:
+        return None
+
+
+def winetricks_log(prefix: Path) -> set[str]:
+    try:
+        return {line.strip() for line in (prefix / "winetricks.log").read_text(
+            encoding="utf-8", errors="replace").splitlines() if line.strip()}
+    except OSError:
+        return set()
+
+
+def _cat(ctx: Context) -> catalog_mod.Catalog:
+    cat = ctx.options.get("catalog")
+    if not isinstance(cat, catalog_mod.Catalog):
+        cat = catalog_mod.load()
+        ctx.options["catalog"] = cat
+    return cat
+
+
+def _path_option(ctx: Context, name: str) -> Path | None:
+    value = ctx.options.get(name)
+    return Path(value) if isinstance(value, (str, Path)) else None
+
+
+def _base(ctx: Context) -> Path | None:
+    return _path_option(ctx, "base")
+
+
+# ── the components ───────────────────────────────────────────────────────────
+
+
+@dataclass
+class Check:
+    key: str
+    title: str
+    summary: str
+    details: str = ""
+    requires: tuple[str, ...] = ()
+    needs_interaction: bool = False
+
+    def status(self, ctx: Context) -> Status:
+        raise NotImplementedError
+
+    def install(self, ctx: Context) -> None:
+        raise InstallError(f"Setting up {self.title} from the manager is not built yet.")
+
+
+class WineCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        prefix, cat = ctx.prefix, _cat(ctx)
+        link = store.wine_link(prefix)
+        if link is None:
+            return Status(State.MISSING, "no Wine build linked to this prefix")
+        target = link.resolve()
+        if not (target / "bin" / "wine").is_file():
+            return Status(State.BROKEN, f"the Wine link points at {target}, which is not there")
+        build_id = store.linked_build(prefix, _base(ctx))
+        build = cat.wine_by_id(build_id) if build_id else None
+        shared = build_id is not None
+        if build is None and not shared:
+            build = cat.identify_wine(lambda rel: _sha(target / rel))
+        where = "shared" if shared else "its own copy"
+        if build is None:
+            m = re.search(r"(\d+\.\d+)", target.name)
+            version = m[1] if m else target.name
+            rec = cat.recommended_wine()
+            label = f"Wine {build_id}" if shared else f"Wine {version}, a build this manager does not list"
+            return Status(State.OUTDATED, f"{label} ({where})", available=rec.id)
+        newer = cat.newer_revision(build)
+        if newer:
+            return Status(State.OUTDATED, f"Wine {build.id} ({where})", available=newer.id)
+        rec = cat.recommended_wine()
+        hint = "" if build.id == rec.id else f"; {rec.id} is recommended"
+        return Status(State.OK, f"Wine {build.id} ({where}){hint}")
+
+
+class DotNetCheck(Check):
+    RELEASE_48 = 528040          # NDP v4 Full "Release" for .NET Framework 4.8
+
+    def status(self, ctx: Context) -> Status:
+        release = _dword(_reg(ctx.prefix, "system.reg",
+                              r"Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full").get("Release"))
+        if release is None:
+            return Status(State.MISSING, ".NET Framework 4.8 is not installed")
+        if release < self.RELEASE_48:
+            return Status(State.BROKEN, f".NET Framework older than 4.8 (release {release})")
+        return Status(State.OK, ".NET Framework 4.8")
+
+
+class VcRuntimeCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        dll = ctx.prefix / "drive_c" / "windows" / "system32" / "msvcp140.dll"
+        logged = "vcrun2022" in winetricks_log(ctx.prefix)
+        if not dll.is_file():
+            return Status(State.MISSING, "the Visual C++ 2022 runtime is not installed")
+        if not logged:
+            return Status(State.OK, "Visual C++ runtime present (not installed by winetricks)")
+        return Status(State.OK, "Visual C++ 2022 runtime")
+
+
+# The registrations the installer's font step writes: (name in the Fonts key, file).
+CORE_FONTS = (
+    ("Andale Mono", "andalemo.ttf"), ("Arial", "arial.ttf"), ("Arial Bold", "arialbd.ttf"),
+    ("Arial Bold Italic", "arialbi.ttf"), ("Arial Italic", "ariali.ttf"),
+    ("Arial Black", "ariblk.ttf"), ("Comic Sans MS", "comic.ttf"),
+    ("Comic Sans MS Bold", "comicbd.ttf"), ("Courier New", "cour.ttf"),
+    ("Courier New Bold", "courbd.ttf"), ("Courier New Bold Italic", "courbi.ttf"),
+    ("Courier New Italic", "couri.ttf"), ("Georgia", "georgia.ttf"),
+    ("Georgia Bold", "georgiab.ttf"), ("Georgia Italic", "georgiai.ttf"),
+    ("Georgia Bold Italic", "georgiaz.ttf"), ("Impact", "impact.ttf"),
+    ("Times New Roman", "times.ttf"), ("Times New Roman Bold", "timesbd.ttf"),
+    ("Times New Roman Bold Italic", "timesbi.ttf"), ("Times New Roman Italic", "timesi.ttf"),
+    ("Trebuchet MS", "trebuc.ttf"), ("Trebuchet MS Bold", "trebucbd.ttf"),
+    ("Trebuchet MS Bold Italic", "trebucbi.ttf"), ("Trebuchet MS Italic", "trebucit.ttf"),
+    ("Verdana", "verdana.ttf"), ("Verdana Bold", "verdanab.ttf"),
+    ("Verdana Bold Italic", "verdanaz.ttf"), ("Verdana Italic", "verdanai.ttf"),
+    ("Webdings", "webdings.ttf"), ("Tahoma", "tahoma.ttf"), ("Tahoma Bold", "tahomabd.ttf"),
+)
+
+
+class FontsCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        regs = _reg(ctx.prefix, "system.reg", regfile.FONTS_KEY)
+        fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
+        missing = [name for name, file in CORE_FONTS
+                   if f"{name} (TrueType)" not in regs or not (fonts_dir / file).is_file()]
+        foreign = [name.removesuffix(" (TrueType)") for name, data in regs.items()
+                   if "\\share\\wine\\fonts\\" in (_string(data) or "").lower().replace("/", "\\")]
+        if foreign:
+            return Status(State.BROKEN, "fonts registered from another Wine's folder: "
+                          + ", ".join(sorted(foreign)[:3]) + (" …" if len(foreign) > 3 else ""))
+        if len(missing) == len(CORE_FONTS):
+            return Status(State.MISSING, "the core fonts are not installed")
+        if missing:
+            return Status(State.BROKEN, f"{len(missing)} of {len(CORE_FONTS)} core fonts not "
+                          "registered, e.g. " + ", ".join(missing[:3]))
+        return Status(State.OK, f"all {len(CORE_FONTS)} core fonts registered")
+
+
+class WindowsVersionCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        values = _reg(ctx.prefix, "system.reg", r"Software\\Microsoft\\Windows NT\\CurrentVersion")
+        product = _string(values.get("ProductName")) or ""
+        build = _string(values.get("CurrentBuild")) or ""
+        if not product:
+            return Status(State.UNKNOWN, "the Windows version is not recorded")
+        if "Windows 11" in product or (build.isdigit() and int(build) >= 22000):
+            return Status(State.OK, "Windows 11")
+        return Status(State.BROKEN, f"{product}; Affinity is tested on Windows 11")
+
+
+class RendererCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        value = renderer.renderer_setting(ctx.prefix)
+        if value is None:
+            return Status(State.MISSING, "Wine's renderer is not set, so it draws with OpenGL")
+        if value.lower() == "vulkan":
+            return Status(State.OK, "Vulkan")
+        if value.lower() == "gl":
+            return Status(State.OK, "OpenGL (chosen)")
+        return Status(State.BROKEN, f"renderer {value!r}, which Affinity's drawing cannot use")
+
+
+class DpiCheck(Check):
+    """Reports the interface size; never flags it. A prefix made by the old
+    installer does not record whether its size was chosen or defaulted, so
+    any "should be" here would nag people about a size they picked."""
+
+    def status(self, ctx: Context) -> Status:
+        dpi = _dword(_reg(ctx.prefix, "user.reg", r"Control Panel\\Desktop").get("LogPixels")) or 96
+        return Status(State.OK, f"interface at {round(dpi * 100 / 96)}%")
+
+
+def recommended_dpi(width_px: int, height_px: int, scale: float) -> int:
+    """LogPixels for a new install: the larger of a resolution rule and the
+    desktop's scale factor, on Wine's 12-dpi steps. The old installer's rule,
+    kept because it is what every existing install was given (a 4K screen at
+    150% gets 192, i.e. 200%)."""
+    if width_px >= 3840 or height_px >= 2160:
+        by_resolution = 192
+    elif width_px >= 2560 or height_px >= 1440:
+        by_resolution = 144
+    else:
+        by_resolution = 96
+    by_scale = max(96, min(480, round(96 * scale / 12) * 12))
+    return max(by_resolution, by_scale)
+
+
+class WinMetadataCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        art = _cat(ctx)["winmetadata"]
+        folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
+        winmd = folder / "Windows.winmd"
+        shadows = sorted(p.name for p in folder.glob("Windows.*.winmd")) if folder.is_dir() else []
+        if not winmd.is_file():
+            return Status(State.MISSING, "Windows.winmd is not installed")
+        if shadows:
+            return Status(State.BROKEN, f"{len(shadows)} per-namespace files shadow Windows.winmd, "
+                          "so documents handed to Affinity never open")
+        if _sha(winmd) != art.files["Windows.winmd"]:
+            return Status(State.BROKEN, "Windows.winmd is not the pinned file")
+        return Status(State.OK, "Windows.winmd")
+
+
+class AffinityCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        if not probe.has_affinity(ctx.prefix):
+            return Status(State.MISSING, "Affinity is not installed")
+        version = probe.affinity_version(ctx.prefix)
+        return Status(State.OK, f"Affinity {version}" if version else "Affinity (version unknown)")
+
+
+class WebView2Check(Check):
+    def status(self, ctx: Context) -> Status:
+        app = ctx.prefix / "drive_c" / "Program Files (x86)" / "Microsoft" / "EdgeWebView" / "Application"
+        found = sorted(p.parent.name for p in app.glob("*/msedgewebview2.exe")) if app.is_dir() else []
+        if not found:
+            return Status(State.MISSING, "WebView2 is not installed, so Affinity's Help is blank")
+        return Status(State.OK, f"WebView2 {found[-1]}")
+
+
+def _overrides(prefix: Path) -> dict[str, str]:
+    return {k.lower(): (_string(v) or "") for k, v in
+            _reg(prefix, "user.reg", r"Software\\Wine\\DllOverrides").items()}
+
+
+class Vkd3dCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        art = _cat(ctx)["vkd3d-proton"]
+        app = probe.affinity_dir(ctx.prefix)
+        names = {rel.rsplit("/", 1)[-1]: sha for rel, sha in art.files.items()}
+        present = {n: _sha(app / n) for n in names}
+        if not any(present.values()):
+            return Status(State.MISSING, "vkd3d-proton is not beside Affinity.exe")
+        wrong = [n for n, sha in names.items() if present[n] != sha]
+        if wrong:
+            return Status(State.BROKEN, f"{', '.join(wrong)} beside Affinity.exe "
+                          f"{'is' if len(wrong) == 1 else 'are'} not vkd3d-proton {art.version}")
+        ov = _overrides(ctx.prefix)
+        if not all(ov.get(d, "").startswith("native") for d in ("d3d12", "d3d12core")):
+            return Status(State.BROKEN, "the d3d12 overrides are missing, so Wine's own D3D12 is used")
+        return Status(State.OK, f"vkd3d-proton {art.version}")
+
+
+# AffinityPluginLoader's files, which the loader replaces; any left behind
+# would load the old one.
+APL_FILES = ("AffinityHook.exe", "AffinityBootstrap.dll", "AffinityPluginLoader.dll")
+
+
+class LoaderCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        art = _cat(ctx)["loader"]
+        app = probe.affinity_dir(ctx.prefix)
+        leftovers = [n for n in APL_FILES if (app / n).exists()]
+        present = {rel: _sha(app / rel) for rel in art.files}
+        if not any(present.values()):
+            if leftovers:
+                return Status(State.OUTDATED, "AffinityPluginLoader (the old loader)", available=art.version)
+            return Status(State.MISSING, "the Affinity on Linux loader is not installed")
+        if leftovers:
+            return Status(State.BROKEN, "AffinityPluginLoader's files are still there and would load the old loader")
+        if any(present[rel] != sha for rel, sha in art.files.items()):
+            have = probe._pe_product_version(app / "aol-loader.dll")
+            label = f"loader {have}" if have else "a different loader version"
+            return Status(State.OUTDATED, label, available=art.version)
+        return Status(State.OK, f"loader {art.version}")
+
+
+class LauncherCheck(Check):
+    def status(self, ctx: Context) -> Status:
+        art = _cat(ctx)["launcher"]
+        exe = probe.affinity_dir(ctx.prefix) / "affinity-on-linux.exe"
+        sha = _sha(exe)
+        if sha is None:
+            return Status(State.MISSING, "affinity-on-linux.exe is not installed, so documents "
+                          "cannot be opened from the file manager")
+        if sha != art.sha256:
+            return Status(State.OUTDATED, "a different affinity-on-linux.exe", available=art.version)
+        return Status(State.OK, f"affinity-on-linux.exe ({art.version})")
+
+
+class OpenClCheck(Check):
+    VENDORS = Path("/etc/OpenCL/vendors")
+
+    def status(self, ctx: Context) -> Status:
+        cat = _cat(ctx)
+        build_id = store.linked_build(ctx.prefix, _base(ctx))
+        build = cat.wine_by_id(build_id) if build_id else None
+        if build is not None and build.opencl == "off":
+            return Status(State.OK, "off: it deadlocks Affinity on this Wine build")
+        vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
+        icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
+        if not icds:
+            return Status(State.OK, "off: no OpenCL driver is installed on this system")
+        return Status(State.OK, "on (" + ", ".join(icds) + ")")
+
+
+def components() -> list[Check]:
+    """Everything the instant check looks at, in the order the panel shows it."""
+    return [
+        WineCheck("wine", "Wine", "The Wine build this prefix runs on."),
+        DotNetCheck("dotnet48", ".NET Framework 4.8", "Affinity 3 is a .NET 4.8 application."),
+        VcRuntimeCheck("vcrun2022", "Visual C++ runtime", "Microsoft's C++ runtime, for Affinity's native code."),
+        FontsCheck("fonts", "Core fonts", "Tahoma, Arial and the other fonts Affinity's interface uses."),
+        WindowsVersionCheck("winver", "Windows version", "The Windows version Wine reports to Affinity."),
+        RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL."),
+        DpiCheck("dpi", "Interface size", "How large Affinity draws its interface."),
+        WinMetadataCheck("winmetadata", "WinRT metadata",
+                         "What lets a running Affinity receive documents and the Canva sign-in."),
+        AffinityCheck("affinity", "Affinity", "Affinity itself."),
+        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window."),
+        Vkd3dCheck("vkd3d-proton", "vkd3d-proton", "Affinity's Direct3D 12 drawing, on Vulkan.",
+                   requires=("affinity",)),
+        LoaderCheck("loader", "Affinity on Linux loader", "Fixes to Affinity's own code, applied as it starts.",
+                    requires=("affinity",)),
+        LauncherCheck("launcher", "Launcher", "Opens documents from the file manager and completes the sign-in.",
+                      requires=("affinity",)),
+        OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters."),
+    ]
