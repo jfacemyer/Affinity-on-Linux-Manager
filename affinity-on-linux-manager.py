@@ -40,10 +40,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 # The public home: a fork of the upstream installer that carries this work.
@@ -268,8 +270,61 @@ def prune(root: Path, keep: int = KEEP, current: Path | None = None) -> list[Pat
     return removed
 
 
-# ── before starting anything ─────────────────────────────────────────────────
+# ── PyQt6 ────────────────────────────────────────────────────────────────────
+#
+# The manager is a Qt application, and PyQt6 is the one thing it needs that
+# Python does not come with. Where it is missing the launcher offers, in
+# order of preference:
+#
+#   1. the distribution's own package -- updated with the rest of the system.
+#      The exact sudo command is shown before anything runs, and the package
+#      manager asks its own questions in the terminal.
+#   2. PyQt6's official wheels from PyPI, unpacked into the manager's own
+#      folder -- no password, nothing outside ~/.local/share, removed by
+#      deleting that folder. The versions and their SHA-256 are pinned here,
+#      so what is unpacked is exactly what was tested.
+#
+# Choosing the wheels is remembered: after a Python upgrade (PyQt6-sip is
+# built per Python version) they are fetched again without asking, which
+# matters for the menu entry, where there is no terminal to ask in.
 
+PYQT_VERSION = "6.12.1"
+PYQT_WHEELS = {
+    # (PyPI project, version): {python tag or "*": (file name, sha256)}
+    ("PyQt6", PYQT_VERSION): {"*": (
+        "pyqt6-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl",
+        "b432aa5ffbdaf90a0b909fd47cb1aa908808ae20928561beed0db9fe2ac6347e")},
+    ("PyQt6-Qt6", PYQT_VERSION): {"*": (
+        "pyqt6_qt6-6.12.1-py3-none-manylinux_2_34_x86_64.whl",
+        "33208952342131e0477a461e31c654b679fa71b2b32af96422587ed0ea3e47ca")},
+    ("PyQt6-sip", "13.13.1"): {
+        "cp310": ("pyqt6_sip-13.13.1-cp310-cp310-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+                  "a8a6758e3c49da9106887d6ce53231aa8434736985a3aa4db15927b713bc8f50"),
+        "cp311": ("pyqt6_sip-13.13.1-cp311-cp311-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+                  "19262605e2a3bc62284f118efdc0cd2db891bfbdb4d5c98b497df4efd2eac80b"),
+        "cp312": ("pyqt6_sip-13.13.1-cp312-cp312-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+                  "5417e01a4b3079d60dc9401739c1a851ec7a2267b67b5cc57424a202b6f75044"),
+        "cp313": ("pyqt6_sip-13.13.1-cp313-cp313-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+                  "50b6d3a20076457ac1675a235721947b6fd9493017d36b6ef42397a8f38da0f6"),
+        "cp314": ("pyqt6_sip-13.13.1-cp314-cp314-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+                  "c3bbc6d119c581d3f90a5c3cfc97025e6ae2ccc5bfc87a2fa68fe3d72ec2e631"),
+        "cp315": ("pyqt6_sip-13.13.1-cp315-cp315-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+                  "6478e99eb2a096160987bf4e789fe81e70cf80eeb672a0fae7fedfafe33860f7"),
+    },
+}
+WHEELS_GLIBC = (2, 34)          # manylinux_2_34: the oldest glibc they run on
+WHEELS_MB = 92                  # what the three downloads come to
+WHEELS_DISK_MB = 275            # and what they take unpacked
+
+# os-release ID / ID_LIKE -> the package and the command that installs it
+PACKAGES = [
+    (("arch",), ["sudo", "pacman", "-S", "--needed", "python-pyqt6"]),
+    (("fedora", "rhel"), ["sudo", "dnf", "install", "python3-pyqt6"]),
+    (("debian", "ubuntu"), ["sudo", "apt", "install", "python3-pyqt6"]),
+    (("opensuse", "suse"), ["sudo", "zypper", "install", "python3-PyQt6"]),
+]
+# Read-only systems: the package manager is not the way to add software.
+IMMUTABLE_IDS = {"steamos", "bazzite", "aurora", "bluefin", "silverblue", "kinoite"}
 
 PYQT_HINT = """\
 The manager needs PyQt6, and it is not installed. Install it with your
@@ -280,18 +335,257 @@ distribution's package manager, then run this again:
   Debian, Ubuntu, Mint, Pop!_OS:         sudo apt install python3-pyqt6
   openSUSE:                              sudo zypper install python3-PyQt6
 
-(The installer offers to do this for you; this does not, because it should
-not be running a package manager on your behalf.)"""
+Or run the curl command in a terminal, and it will offer to set PyQt6 up for
+the manager alone, without a password."""
+
+
+def pyqt_dir() -> Path:
+    return data_root() / "pyqt6"
+
+
+def chose_wheels_marker() -> Path:
+    return data_root() / "pyqt6-chosen"
+
+
+def qt_importable(extra: Path | None = None) -> bool:
+    """Can this Python import PyQt6's widgets, with `extra` on its path?
+    Asked of a child process, so a failed or half-done import here cannot
+    leave this one in a strange state."""
+    env = dict(os.environ)
+    if extra is not None:
+        env["PYTHONPATH"] = os.pathsep.join(
+            p for p in (str(extra), env.get("PYTHONPATH", "")) if p)
+    try:
+        done = subprocess.run([sys.executable, "-c", "import PyQt6.QtWidgets"],
+                              env=env, capture_output=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0
+
+
+def os_release(path: Path = Path("/etc/os-release")) -> dict[str, str]:
+    out = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep:
+            out[key.strip()] = value.strip().strip('"').strip("'")
+    return out
+
+
+def package_command(release: dict[str, str], ostree: bool | None = None) -> list[str] | None:
+    """The command that installs PyQt6 from the distribution, or None where
+    there is none to offer (unknown distribution, or a read-only one)."""
+    ostree = Path("/run/ostree-booted").exists() if ostree is None else ostree
+    ids = [release.get("ID", "")] + release.get("ID_LIKE", "").split()
+    ids = [i.lower() for i in ids if i]
+    if ostree or any(i in IMMUTABLE_IDS for i in ids):
+        return None
+    for family, command in PACKAGES:
+        if any(i in family for i in ids):
+            return command
+    return None
+
+
+def glibc() -> tuple[int, ...] | None:
+    try:
+        text = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (ValueError, OSError):
+        return None
+    m = re.fullmatch(r"glibc (\d+)\.(\d+).*", text)
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def wheels_possible() -> str | None:
+    """None when the pinned wheels can run here, or why they cannot."""
+    import platform
+    if platform.machine() != "x86_64":
+        return f"PyQt6's wheels are only pinned here for x86_64, and this is {platform.machine()}."
+    found = glibc()
+    if found is None or found < WHEELS_GLIBC:
+        need = ".".join(map(str, WHEELS_GLIBC))
+        return f"PyQt6's wheels need glibc {need} or newer."
+    if python_tag() not in PYQT_WHEELS[("PyQt6-sip", "13.13.1")]:
+        return (f"PyQt6's wheels are not pinned for Python {python_tag()} yet; "
+                "a newer release of the manager will have them.")
+    return None
+
+
+def python_tag() -> str:
+    return f"cp{sys.version_info[0]}{sys.version_info[1]}"
+
+
+def wheel_list() -> list[tuple[str, str, str, str]]:
+    """(project, version, file name, sha256) for this Python."""
+    out = []
+    for (project, version), files in PYQT_WHEELS.items():
+        name, sha = files.get("*") or files[python_tag()]
+        out.append((project, version, name, sha))
+    return out
+
+
+def wheel_url(project: str, version: str, file_name: str) -> str:
+    """Where PyPI keeps the file. Asked of PyPI's JSON API, since the file
+    URLs carry a content hash and cannot be built from the name."""
+    with urllib.request.urlopen(f"https://pypi.org/pypi/{project}/{version}/json",
+                                timeout=30) as response:
+        data = json.load(response)
+    for entry in data.get("urls", []):
+        if entry.get("filename") == file_name:
+            return entry["url"]
+    raise Refused(f"PyPI no longer lists {file_name}.")
+
+
+def install_wheels(target: Path, fetch=None, locate=wheel_url) -> None:
+    """Download the pinned wheels, check each against its pinned SHA-256,
+    and unpack them into `target`, replacing what was there only once all of
+    them are in hand."""
+    fetch = fetch or download
+    partial = target.with_name(f"{target.name}.partial-{os.getpid()}")
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    try:
+        for project, version, name, sha in wheel_list():
+            say(f"downloading {name}")
+            try:
+                data = fetch(locate(project, version, name))
+            except OSError as exc:
+                raise Refused(f"could not download {name}: {exc}") from exc
+            if hashlib.sha256(data).hexdigest() != sha:
+                raise Refused(f"{name} is not the file that was tested "
+                              "(its SHA-256 differs), so it was not used.")
+            with zipfile.ZipFile(io.BytesIO(data)) as wheel:
+                for member in wheel.namelist():
+                    dest = (partial / member).resolve()
+                    if not dest.is_relative_to(partial.resolve()):
+                        raise Refused(f"{name} has a file outside its folder: {member}")
+                wheel.extractall(partial)
+        shutil.rmtree(target, ignore_errors=True)
+        partial.replace(target)
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+
+
+class Terminal:
+    """The user's terminal, opened directly. Read and write separately: a
+    terminal is not seekable, and Python refuses "r+" on it in text mode."""
+
+    def __init__(self, path: str = "/dev/tty"):
+        self._in = open(path, encoding="utf-8")   # noqa: SIM115 - closed in close()
+        try:
+            self._out = open(path, "w", encoding="utf-8")   # noqa: SIM115
+        except OSError:
+            self._in.close()
+            raise
+
+    def write(self, text: str) -> None:
+        self._out.write(text)
+
+    def flush(self) -> None:
+        self._out.flush()
+
+    def readline(self) -> str:
+        self._out.flush()
+        return self._in.readline()
+
+    def close(self) -> None:
+        self._out.close()
+        self._in.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+def _tty() -> Terminal | None:
+    try:
+        return Terminal()
+    except OSError:
+        return None
+
+
+def ask_pyqt(command: list[str] | None, wheels_why_not: str | None, tty) -> str:
+    """'package', 'wheels' or 'quit'. stdin is the script itself when it was
+    piped from curl, so the question goes to the terminal directly."""
+    options = []
+    if command:
+        text = ("Install your distribution's package (recommended):\n"
+                f"       {' '.join(command)}\n"
+                "       sudo will ask for your password.")
+        options.append(("package", text))
+    if wheels_why_not is None:
+        where = str(pyqt_dir()).replace(str(Path.home()), "~", 1)
+        text = (f"Download PyQt6 for the manager only, no password:\n"
+                f"       about {WHEELS_MB} MB, {WHEELS_DISK_MB} MB once unpacked, into {where}")
+        options.append(("wheels", text))
+    options.append(("quit", "Quit"))
+    tty.write("\nThe manager needs PyQt6, and it is not installed.\n\n")
+    for n, (_, text) in enumerate(options, 1):
+        tty.write(f"  {n}) {text}\n")
+    if wheels_why_not:
+        tty.write(f"\n  ({wheels_why_not})\n")
+    tty.write("\nChoose [1]: ")
+    tty.flush()
+    answer = tty.readline().strip() or "1"
+    try:
+        return options[int(answer) - 1][0]
+    except (ValueError, IndexError):
+        return "quit"
+
+
+def ensure_pyqt(tty_open=_tty, ask=ask_pyqt) -> Path | None:
+    """Make PyQt6 importable. Returns the folder to put on PYTHONPATH, or
+    None when the system's own PyQt6 is used."""
+    if qt_importable():
+        return None
+    mine = pyqt_dir()
+    if mine.is_dir() and qt_importable(mine):
+        return mine
+    why_not = wheels_possible()
+    if chose_wheels_marker().exists() and why_not is None:
+        say("PyQt6 for this Python is missing; fetching it again, as chosen before")
+        install_wheels(mine)
+        if qt_importable(mine):
+            return mine
+    tty = tty_open()
+    if tty is None:
+        raise Refused(PYQT_HINT)
+    with tty:
+        command = package_command(os_release())
+        choice = ask(command, why_not, tty)
+    if choice == "package" and command:
+        with open("/dev/tty", encoding="utf-8") as terminal:
+            subprocess.run(command, stdin=terminal, check=False)
+        if qt_importable():
+            return None
+        raise Refused(
+            "PyQt6 still cannot be imported. If the package was installed, this "
+            f"Python ({sys.executable}) may not be the system's; run the curl "
+            "command with /usr/bin/python3, or choose the download instead.")
+    if choice == "wheels" and why_not is None:
+        install_wheels(mine)
+        if not qt_importable(mine):
+            raise Refused(
+                "PyQt6 was downloaded but does not load. Qt needs a few system "
+                "libraries (libxkbcommon, libEGL, fontconfig, and libxcb-cursor0 "
+                "under X11); installing your distribution's python3-pyqt6 brings "
+                "them all.")
+        chose_wheels_marker().parent.mkdir(parents=True, exist_ok=True)
+        chose_wheels_marker().write_text(f"PyQt6 {PYQT_VERSION}\n", encoding="utf-8")
+        return mine
+    raise Refused("PyQt6 is needed. Nothing was installed.")
 
 
 def check_environment() -> None:
     if sys.version_info < MIN_PYTHON:
         raise Refused(f"Python {'.'.join(map(str, MIN_PYTHON))} or newer is "
                       f"needed; this is {sys.version.split()[0]}.")
-    try:
-        import PyQt6.QtWidgets  # noqa: F401
-    except ImportError:
-        raise Refused(PYQT_HINT) from None
 
 
 def _newest_or_refuse(root: Path, why: str) -> Path:
@@ -378,6 +672,7 @@ def main(argv=None, run=None) -> int:
     name = branch()
     try:
         check_environment()
+        qt_path = ensure_pyqt()
         root = cache_root(name)
         if cached and copies(root):
             copy = copies(root)[0]
@@ -409,6 +704,10 @@ def main(argv=None, run=None) -> int:
     os.environ.pop("AFFINITY_MANAGER_BRANCH", None)
     if launcher is not None:
         os.environ["AFFINITY_MANAGER_LAUNCHER"] = str(launcher)
+    # PyQt6 from the manager's own folder, when that is where it is.
+    if qt_path is not None:
+        os.environ["PYTHONPATH"] = os.pathsep.join(
+            p for p in (str(qt_path), os.environ.get("PYTHONPATH", "")) if p)
     # Started by pasting the curl line, rather than from the kept copy (the
     # menu entry, or "Update and restart"): the manager offers a menu entry
     # then, every time there is none, since that is how someone who said no

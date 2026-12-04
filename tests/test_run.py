@@ -54,6 +54,7 @@ def env(tmp_path, monkeypatch):
                  "AFFINITY_MANAGER_SELF_REPO", "AFFINITY_MANAGER_LAUNCHER"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(run, "check_environment", lambda: None)
+    monkeypatch.setattr(run, "ensure_pyqt", lambda: None)
     monkeypatch.setattr(run, "in_use", lambda path: False)
     calls = []
     served = {"data": tarball(), "tag": "v1.0.0"}

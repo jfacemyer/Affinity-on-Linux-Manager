@@ -21,8 +21,11 @@ That downloads the latest release of the manager into
 latest release, and works offline from the last copy. It installs nothing on
 your system. Deleting the cache folder is always safe.
 
-It needs Python 3.10 or newer and PyQt6. If PyQt6 is missing it prints the
-command for your distribution.
+It needs Python 3.10 or newer and PyQt6. If PyQt6 is missing it offers your
+distribution's package first, showing the exact `sudo` command before running
+it. Otherwise it downloads PyQt6's official wheels from PyPI into the manager's
+own folder, with no password needed, and checks each one against the checksum
+pinned in the launcher.
 
 From a clone instead:
 
