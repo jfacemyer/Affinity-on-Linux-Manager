@@ -165,6 +165,13 @@ def test_the_options_choose_wine_and_leave_out_the_help_window(new_dialog):
     assert "(recommended)" in new_dialog.wine.itemText(0)
 
 
+def test_the_document_title_can_be_left_out(new_dialog):
+    assert new_dialog.document_title.isChecked()
+    new_dialog.document_title.setChecked(False)
+    _options, skip = new_dialog.install_options()
+    assert skip == {"document-title"}
+
+
 # ── Remove, several at once ──────────────────────────────────────────────────
 
 def plan(name, *, shared=None):

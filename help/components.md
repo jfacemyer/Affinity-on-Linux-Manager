@@ -58,7 +58,11 @@ vkd3d-proton runs Affinity's Direct3D 12 drawing on Vulkan, on your GPU. Its fil
 
 ### Affinity on Linux loader
 
-The Affinity on Linux loader applies fixes to Affinity's own code as it starts. Nothing in Affinity's files is changed.
+The Affinity on Linux loader applies fixes to Affinity's own code as it starts. Nothing in Affinity's files is changed. Plugins made for AffinityPluginLoader, the loader it replaced, are kept in `aol/apl-plugins` when it is replaced; from version 1.1.0 the loader runs them there, through its compatibility layer.
+
+### Document title
+
+The Affinity Document Title plugin. Affinity names its window only "Affinity", so the active document's name shows only on its tab; this shows it in the menu bar as well, between the menus and the window buttons. It is optional: a new prefix gets it unless you leave it out under Options, and the panel's Install button adds it later. Turn it off in Affinity's Preferences. Up to version 1.0.2 the loader's own fixes showed the title, so on a prefix where they did, the manager installs it with the loader update to keep it.
 
 ### Launcher
 

@@ -264,3 +264,24 @@ def test_the_panel_never_shows_another_prefixs_check(tmp_path):
                           findings=[sc.Finding("GPU", sc.PROBLEM, "")]), panel.reports)
     panel._prefix = tmp_path / "Test"
     assert panel.last_start_check() == ""
+
+
+def test_an_optional_piece_that_is_not_installed_is_no_problem(tmp_path):
+    _qapp()
+    from PyQt6.QtWidgets import QPushButton
+
+    from affinity_manager.setup import checks
+    from affinity_manager.setup.engine import State, Status
+    from affinity_manager.statepanel import StatePanel
+    by_key = {c.key: c for c in checks.components()}
+    panel = StatePanel()
+    panel._prefix = tmp_path
+    panel._results = [(by_key["loader"], Status(State.OK, "loader 1.1.0")),
+                      (by_key["document-title"], Status(State.OFF, "optional"))]
+    panel._fill()
+    assert panel.summary.text().startswith("1 of 1 OK")
+    assert "to update or repair" not in panel.summary.text()
+    assert panel.update_all.text() == "Update all" and not panel.update_all.isEnabled()
+    buttons = [panel.tree.itemWidget(panel.tree.topLevelItem(i), 3)
+               for i in range(panel.tree.topLevelItemCount())]
+    assert [b.text() for b in buttons if isinstance(b, QPushButton)] == ["Install"]

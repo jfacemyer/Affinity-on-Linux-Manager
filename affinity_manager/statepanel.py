@@ -34,10 +34,12 @@ from .setup import checks
 from .setup.engine import Context, State, survey
 
 WORDS = {State.OK: ("●", "OK"), State.OUTDATED: ("▲", "Update"), State.MISSING: ("○", "Missing"),
-         State.BROKEN: ("✕", "Needs repair"), State.UNKNOWN: ("?", "Unknown")}
+         State.BROKEN: ("✕", "Needs repair"), State.UNKNOWN: ("?", "Unknown"),
+         State.OFF: ("○", "Not installed")}
 COLOR_KEYS = {State.OK: "ok", State.OUTDATED: "warn", State.MISSING: "bad",
-              State.BROKEN: "bad", State.UNKNOWN: "dim"}
-ACTIONS = {State.OUTDATED: "Update", State.MISSING: "Install", State.BROKEN: "Repair"}
+              State.BROKEN: "bad", State.UNKNOWN: "dim", State.OFF: "dim"}
+ACTIONS = {State.OUTDATED: "Update", State.MISSING: "Install", State.BROKEN: "Repair",
+           State.OFF: "Install"}
 # For System, which has no color table: readable on light and dark desktops alike.
 SYSTEM_COLORS = {"ok": "#2E9D5B", "warn": "#B07800", "bad": "#D0342C", "dim": "#808080",
                  "blue_text": ""}
@@ -257,17 +259,20 @@ class StatePanel(QFrame):
                 item.setToolTip(1, tip)
                 item.setToolTip(2, detail)
                 self.tree.addTopLevelItem(item)
+                # An optional piece that is not installed has a button, but is
+                # no problem, and Update all leaves it out.
+                optional = st.state is State.OFF
                 if st.state in ACTIONS and not st.action:
-                    problems += 1               # no button: the detail says what to do
+                    problems += not optional    # no button: the detail says what to do
                 elif st.state in ACTIONS:
-                    problems += 1
+                    problems += not optional
                     label = comp.action_label(st) or ACTIONS[st.state]
                     button = QPushButton(label)
                     button.setStyleSheet("padding: 0 14px;")
                     button.setFixedHeight(26)
                     item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
                     if checks.fixable(comp):
-                        fixable += 1
+                        fixable += not optional
                         button.setEnabled(not self.busy)
                         button.setToolTip(f"{label} {comp.title}"
                                           + (f" to {st.available}" if st.available else ""))
@@ -276,8 +281,9 @@ class StatePanel(QFrame):
                         button.setEnabled(False)
                         button.setToolTip(NOT_YET)
                     self.tree.setItemWidget(item, 3, button)
-        ok = sum(1 for _, st in self._results if st.state is State.OK)
-        total = len(self._results)
+        counted = [st for _, st in self._results if st.state is not State.OFF]
+        ok = sum(1 for st in counted if st.state is State.OK)
+        total = len(counted)
         parts = [f"{ok} of {total} OK"]
         if problems:
             parts.append(f"{problems} to update or repair")

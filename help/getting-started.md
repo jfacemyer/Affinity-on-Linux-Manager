@@ -17,7 +17,8 @@ it.
 
 **Options** in the New prefix window lets you choose the Wine build, an
 older Affinity from an installer you kept, whether to set up the Help
-window, and settings to copy from another prefix. You can leave them alone.
+window and the document's name in the menu bar, and settings to copy from
+another prefix. You can leave them alone.
 
 ## Every day
 

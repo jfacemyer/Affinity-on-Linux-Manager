@@ -1856,6 +1856,12 @@ class NewPrefixDialog(SizedDialog):
         self.help_window.setToolTip("Without it Affinity works, but its Help window stays empty. "
                                     "It can be added later from the state panel.")
         opts.addRow("Help", self.help_window)
+        self.document_title = QCheckBox("Show the document's name in the menu bar")
+        self.document_title.setChecked(True)
+        self.document_title.setToolTip("The Affinity Document Title plugin. Affinity names its window "
+                                       "only \"Affinity\"; this shows the active document's name in "
+                                       "the menu bar as well. It can be added later from the panel.")
+        opts.addRow("Menu bar", self.document_title)
 
         # Asked here, done later: settings can only go in once Wine has made
         # the prefix (drive letters need its dosdevices), and before Affinity
@@ -1928,7 +1934,10 @@ class NewPrefixDialog(SizedDialog):
         screen = QApplication.primaryScreen()
         if screen is not None:
             options["desktop_scale"] = screen.devicePixelRatio() or 1.0
-        return options, (set() if self.help_window.isChecked() else {"webview2"})
+        skip = set() if self.help_window.isChecked() else {"webview2"}
+        if not self.document_title.isChecked():
+            skip.add("document-title")
+        return options, skip
 
     def chosen_installer(self) -> str | None:
         data = self.installer.currentData()

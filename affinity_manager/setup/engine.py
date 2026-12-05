@@ -31,6 +31,7 @@ class State(enum.Enum):
     MISSING = "missing"      # not there yet
     BROKEN = "broken"        # there, but not working (detail says how)
     UNKNOWN = "unknown"      # cannot tell, e.g. the prefix is not readable
+    OFF = "off"              # optional and not installed: not a problem
 
     @property
     def needs_install(self) -> bool:

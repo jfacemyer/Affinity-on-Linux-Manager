@@ -15,7 +15,7 @@ import pytest
 from affinity_manager import liveness, regfile
 from affinity_manager.setup import catalog, checks, store
 from affinity_manager.setup.engine import Context, InstallError, State
-from tests.test_setup_checks import LAUNCHER, LOADER, VKD3D, WINMD, build_prefix
+from tests.test_setup_checks import LAUNCHER, LOADER, TITLE, VKD3D, WINMD, build_prefix
 
 WINETRICKS = b"#!/bin/sh\n"
 
@@ -69,6 +69,9 @@ def env(tmp_path, monkeypatch):
     cat = catalog.parse({"schema": 1, "wine": [wine], "pieces": {
         "loader": piece("loader", "aol-loader", loader_files, pinned=LOADER),
         "vkd3d-proton": piece("vkd3d", "vkd3d-proton-3.1", VKD3D),
+        "document-title": piece("title", "aol-document-title",
+                                dict(TITLE, **{"aol/plugins/LICENSE-aol-document-title.txt": b"GPL"}),
+                                pinned=TITLE),
         "winmetadata": piece("winmd", "WinMetadata", {"Windows.winmd": WINMD,
                                                       "Windows.Foundation.winmd": b"per-ns"},
                              pinned={"Windows.winmd": WINMD}),
@@ -140,7 +143,42 @@ def test_plugins_added_for_apl_are_kept_and_winefix_goes(env):
     assert (env.app / "d2d1.dll.winefix-old.2").read_bytes() == b"winefix d2d1"
     assert any("WineDpi.dll" in line and "apl-plugins" in line for line in env.log)
     loader = next(c for c in checks.components() if c.key == "loader")
-    assert "1 plugin(s) made for AffinityPluginLoader kept" in loader.status(env.ctx).detail
+    assert loader.status(env.ctx).detail.endswith(
+        "1 plugin(s) made for AffinityPluginLoader in aol/apl-plugins, not loaded")
+    assert any("does not load them" in line for line in env.log)
+
+
+def test_a_loader_with_the_compatibility_layer_says_it_runs_them(env):
+    compat = env.app / "aol/compat/AffinityPluginLoader.dll"
+    (env.app / "apl/plugins").mkdir(parents=True)
+    (env.app / "apl/plugins/WineDpi.dll").write_bytes(b"third party")
+    (env.app / "AffinityHook.exe").write_bytes(b"MZ")
+    compat.parent.mkdir(parents=True)
+    compat.write_bytes(b"compat")           # as loader 1.1.0 places it before retiring APL
+    checks.fix(env.ctx, ["loader"])
+    loader = next(c for c in checks.components() if c.key == "loader")
+    assert loader.status(env.ctx).detail.endswith("run through its compatibility layer")
+    assert any("runs them through its compatibility layer" in line for line in env.log)
+
+
+def test_the_optional_title_is_left_out_of_update_all_but_installs_when_asked(env):
+    title = env.app / "aol/plugins/aol-document-title.dll"
+    title.unlink()
+    assert state(env, "document-title") is State.OFF
+    assert checks.fix(env.ctx) == []
+    done = checks.fix(env.ctx, ["document-title"])
+    assert [(c.key, b.state, a.state) for c, b, a in done] == [("document-title", State.OFF, State.OK)]
+    assert title.read_bytes() == TITLE["aol/plugins/aol-document-title.dll"]
+    assert (env.app / "aol/plugins/LICENSE-aol-document-title.txt").exists()
+
+
+def test_a_new_prefix_gets_the_title_unless_it_is_left_out(env):
+    title = env.app / "aol/plugins/aol-document-title.dll"
+    title.unlink()
+    checks.install_new(env.ctx, skip={"document-title"})
+    assert not title.exists()
+    checks.install_new(env.ctx)
+    assert title.exists()
 
 
 def test_unknown_files_in_apl_keep_the_folder_as_apl_old(env):

@@ -20,6 +20,7 @@ def sha(data: bytes) -> str:
 LOADER = {"aol-bootstrap.dll": b"boot", "aol-loader.dll": b"loader", "0Harmony.dll": b"h",
           "aol/plugins/aol-fixes.dll": b"fixes"}
 VKD3D = {"x64/d3d12.dll": b"d3d12", "x64/d3d12core.dll": b"core"}
+TITLE = {"aol/plugins/aol-document-title.dll": b"title"}
 WINMD = b"winmd"
 LAUNCHER = b"launcher"
 NTDLL = b"ntdll r3"
@@ -38,6 +39,7 @@ def fake_catalog():
                                                          fingerprint={})],
                           "pieces": {"loader": art("loader", "1.0.2", LOADER),
                                      "vkd3d-proton": art("vkd3d", "3.1", VKD3D),
+                                     "document-title": art("title", "1.0.0", TITLE),
                                      "winmetadata": art("winmd", "10.4", {"Windows.winmd": WINMD}),
                                      "launcher": dict(art("launcher", "x", {"affinity-on-linux.exe": LAUNCHER},
                                                           data=LAUNCHER))}})
@@ -91,7 +93,7 @@ def build_prefix(root: Path) -> Path:
     app = p / "drive_c" / "Program Files" / "Affinity" / "Affinity"
     app.mkdir(parents=True)
     (app / "Affinity.exe").write_bytes(b"MZ")
-    for rel, data in LOADER.items():
+    for rel, data in {**LOADER, **TITLE}.items():
         (app / rel).parent.mkdir(parents=True, exist_ok=True)
         (app / rel).write_bytes(data)
     for rel, data in VKD3D.items():
@@ -214,6 +216,50 @@ def test_older_loader_is_outdated_and_apl_leftovers_are_broken(prefix):
     (app(prefix) / "aol-loader.dll").write_bytes(LOADER["aol-loader.dll"])
     (app(prefix) / "AffinityHook.exe").write_bytes(b"MZ")
     assert only_problem(prefix)["loader"][0] is State.BROKEN
+
+
+def title(prefix):
+    return app(prefix) / "aol/plugins/aol-document-title.dll"
+
+
+def test_the_document_title_is_optional(prefix):
+    title(prefix).unlink()
+    assert only_problem(prefix) == {"document-title": (State.OFF, "optional: the document's name in the menu bar")}
+
+
+def test_a_title_the_old_fixes_showed_is_missing_so_update_all_keeps_it(prefix):
+    title(prefix).unlink()
+    config = app(prefix) / "aol/config"
+    config.mkdir(parents=True)
+    (config / "fixes.toml").write_text("[menu-bar]\ndocument_title_in_menu_bar = true\n")
+    assert only_problem(prefix)["document-title"][0] is State.MISSING
+    (config / "fixes.toml").write_text("[menu-bar]\ndocument_title_in_menu_bar = false\n")
+    assert only_problem(prefix)["document-title"][0] is State.OFF
+
+
+def test_the_document_title_reports_a_different_version_and_its_setting(prefix):
+    title(prefix).write_bytes(b"other")
+    assert only_problem(prefix)["document-title"][0] is State.OUTDATED
+    title(prefix).write_bytes(TITLE["aol/plugins/aol-document-title.dll"])
+    (app(prefix) / "aol/config").mkdir(parents=True)
+    (app(prefix) / "aol/config/document_title.toml").write_text("document_title_in_menu_bar = false\n")
+    assert "turned off" in states(prefix)["document-title"][1]
+
+
+def test_the_document_title_waits_for_the_fixes_that_leave_it_alone(prefix, monkeypatch):
+    real = checks.probe._pe_product_version
+    monkeypatch.setattr(checks.probe, "_pe_product_version",
+                        lambda p: "1.0.2" if p.name == "aol-fixes.dll" else real(p))
+    state, detail = states(prefix)["document-title"]
+    assert state is State.OK and "1.1.0" in detail
+
+
+def test_a_catalog_without_the_document_title_has_no_button(prefix):
+    ctx = ctx_for(prefix)
+    del ctx.options["catalog"].pieces["document-title"]
+    comp = next(c for c in checks.components() if c.key == "document-title")
+    st = comp.status(ctx)
+    assert st.state is State.UNKNOWN and not st.action
 
 
 def test_vkd3d_without_overrides_is_broken(prefix):

@@ -719,8 +719,10 @@ class LoaderCheck(Check):
             return Status(State.OUTDATED, label, available=art.version)
         kept = sorted((app / APL_KEPT_PLUGINS).glob("*.dll"))
         if kept:
+            how = ("run through its compatibility layer" if (app / APL_COMPAT).is_file()
+                   else "not loaded")
             return Status(State.OK, f"loader {art.version}; {len(kept)} plugin(s) made for "
-                          f"AffinityPluginLoader kept in {APL_KEPT_PLUGINS.as_posix()}, not loaded")
+                          f"AffinityPluginLoader in {APL_KEPT_PLUGINS.as_posix()}, {how}")
         return Status(State.OK, f"loader {art.version}")
 
     def install(self, ctx: Context) -> None:
@@ -749,6 +751,8 @@ class LoaderCheck(Check):
 
 APL_KEPT_PLUGINS = Path("aol") / "apl-plugins"
 APL_KEPT_CONFIG = Path("aol") / "apl-config"
+# From loader 1.1.0: what runs the plugins in APL_KEPT_PLUGINS.
+APL_COMPAT = Path("aol") / "compat" / "AffinityPluginLoader.dll"
 
 
 def _free_name(path: Path) -> Path:
@@ -770,10 +774,10 @@ def retire_apl(app: Path, log: Callable[[str], None]) -> None:
     Its own files go (AffinityHook.exe and the rest, WineFix, which the
     loader's fixes replace, and its logs); its two settings files carry to
     the loader's names. Plugins someone installed for it are moved, never
-    deleted, to aol/apl-plugins, and their settings to aol/apl-config: the
-    loader does not scan those folders, so nothing made for the old loader
-    loads into the new one by accident. Anything else left in apl/ keeps
-    the folder, renamed apl.old."""
+    deleted, to aol/apl-plugins, and their settings to aol/apl-config. A
+    loader with the compatibility layer (APL_COMPAT, from 1.1.0) runs them
+    from there; an older one does not look there. Anything else left in
+    apl/ keeps the folder, renamed apl.old."""
     apl = app / "apl"
     for old, new in APL_SETTINGS.items():
         src, dest = apl / "config" / old, app / "aol" / "config" / new
@@ -823,9 +827,72 @@ def retire_apl(app: Path, log: Callable[[str], None]) -> None:
     removed.append("apl/")
     log("Removed AffinityPluginLoader, which this loader replaces: " + ", ".join(removed))
     if kept:
+        how = ("The loader runs them through its compatibility layer."
+               if (app / APL_COMPAT).is_file() else "The Affinity on Linux loader does not load them.")
         log(f"Kept {len(kept)} plugin file(s) made for AffinityPluginLoader in "
-            f"{APL_KEPT_PLUGINS.as_posix()}: " + ", ".join(kept) + ". The Affinity on Linux "
-            "loader does not load them.")
+            f"{APL_KEPT_PLUGINS.as_posix()}: " + ", ".join(kept) + ". " + how)
+
+
+TITLE_PLUGIN = Path("aol") / "plugins" / "aol-document-title.dll"
+TITLE_SETTING = "document_title_in_menu_bar"
+_TITLE_ON = re.compile(rf"^\s*{TITLE_SETTING}\s*=\s*true\b", re.MULTILINE)
+_TITLE_OFF = re.compile(rf"^\s*{TITLE_SETTING}\s*=\s*false\b", re.MULTILINE)
+
+
+def _setting_in(path: Path, pattern: re.Pattern) -> bool:
+    try:
+        return bool(pattern.search(path.read_text(encoding="utf-8-sig")))
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _version_tuple(text: str | None) -> tuple[int, ...]:
+    return tuple(int(p) for p in re.findall(r"\d+", text or "")[:3])
+
+
+class DocumentTitleCheck(Check):
+    """The Affinity Document Title plugin: optional. Up to loader 1.0.2 the
+    fixes plugin showed the title; a prefix where it is still turned on
+    there (fixes.toml, which the 1.1.0 fixes rewrite without it at their
+    first start) has it as MISSING, so Update all keeps the name in the
+    menu bar across the loader update. Anywhere else it is OFF."""
+
+    def status(self, ctx: Context) -> Status:
+        art = _cat(ctx).pieces.get("document-title")
+        if art is None:
+            return Status(State.UNKNOWN, "this version of the manager does not list it", action=False)
+        app = probe.affinity_dir(ctx.prefix)
+        dll = app / TITLE_PLUGIN
+        if not dll.is_file():
+            if _setting_in(app / "aol" / "config" / "fixes.toml", _TITLE_ON):
+                return Status(State.MISSING, "the loader's fixes showed the title until 1.1.0; "
+                              "install this to keep it")
+            return Status(State.OFF, "optional: the document's name in the menu bar")
+        want = art.files.get(TITLE_PLUGIN.as_posix())
+        if want and _sha(dll) != want:
+            have = probe._pe_product_version(dll)
+            return Status(State.OUTDATED, f"version {have}" if have else "a different version",
+                          available=art.version)
+        fixes = probe._pe_product_version(app / "aol" / "plugins" / "aol-fixes.dll")
+        if fixes and _version_tuple(fixes) < (1, 1):
+            return Status(State.OK, f"{art.version}; stays off until the loader is 1.1.0 or later, "
+                          "whose fixes leave the title to it")
+        if _setting_in(app / "aol" / "config" / "document_title.toml", _TITLE_OFF):
+            return Status(State.OK, f"{art.version}, turned off in Affinity's Preferences")
+        return Status(State.OK, art.version)
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if not probe.has_affinity(ctx.prefix):
+            raise InstallError("Affinity is not installed, and the plugin goes beside it.")
+        if "document-title" not in _cat(ctx).pieces:
+            raise InstallError("This version of the manager does not list the Document title plugin.")
+        unpacked = _piece(ctx, "document-title")
+        app = probe.affinity_dir(ctx.prefix)
+        for f in sorted(unpacked.rglob("*")):
+            if f.is_file() and f.name != store.MARKER:
+                _place(f, app / f.relative_to(unpacked))
+        ctx.log(f"Installed Affinity Document Title {_cat(ctx)['document-title'].version}")
 
 
 class LauncherCheck(Check):
@@ -906,6 +973,9 @@ def components() -> list[Check]:
                    requires=("affinity",), group=X),
         LoaderCheck("loader", "Affinity on Linux loader", "Fixes to Affinity's own code, applied as it starts.",
                     requires=("affinity",), group=X),
+        DocumentTitleCheck("document-title", "Document title",
+                           "Shows the active document's name in the menu bar. Optional.",
+                           requires=("loader",), group=X),
         LauncherCheck("launcher", "Launcher", "Opens documents from the file manager and completes the sign-in.",
                       requires=("affinity",), group=X),
         OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters.", group=X),
@@ -921,10 +991,13 @@ StepListener = Callable[[Check, str], None]
 
 
 def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = True,
-        skip: Collection[str] = (), on_step: StepListener | None = None):
+        include_optional: bool = False, skip: Collection[str] = (),
+        on_step: StepListener | None = None):
     """Install, repair or update the chosen components (all that can, if
     keys is None), in order, checking each again afterwards. Unlike
     engine.run, an OUTDATED component is updated: the user asked for it.
+    An optional one that is not installed (OFF) is installed when named in
+    keys, or with include_optional; Update all leaves it out.
 
     skip names components to leave out (the detailed install's WebView2
     switch); on_step(component, "start" | "done") is told around each one.
@@ -939,7 +1012,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         if keys is None and any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
             continue                    # its prerequisite is not there yet: nothing to build on
         before = comp.status(ctx)
-        due = before.state.needs_install or (include_updates and before.state is State.OUTDATED)
+        due = (before.state.needs_install or (include_updates and before.state is State.OUTDATED)
+               or (before.state is State.OFF and (include_optional or keys is not None)))
         if not due:
             continue
         if not before.action:
@@ -957,7 +1031,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         done.append((comp, before, after))
         if on_step:
             on_step(comp, "done")
-        if after.state.needs_install or (include_updates and after.state is State.OUTDATED):
+        if (after.state.needs_install or after.state is State.OFF
+                or (include_updates and after.state is State.OUTDATED)):
             raise InstallError(f"{comp.title} still reports {after.state.value} after the change"
                                + (f": {after.detail}" if after.detail else ""))
     return done
@@ -966,14 +1041,15 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
 def install_new(ctx: Context, *, skip: Collection[str] = (),
                 on_step: StepListener | None = None):
     """A new prefix, from nothing to Affinity ready to start: every component
-    the manager can set up, in order. Updates are not part of it (a new
-    prefix gets the current pieces anyway). Run again after a failure, it
+    the manager can set up, in order, the optional ones included unless
+    skipped. Updates are not part of it (a new prefix gets the current
+    pieces anyway). Run again after a failure, it
     carries on where it stopped: each step checks itself first."""
     try:
         ctx.prefix.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise InstallError(f"Could not make the folder {ctx.prefix}: {exc}") from exc
-    done = fix(ctx, None, include_updates=False, skip=skip, on_step=on_step)
+    done = fix(ctx, None, include_updates=False, include_optional=True, skip=skip, on_step=on_step)
     by_key = {c.key: c for c in components()}
     st = by_key["affinity"].status(ctx)
     if st.state is not State.OK:
