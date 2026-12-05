@@ -28,7 +28,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import regfile
+from .. import liveness, regfile
 from . import store
 from .engine import Context, InstallError
 
@@ -126,10 +126,25 @@ def stop(ctx: Context) -> None:
             pass
 
 
+def stop_unless_affinity(ctx: Context, what: str) -> None:
+    """stop(), unless Affinity has been started in the prefix meanwhile.
+
+    A verb can run for minutes, and the menu entry starts Affinity in the
+    same prefix: ending Wine between verbs, after one, or before a retry
+    would end that Affinity too, unsaved work and all. Stop the step and
+    say so instead."""
+    if liveness.scan(ctx.prefix).state == liveness.RUNNING:
+        raise InstallError(f"Affinity was started in this prefix while {what} was running. "
+                           "Ending Wine now would close it too, so setup stopped here. Close "
+                           "Affinity, then run this step again.")
+    stop(ctx)
+
+
 def winetricks(ctx: Context, verb: str, script: Path) -> None:
     """One winetricks verb, from a quiet prefix, retried once."""
     temp_dir(ctx.prefix)
-    stop(ctx)
+    what = f"winetricks {verb}"
+    stop_unless_affinity(ctx, what)
     menu_builder_off(ctx.prefix)
     argv = ["bash", str(script), "--unattended", "--no-isolate", "--optout"]
     if verb.split("=", 1)[0] not in NO_FORCE:
@@ -137,14 +152,14 @@ def winetricks(ctx: Context, verb: str, script: Path) -> None:
     argv.append(verb)
     ctx.log(f"Running winetricks {verb} (this can take several minutes)")
     if run(ctx, argv):
-        stop(ctx)
+        stop_unless_affinity(ctx, what)
         return
     ctx.log(f"winetricks {verb} failed; trying once more")
-    stop(ctx)
+    stop_unless_affinity(ctx, what)
     if run(ctx, argv):
-        stop(ctx)
+        stop_unless_affinity(ctx, what)
         return
-    stop(ctx)
+    stop_unless_affinity(ctx, what)
     raise InstallError(f"winetricks {verb} failed twice. The details are in {LOG_NAME} "
                        "in the prefix folder.")
 

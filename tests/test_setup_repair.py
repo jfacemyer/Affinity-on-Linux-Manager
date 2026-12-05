@@ -826,3 +826,24 @@ def test_change_wine_refuses_a_folder_and_a_running_prefix(three_wines, monkeypa
     with pytest.raises(InstallError):
         checks.choose(env.ctx, "wine", "build", {"id": "11.21-r6"})
     assert link.resolve() == target
+
+
+def test_an_affinity_started_during_a_verb_is_not_ended(env, monkeypatch):
+    """Started from the menu while winetricks ran: the retry would have run
+    wineserver -k on it. The step stops and says so instead."""
+    log = env.prefix / "winetricks.log"
+    log.write_text(log.read_text().replace("msxml6\n", ""))
+    wine = FakeWine(fails=1)
+    real_call = wine.__call__
+
+    def call(argv, **kw):
+        result = real_call(argv, **kw)
+        if argv[0] == "bash":
+            monkeypatch.setattr(liveness, "scan", lambda _p: Busy())
+        return result
+    env.ctx.options["run"] = call
+    with pytest.raises(InstallError, match="started in this prefix"):
+        checks.fix(env.ctx, ["msxml"])
+    first_verb = next(i for i, a in enumerate(wine.argv) if a[0] == "bash")
+    assert not any(a[-1] == "-k" for a in wine.argv[first_verb:])
+    assert len(wine.verbs()) == 1                       # no retry either
