@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from affinity_manager import liveness, regfile
-from affinity_manager.setup import catalog, checks
+from affinity_manager.setup import catalog, checks, store
 from affinity_manager.setup.engine import Context, InstallError, State
 from tests.test_setup_checks import LAUNCHER, LOADER, VKD3D, WINMD, build_prefix
 
@@ -564,3 +564,20 @@ def test_an_odd_renderer_offers_no_button_and_update_all_passes_it(env):
     checks.fix(env.ctx, None)                                  # passes it, does not fail
     with pytest.raises(checks.InstallError, match="Configure"):
         checks.fix(env.ctx, ["renderer"])
+
+
+def test_a_build_in_a_store_under_another_base_counts_as_shared(wine_env, tmp_path):
+    env = wine_env
+    other = tmp_path / "other-base" / "Store" / "wine" / "11.22-r3"
+    (other / "bin").mkdir(parents=True)
+    (other / "bin" / "wine").write_bytes(b"#!wine 11.22-r3")
+    (other / store.MARKER).write_text('{"kind": "wine", "id": "11.22-r3", "sha256": "x"}\n')
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.symlink_to(other)
+    comp = next(c for c in checks.components() if c.key == "wine")
+    st = comp.status(env.ctx)
+    assert st.state is State.OK and "shared" in st.detail and comp.action_label(st) is None
+    # Without the marker it is somebody's own folder of that name, not a store build.
+    (other / store.MARKER).unlink()
+    assert store.linked_build(env.prefix) is None

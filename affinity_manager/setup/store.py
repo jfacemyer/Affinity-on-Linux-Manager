@@ -265,6 +265,15 @@ def linked_build(prefix: Path, base: Path | None = None) -> str | None:
     wine_root = (root(base) / "wine").resolve()
     if target.parent == wine_root:
         return target.name
+    # A store under another base (a manager run with --base, or a portable
+    # copy) is still a shared build, not this prefix's own copy: its marker
+    # says so. Offering "Share" for it would download the same Wine again.
+    try:
+        marker = json.loads((target / MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if marker.get("kind") == "wine" and marker.get("id") == target.name:
+        return target.name
     return None
 
 
