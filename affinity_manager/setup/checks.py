@@ -161,32 +161,51 @@ class WineCheck(Check):
         link = store.wine_link(prefix)
         if link is None:
             return Status(State.MISSING, "no Wine build linked to this prefix")
+        # The stock installer unpacks Wine into a real folder of the link's
+        # name. install() leaves such a folder alone, so nothing is offered.
+        folder = not link.is_symlink()
         target = link.resolve()
         if not (target / "bin" / "wine").is_file():
+            if folder:
+                return Status(State.BROKEN, f"{link.name} in this prefix is a folder, not a link, "
+                              "and holds no Wine; the manager leaves it alone", action=False)
             return Status(State.BROKEN, f"the Wine link points at {target}, which is not there")
         build_id = store.linked_build(prefix, _base(ctx))
         build = cat.wine_by_id(build_id) if build_id else None
         shared = build_id is not None
         if build is None and not shared:
             build = cat.identify_wine(lambda rel: _sha(target / rel))
-        where = "shared" if shared else "its own copy"
+        where = "shared" if shared else ("its own folder" if folder else "its own copy")
         if build is None:
             m = re.search(r"(\d+\.\d+)", target.name)
             version = m[1] if m else target.name
-            rec = cat.recommended_wine()
             label = f"Wine {build_id}" if shared else f"Wine {version}, a build this manager does not list"
-            return Status(State.OUTDATED, f"{label} ({where})", available=rec.id)
-        newer = cat.newer_revision(build)
-        if newer:
-            return Status(State.OUTDATED, f"Wine {build.id} ({where})", available=newer.id)
+        else:
+            label = f"Wine {build.id}"
+        # What an update would actually do, asked of the code that does it.
+        try:
+            goal = self._target(ctx)
+        except InstallError:
+            goal = None
+        if folder:
+            if build is not None and goal is not None and goal.id == build.id:
+                return Status(State.OK, f"{label} ({where})")
+            return Status(State.OUTDATED, f"{label} ({where}); the manager does not change "
+                          "a Wine folder the old installer unpacked", action=False)
+        if goal is None:
+            rec = cat.recommended_wine()
+            return Status(State.OUTDATED, f"{label} ({where}); to move to Wine {rec.id}, use "
+                          "Clone with that Wine, so this one stays as it is", action=False)
+        if build is None or goal.id != build.id:
+            return Status(State.OUTDATED, f"{label} ({where})", available=goal.id)
         if not shared:
             # The same build the store has: sharing it frees this copy (about
             # 800 MB) and changes nothing about how Wine runs.
-            return Status(State.OUTDATED, f"Wine {build.id} (its own copy)",
+            return Status(State.OUTDATED, f"{label} (its own copy)",
                           available=f"{build.id}, {SHARED}")
         rec = cat.recommended_wine()
         hint = "" if build.id == rec.id else f"; {rec.id} is recommended"
-        return Status(State.OK, f"Wine {build.id} ({where}){hint}")
+        return Status(State.OK, f"{label} ({where}){hint}")
 
     def action_label(self, status: Status) -> str | None:
         if status.available and status.available.endswith(SHARED):
@@ -413,10 +432,18 @@ class FontsCheck(Check):
         return Status(State.OK, f"all {len(CORE_FONTS)} core fonts registered")
 
     def install(self, ctx: Context) -> None:
-        """Register core fonts whose files are there. Fonts not on disk need
-        winetricks, which comes later; a registration naming another Wine's
-        font folder is reported, since removing values is not done here."""
+        """Remove registrations that name another Wine's font folder (the
+        system Wine's Yahei is the known one: it turns bold interface text
+        into the wrong face), then register the core fonts whose files are
+        there, getting the files with winetricks first when they are not."""
         require_quiet(ctx.prefix)
+        regs = _reg(ctx.prefix, "system.reg", regfile.FONTS_KEY)
+        foreign = [name for name, data in regs.items()
+                   if regfile.is_other_wines_font(_string(data) or "", ctx.prefix)]
+        if foreign:
+            gone = regfile.remove_values(ctx.prefix / "system.reg", regfile.FONTS_KEY, foreign)
+            ctx.log("Removed font registrations from another Wine's folder: "
+                    + ", ".join(n.strip('"').removesuffix(" (TrueType)") for n in gone))
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
             _winetricks(ctx, "corefonts", "tahoma")
@@ -828,6 +855,10 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         due = before.state.needs_install or (include_updates and before.state is State.OUTDATED)
         if not due:
             continue
+        if not before.action:
+            if keys is None:
+                continue                    # nothing the manager can do here; the row says what
+            raise InstallError(f"{comp.title}: {before.detail}")
         if not fixable(comp):
             if keys is None:
                 continue

@@ -162,6 +162,19 @@ def test_missing_font_registrations_are_added(env):
     assert state(env, "fonts") is State.OK
 
 
+def test_a_font_from_another_wine_is_removed_by_the_repair(env):
+    reg = env.prefix / "system.reg"
+    reg.write_text(reg.read_text().replace(
+        '"Webdings (TrueType)"="webdings.ttf"\n',
+        '"Webdings (TrueType)"="webdings.ttf"\n'
+        '"Microsoft Yahei (TrueType)"="Z:\\\\usr\\\\share\\\\wine\\\\fonts\\\\msyh.ttf"\n'))
+    assert state(env, "fonts") is State.BROKEN
+    checks.fix(env.ctx, ["fonts"])
+    assert state(env, "fonts") is State.OK
+    assert "Yahei" not in reg.read_text()
+    assert any("Microsoft Yahei" in line for line in env.log)
+
+
 def test_nothing_is_changed_while_something_runs(env, monkeypatch):
     monkeypatch.setattr(liveness, "scan", lambda _p: Busy())
     (env.app / "aol-loader.dll").write_bytes(b"1.0.1")
@@ -458,3 +471,21 @@ def test_a_new_install_without_affinity_is_not_finished(env):
     env.ctx.options["affinity_installer"] = env.prefix / "missing-setup.exe"
     with pytest.raises(InstallError):
         checks.install_new(env.ctx)
+
+
+def test_update_all_passes_a_row_it_cannot_fix_and_does_the_rest(wine_env, tmp_path):
+    """A Wine version change is Clone's: Update all leaves it and carries on."""
+    env = wine_env
+    own = tmp_path / "own" / "ElementalWarrior-wine-10.10"
+    (own / "bin").mkdir(parents=True)
+    (own / "bin" / "wine").write_text("#!")
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.symlink_to(own)
+    wine = next(c for c in checks.components() if c.key == "wine")
+    st = wine.status(env.ctx)
+    assert st.state is State.OUTDATED and not st.action and "Clone" in st.detail
+    (env.app / "aol-loader.dll").write_bytes(b"old")
+    done = checks.fix(env.ctx)
+    assert [c.key for c, _, _ in done] == ["loader"]
+    assert link.resolve() == own.resolve()

@@ -44,6 +44,9 @@ class Status:
     state: State
     detail: str = ""                # one line: "Wine 11.22-r3"
     available: str | None = None    # the newer version, when OUTDATED
+    # False when the manager cannot do this from here (the detail says what
+    # to do instead): no button, and Update all passes it by.
+    action: bool = True
 
 
 @dataclass

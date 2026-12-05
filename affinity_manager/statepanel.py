@@ -246,7 +246,9 @@ class StatePanel(QFrame):
                 item.setToolTip(1, tip)
                 item.setToolTip(2, detail)
                 self.tree.addTopLevelItem(item)
-                if st.state in ACTIONS:
+                if st.state in ACTIONS and not st.action:
+                    problems += 1               # no button: the detail says what to do
+                elif st.state in ACTIONS:
                     problems += 1
                     label = comp.action_label(st) or ACTIONS[st.state]
                     button = QPushButton(label)

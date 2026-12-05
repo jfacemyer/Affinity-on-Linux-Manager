@@ -194,6 +194,42 @@ def set_values(path, key: str, entries: dict[str, str]) -> list[str]:
     return changed
 
 
+def remove_values(path, key: str, names) -> list[str]:
+    """Remove the named values from a key (case-insensitive, as Wine
+    compares; quoted or not), continuation lines and all. Returns the names removed, as
+    written in the file. Same atomic write; nothing is written when none of
+    them is there."""
+    path = Path(path)
+    have = read_values(path, key)
+    wanted = {n.strip('"').lower() for n in names}
+    gone = [n for n in have if n.strip('"').lower() in wanted]
+    if not gone:
+        return []
+    lines = _lines(path)
+    span = _section(lines, key)
+    assert span is not None
+    start, end = span
+    out = lines[:start]
+    i = start
+    while i < end:
+        name = _value_name(lines[i])
+        if name in gone:
+            while lines[i].rstrip("\r\n").endswith("\\") and i + 1 < end:
+                i += 1
+        else:
+            out.append(lines[i])
+        i += 1
+    out.extend(lines[end:])
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("".join(out), encoding=ENCODING)
+    try:
+        os.chmod(tmp, path.stat().st_mode & 0o7777)
+    except OSError:
+        pass
+    tmp.replace(path)
+    return gone
+
+
 # ── font registrations ───────────────────────────────────────────────────────
 
 FONT_FILES = ("system.reg", "user.reg")
