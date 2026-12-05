@@ -286,3 +286,17 @@ def test_an_optional_piece_that_is_not_installed_is_no_problem(tmp_path):
                for i in range(panel.tree.topLevelItemCount())]
     assert [b.text() for h in holders if h is not None
             for b in h.findChildren(QPushButton)] == ["Install"]
+
+
+def test_only_the_newest_results_of_a_prefix_are_kept(tmp_path):
+    folder = tmp_path / "startchecks"
+    mine = tmp_path / "a" / "Test"
+    other = tmp_path / "b" / "Test"          # same folder name, another place
+    mine.mkdir(parents=True)
+    other.mkdir(parents=True)
+    sc.save(sc.Report(str(other), "2026-12-01T09:00:00"), folder, keep=2)
+    for day in range(1, 6):
+        sc.save(sc.Report(str(mine), f"2026-12-0{day}T10:00:00"), folder, keep=2)
+    assert [d["started"] for _f, d in sc.saved(mine, folder)] == [
+        "2026-12-04T10:00:00", "2026-12-05T10:00:00"]
+    assert len(sc.saved(other, folder)) == 1

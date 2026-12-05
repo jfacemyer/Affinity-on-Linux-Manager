@@ -322,12 +322,45 @@ def run(prefix: Path, launch: Callable[[], object], *, proc_root: str = "/proc",
     return report
 
 
-def save(report: Report, folder: Path) -> Path:
-    """Kept with its date, one file per check."""
+KEEP = 10      # results kept per prefix; only the newest is ever shown
+
+
+def saved(prefix, folder: Path) -> list[tuple[Path, dict]]:
+    """This prefix's saved results, oldest first.
+
+    Exactly <folder name>-<timestamp>.json: "Test-*" would also match
+    "Test-2-...". And each result names its prefix, which settles two
+    prefixes with the same folder name in different places."""
+    prefix = Path(prefix).expanduser().resolve()
+    pattern = re.compile(re.escape(prefix.name) + r"-\d{4}-\d{2}-\d{2}T\d{6}\.json")
+    out = []
+    for f in sorted(Path(folder).glob(f"{glob_escape(prefix.name)}-*.json")):
+        if not pattern.fullmatch(f.name):
+            continue
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and \
+                Path(str(data.get("prefix", ""))).expanduser().resolve() == prefix:
+            out.append((f, data))
+    return out
+
+
+def glob_escape(text: str) -> str:
+    """A folder name as a literal glob ("[draft] 3" holds brackets)."""
+    return re.sub(r"([*?\[])", r"[\1]", text)
+
+
+def save(report: Report, folder: Path, keep: int = KEEP) -> Path:
+    """Kept with its date, one file per check, and the oldest past the
+    newest `keep` of this prefix's deleted."""
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{Path(report.prefix).name}-{report.started.replace(':', '')}.json"
     path = folder / name
     path.write_text(json.dumps(asdict(report), indent=2) + "\n")
+    for old, _data in saved(report.prefix, folder)[:-keep]:
+        old.unlink(missing_ok=True)
     return path
 
 

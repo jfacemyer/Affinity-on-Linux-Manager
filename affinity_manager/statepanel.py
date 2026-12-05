@@ -17,8 +17,6 @@ install or locate the AppImage (appimage_requested).
 
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -332,23 +330,11 @@ class StatePanel(QFrame):
         saved result for this prefix, or ""."""
         if self.reports is None or self._prefix is None:
             return ""
-        # Exactly <folder name>-<timestamp>.json: "Test-*" would also match
-        # "Test-2-...". And the report names its prefix, which settles two
-        # prefixes with the same folder name in different places.
-        pattern = re.compile(re.escape(self._prefix.name) + r"-\d{4}-\d{2}-\d{2}T\d{6}\.json")
-        saved = sorted(f for f in self.reports.glob(f"{self._prefix.name}-*.json")
-                       if pattern.fullmatch(f.name))
-        data = None
-        for f in reversed(saved):
-            try:
-                candidate = json.loads(f.read_text())
-            except (OSError, ValueError):
-                continue
-            if Path(str(candidate.get("prefix", ""))).expanduser().resolve() == self._prefix.expanduser().resolve():
-                data = candidate
-                break
-        if data is None:
+        from . import startcheck
+        found = startcheck.saved(self._prefix, self.reports)
+        if not found:
             return ""
+        data = found[-1][1]
         states = {f.get("state") for f in data.get("findings", [])}
         word = ("problems found" if "problem" in states else
                 "some things unknown" if "unknown" in states else "all OK")
