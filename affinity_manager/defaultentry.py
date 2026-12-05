@@ -92,15 +92,7 @@ def launch_command(prefix) -> tuple[commands.Command, bool]:
         command.group, command.label = "Menu", MENU_LABEL
         return command, appimagerun.takes_documents(prefix)
     app = probe.affinity_dir(prefix)
-    link = probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]
-    wine = link / "bin" / "wine"
-    build = link.resolve().name if link.exists() else ""
-    if not wine.is_file():
-        builds = probe.wine_builds(prefix)
-        if not builds:
-            raise FileNotFoundError(f"No Wine build in {prefix}")
-        build = builds[0]
-        wine = prefix / build / "bin" / "wine"
+    build, wine = commands.launch_wine(prefix)
     for exe_name in ("affinity-on-linux.exe", "AffinityHook.exe", "Affinity.exe"):
         exe = app / exe_name
         if exe.is_file():

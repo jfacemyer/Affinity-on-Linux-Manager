@@ -36,3 +36,43 @@ def test_a_wine_link_is_followed_to_its_build(tmp_path):
     (prefix / "Affinity-on-Linux-Wine").symlink_to(store)
     env = launch_env(prefix, "Affinity-on-Linux-Wine", session_type="x11")
     assert "opencl" not in env.get("WINEDLLOVERRIDES", "")
+
+
+def _catalog(opencl):
+    from affinity_manager.setup.catalog import Catalog, WineBuild
+    build = WineBuild(kind="wine", id="11.23-r1", version="11.23", url="https://x", sha256="0" * 64,
+                      size=1, top="", files={}, note="", revision=1, recommended=True,
+                      opencl=opencl, fingerprint={})
+    return Catalog(wine=(build,), pieces={})
+
+
+def test_the_catalog_decides_for_a_build_it_lists():
+    from affinity_manager.commands import opencl_off
+    assert opencl_off("11.23-r1", _catalog("off"))
+    assert affinity_env("11.23-r1", _catalog("off")) == {"WINEDLLOVERRIDES": "opencl=d"}
+    assert opencl_off("11.23-r1", _catalog("works")) is None
+
+
+def test_the_panel_row_reports_what_the_launch_does(tmp_path, monkeypatch):
+    """The row and the launch ask the same question about the same build."""
+    from affinity_manager.commands import launch_env
+    from affinity_manager.setup import catalog, checks
+    from affinity_manager.setup.engine import Context
+    for opencl in ("off", "works"):
+        cat = _catalog(opencl)
+        monkeypatch.setattr(catalog, "load", lambda *a, cat=cat: cat)
+        build = tmp_path / opencl / "Store" / "wine" / "11.23-r1"
+        (build / "bin").mkdir(parents=True)
+        (build / "bin" / "wine").write_text("")
+        prefix = tmp_path / opencl / "p"
+        prefix.mkdir()
+        (prefix / "Affinity-on-Linux-Wine").symlink_to(build)
+        vendors = tmp_path / opencl / "vendors"
+        vendors.mkdir()
+        (vendors / "intel.icd").write_text("")
+        row = next(c for c in checks.components() if c.key == "opencl").status(
+            Context(prefix=prefix, options={"opencl_vendors": vendors}))
+        env = launch_env(prefix, "Affinity-on-Linux-Wine", session_type="x11")
+        launched_off = "opencl=d" in env.get("WINEDLLOVERRIDES", "")
+        assert launched_off == (opencl == "off")
+        assert row.detail.startswith("off") == launched_off, (opencl, row.detail)

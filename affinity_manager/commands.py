@@ -26,9 +26,10 @@ from . import probe
 # 11.11 to 11.18. The Affinity patch set fixes it from 11.19 (its OpenCL event
 # callback patch), so launches on those builds leave opencl alone and Affinity's
 # own preference decides. A build whose version cannot be read -- system wine --
-# keeps it off.
+# keeps it off. A build the catalog lists follows its "opencl" field instead.
 AFFINITY_ENV = {"WINEDLLOVERRIDES": "opencl=d"}
 OPENCL_DEADLOCK = ((11, 11), (11, 19))
+DEADLOCKS = "it deadlocks Affinity on this Wine build"
 
 
 def wine_build_version(build: str):
@@ -39,13 +40,46 @@ def wine_build_version(build: str):
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
-def affinity_env(build: str) -> dict:
-    """Environment Affinity is launched with on this Wine build."""
-    version = wine_build_version(build)
+def launch_wine(prefix) -> tuple[str, Path]:
+    """(build name, wine binary) a launch of this prefix runs: the build the
+    Wine link points to, or the prefix's first Wine build when the link is
+    missing or broken. FileNotFoundError when it has no Wine at all."""
+    prefix = Path(prefix).expanduser()
+    link = probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]
+    wine = link / "bin" / "wine"
+    if wine.is_file():
+        return link.resolve().name, wine
+    builds = probe.wine_builds(prefix)
+    if not builds:
+        raise FileNotFoundError(f"No Wine build in {prefix}")
+    return builds[0], prefix / builds[0] / "bin" / "wine"
+
+
+def opencl_off(build: str, catalog=None) -> str | None:
+    """Why Affinity runs with OpenCL off on this Wine build, or None when
+    OpenCL is left to Affinity. The one place this is decided: launch_env
+    applies it and the state panel's OpenCL row reports it, so the two cannot
+    disagree."""
+    name = Path(str(build)).name
+    if catalog is None:
+        from .setup import catalog as catalog_mod
+        try:
+            catalog = catalog_mod.load()
+        except (OSError, ValueError):
+            catalog = None
+    listed = catalog.wine_by_id(name) if catalog is not None else None
+    if listed is not None:
+        return DEADLOCKS if listed.opencl == "off" else None
+    version = wine_build_version(name)
+    if version is None:
+        return "this Wine build's version cannot be read, and OpenCL deadlocks Affinity on some"
     low, high = OPENCL_DEADLOCK
-    if version is None or low <= version < high:
-        return dict(AFFINITY_ENV)
-    return {}
+    return DEADLOCKS if low <= version < high else None
+
+
+def affinity_env(build: str, catalog=None) -> dict:
+    """Environment Affinity is launched with on this Wine build."""
+    return dict(AFFINITY_ENV) if opencl_off(build, catalog) else {}
 
 
 # What the installer launches Affinity with on the Vulkan renderer (its

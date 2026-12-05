@@ -30,7 +30,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import liveness, probe, regfile, renderer
+from .. import commands, liveness, probe, regfile, renderer
 from . import affinity_setup, store, winerun
 from . import catalog as catalog_mod
 from .engine import Context, InstallError, State, Status
@@ -740,11 +740,16 @@ class OpenClCheck(Check):
     VENDORS = Path("/etc/OpenCL/vendors")
 
     def status(self, ctx: Context) -> Status:
-        cat = _cat(ctx)
-        build_id = store.linked_build(ctx.prefix, _base(ctx))
-        build = cat.wine_by_id(build_id) if build_id else None
-        if build is not None and build.opencl == "off":
-            return Status(State.OK, "off: it deadlocks Affinity on this Wine build")
+        # Asked of the same function a launch applies (commands.opencl_off),
+        # about the build a launch runs: reading the catalog here on its own
+        # once showed "on" while every launch passed opencl=d.
+        try:
+            build, _ = commands.launch_wine(ctx.prefix)
+        except FileNotFoundError:
+            return Status(State.UNKNOWN, "no Wine build to start Affinity with")
+        why = commands.opencl_off(build, _cat(ctx))
+        if why:
+            return Status(State.OK, f"off: {why}")
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
         icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
         if not icds:
