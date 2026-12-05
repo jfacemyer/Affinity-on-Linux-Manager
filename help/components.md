@@ -71,3 +71,11 @@ The program the menu entry runs. It opens documents from the file manager in the
 ### OpenCL
 
 GPU compute for some of Affinity's filters. On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch.
+
+## AppImage
+
+### AppImage
+
+Shown only for a prefix made by an Affinity AppImage, or installed from one with **Install from AppImage…**. It says which AppImage the install came from, whether it runs from the AppImage file or is self-contained, and whether the install from before the last upgrade is kept to go back to.
+
+**Manage** upgrades the install from a newer AppImage, keeping the current one to go back to; goes back to the kept install, which swaps the two so the newer one is kept in its place; deletes the kept install to free its space; and points the manager at the AppImage file again after it was moved. **Not found** means the AppImage an install runs from has moved: use **Locate the AppImage…**. **Interrupted** means an upgrade stopped part way: **Finish or undo** completes it, or puts the install back as it was. The install's settings snapshots are in **Snapshots…**.

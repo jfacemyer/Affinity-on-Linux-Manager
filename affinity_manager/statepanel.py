@@ -8,12 +8,18 @@ A row's Update, Install or Repair button, and Update all, ask the window to
 run checks.fix through its usual operation lock (fix_requested); the panel
 does no changing itself. A component that cannot install itself from the
 manager yet shows its button switched off, saying so.
+
+A prefix made by or from an AppImage gets one more row, AppImage: where it
+came from, the install kept from its last upgrade, and an interrupted
+upgrade. Its menu asks the window to upgrade, go back, delete the kept
+install or locate the AppImage (appimage_requested).
 """
 
 from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
@@ -23,13 +29,14 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
 )
 
-from . import helpwindow, ui
+from . import appimage, appimagerun, helpwindow, probe, ui
 from .setup import checks
 from .setup.engine import Context, State, survey
 
@@ -47,9 +54,82 @@ NOT_YET = "The manager cannot set this up yet."
 
 _running: set[QThread] = set()
 
+APPIMAGE = "AppImage"
+
+
+@dataclass
+class AppImageFacts:
+    """What the AppImage row shows, read off the UI thread: the kept
+    install's size means walking a whole prefix."""
+    linked: bool                    # runs from its AppImage, rather than a copy of its Wine
+    image: str | None               # the AppImage file, when it can be found
+    image_was: str | None           # where it was, when it cannot
+    version: str
+    built: str
+    affinity: str | None
+    previous_affinity: str | None   # the install kept from the last upgrade
+    previous_size: int
+    interrupted: str | None
+    snapshots: int
+
+    @property
+    def missing(self) -> bool:
+        return self.linked and self.image is None
+
+    def detail(self) -> str:
+        if self.interrupted:
+            return self.interrupted + " Finish it, or go back to how it was."
+        if self.missing:
+            return ("The AppImage it runs from is not where it was"
+                    + (f" ({self.image_was})" if self.image_was else "") + ". Locate it.")
+        parts = [f"From AppImage {self.version}" + (f", built {self.built[:10]}" if self.built else "")]
+        parts.append("runs from it" if self.linked else "self-contained")
+        if self.previous_affinity is not None:
+            parts.append(f"Affinity {self.previous_affinity or '?'} kept to go back to "
+                         f"({probe.human_size(self.previous_size)})")
+        return " · ".join(parts)
+
+    def tooltip(self) -> str:
+        lines = [("Runs from its AppImage: Wine is inside the AppImage file, which "
+                  "starts it and offers each newer AppImage's upgrade.") if self.linked else
+                 ("Self-contained: the AppImage's Wine was copied in, so it runs "
+                  "without the AppImage, like any managed prefix.")]
+        if self.linked:
+            lines.append(f"AppImage: {self.image or 'not found'}")
+        lines.append(f"Affinity {self.affinity or 'not installed'}")
+        lines.append(f"Kept from the last upgrade: Affinity {self.previous_affinity or '?'}. "
+                     "Going back swaps the two, so the newer one is kept in its place."
+                     if self.previous_affinity is not None else
+                     "No install is kept from an earlier upgrade.")
+        if self.snapshots:
+            lines.append(f"{self.snapshots} settings snapshot(s): see Snapshots….")
+        return "\n".join(lines) + "\nDouble-click for more."
+
+
+def appimage_facts(prefix) -> AppImageFacts | None:
+    """The AppImage row's facts, or None for a prefix no AppImage made."""
+    inst = appimage.inspect(prefix)
+    if inst is None:
+        return None
+    linked = inst.kind == appimage.LINKED
+    image = appimagerun.image_for(inst) if linked else None
+    prev = inst.previous
+    return AppImageFacts(
+        linked=linked,
+        image=str(image) if image else None,
+        image_was=str(inst.image_path) if inst.image_path else None,
+        version=inst.image_version,
+        built=inst.built,
+        affinity=inst.affinity,
+        previous_affinity=(prev.affinity or "") if prev else None,
+        previous_size=probe.disk_usage(prev.path) if prev else 0,
+        interrupted=appimage.interrupted(inst.path),
+        snapshots=len(appimage.list_snapshots(inst.path)),
+    )
+
 
 class CheckThread(QThread):
-    done = pyqtSignal(str, list)  # ty: ignore[missing-argument] (the stub's quirk)
+    done = pyqtSignal(str, list, object)  # ty: ignore[missing-argument] (the stub's quirk)
 
     def __init__(self, prefix: Path):
         super().__init__()
@@ -60,18 +140,25 @@ class CheckThread(QThread):
             results = survey(checks.components(), Context(prefix=self.prefix))
         except Exception as exc:  # noqa: BLE001 -- shown in the panel
             results = [("error", str(exc))]
-        self.done.emit(str(self.prefix), results)
+        try:
+            facts = appimage_facts(self.prefix)
+        except Exception:  # noqa: BLE001 -- the row is left out, the rest still shows
+            facts = None
+        self.done.emit(str(self.prefix), results, facts)
 
 
 class StatePanel(QFrame):
     fix_requested = pyqtSignal(object)  # ty: ignore[missing-argument] -- a list of keys, or None for all
     start_requested = pyqtSignal()  # ty: ignore[missing-argument] -- the stubs mark arguments required
+    # "resume", "upgrade", "switch", "remove-previous" or "locate"
+    appimage_requested = pyqtSignal(str)  # ty: ignore[missing-argument]
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("statusCard")
         self._prefix: Path | None = None
         self._results: list = []
+        self._appimage: AppImageFacts | None = None
         self.reports: Path | None = None      # where Start and check keeps its results
         self.busy = False                     # an operation holds the manager's lock
 
@@ -144,6 +231,7 @@ class StatePanel(QFrame):
         self.title.setText(name)
         self._prefix = Path(path)
         self._results = []
+        self._appimage = None
         self.tree.clear()
         self.show()
         self.refresh()
@@ -161,10 +249,11 @@ class StatePanel(QFrame):
         thread.finished.connect(lambda: _running.discard(thread))
         thread.start()
 
-    def _checked(self, prefix: str, results: list) -> None:
+    def _checked(self, prefix: str, results: list, facts=None) -> None:
         if self._prefix is None or prefix != str(self._prefix):
             return                      # a prefix that is no longer selected
         self.check_button.setEnabled(True)
+        self._appimage = facts
         if results and results[0][0] == "error":
             self.summary.setText(f"Could not check this prefix: {results[0][1]}")
             self.tree.clear()
@@ -183,7 +272,7 @@ class StatePanel(QFrame):
         if busy == self.busy:
             return
         self.busy = busy
-        if self._results:
+        if self._results or self._appimage:
             self._fill()
         elif busy:
             self.update_all.setEnabled(False)
@@ -225,7 +314,7 @@ class StatePanel(QFrame):
 
     def restyle(self) -> None:
         """After a theme change: the state colors come from the theme."""
-        if self._results:
+        if self._results or self._appimage:
             self._fill()
 
     def _colors(self) -> dict[str, str]:
@@ -281,6 +370,7 @@ class StatePanel(QFrame):
                         button.setEnabled(False)
                         button.setToolTip(NOT_YET)
                     self.tree.setItemWidget(item, 3, button)
+        problems += self._fill_appimage(c, bold)
         counted = [st for _, st in self._results if st.state is not State.OFF]
         ok = sum(1 for st in counted if st.state is State.OK)
         total = len(counted)
@@ -295,3 +385,66 @@ class StatePanel(QFrame):
         self.start_button.setEnabled(has_affinity and not self.busy)
         self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
         self.update_all.setEnabled(fixable > 0 and not self.busy)
+
+    def _fill_appimage(self, c: dict, bold: QFont) -> int:
+        """The AppImage row, for a prefix an AppImage made. 1 when it needs
+        doing something about, else 0."""
+        facts = self._appimage
+        if facts is None:
+            return 0
+        heading = QTreeWidgetItem([APPIMAGE])
+        heading.setFont(0, bold)
+        if c.get("blue_text"):
+            heading.setForeground(0, QColor(c["blue_text"]))
+        self.tree.addTopLevelItem(heading)
+        heading.setFirstColumnSpanned(True)
+        if facts.interrupted:
+            glyph, word, key = "✕", "Interrupted", "bad"
+        elif facts.missing:
+            glyph, word, key = "▲", "Not found", "warn"
+        else:
+            glyph, word, key = "●", "OK", "ok"
+        detail = facts.detail()
+        item = QTreeWidgetItem([f"{glyph} {word}", APPIMAGE, detail, ""])
+        item.setData(1, Qt.ItemDataRole.UserRole, APPIMAGE)
+        item.setForeground(0, QColor(c[key]))
+        item.setFont(0, bold)
+        item.setToolTip(1, facts.tooltip())
+        item.setToolTip(2, detail)
+        self.tree.addTopLevelItem(item)
+
+        ask = self.appimage_requested.emit
+        if facts.interrupted:
+            button = QPushButton("Finish or undo")
+            button.setToolTip("An upgrade was interrupted: finish it, or go back to how it was.")
+            button.clicked.connect(lambda _=False: ask("resume"))
+        else:
+            button = QPushButton("Manage")
+            menu = QMenu(button)
+            if facts.missing:
+                menu.addAction("Locate the AppImage…", lambda: ask("locate"))
+                menu.addSeparator()
+            menu.addAction("Upgrade from a newer AppImage…", lambda: ask("upgrade"))
+            back = menu.addAction(
+                f"Go back to Affinity {facts.previous_affinity or '?'}, kept from the last upgrade"
+                if facts.previous_affinity is not None else "Go back to the previous install",
+                lambda: ask("switch"))
+            drop = menu.addAction(
+                f"Delete the kept install ({probe.human_size(facts.previous_size)})"
+                if facts.previous_affinity is not None else "Delete the kept install",
+                lambda: ask("remove-previous"))
+            for action in (back, drop):
+                if action is not None:
+                    action.setEnabled(facts.previous_affinity is not None)
+            if facts.linked and not facts.missing:
+                menu.addSeparator()
+                menu.addAction("Locate the AppImage…", lambda: ask("locate"))
+            button.setMenu(menu)
+            button.setToolTip("Upgrade this install from a newer AppImage, go back to the "
+                              "install kept from the last upgrade, or delete that.")
+        button.setStyleSheet("padding: 0 14px;")
+        button.setFixedHeight(26)
+        button.setEnabled(not self.busy)
+        item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
+        self.tree.setItemWidget(item, 3, button)
+        return 1 if (facts.interrupted or facts.missing) else 0

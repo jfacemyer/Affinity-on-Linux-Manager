@@ -2615,14 +2615,6 @@ COPY_KINDS = (
      "A few MB, kept by the manager"),
 )
 
-COPY_CAPTIONS = {
-    "backup": "Frozen copy of everything, kept where you choose. For undoing an install.",
-    "backups": "Restore, verify or delete backups, including those of prefixes since deleted.",
-    "clone": "A second prefix to launch and experiment in.",
-    "snapshot": "Just the settings. Megabytes, not gigabytes.",
-}
-
-
 def kinds_legend(current: str) -> QLabel:
     rows = []
     for key, name, what, when, size in COPY_KINDS:
@@ -3363,140 +3355,55 @@ class SettingsDialog(SizedDialog):
             self.backup_location.setText(chosen)
 
 
-class AppImageDialog(SizedDialog):
-    """An AppImage install: where it came from, and the way back.
+class AppImageActions:
+    """What the state panel's AppImage row offers, for an install made by or
+    from an AppImage: upgrading it from a newer AppImage, going back to the
+    install kept from the last upgrade, deleting that, pointing at the
+    AppImage file again after it was moved, and finishing or undoing an
+    interrupted upgrade. Its settings snapshots are the ordinary Snapshots
+    dialog -- kept beside the install, but the same thing.
 
-    Everything about an AppImage install that is not shared with other
-    prefixes, in one place: upgrading it from a newer AppImage, going back to
-    the install kept from the last upgrade, deleting that, and pointing at the
-    AppImage file again after it was moved. Its settings snapshots are the
-    ordinary Snapshots dialog -- they are kept beside the install, but they are
-    the same thing."""
-
-    FIT_MIN_WIDTH = 640
+    The slow ones (upgrade, delete, finish) run through the manager's
+    operation lock off the UI thread; going back is two renames."""
 
     def __init__(self, manager, entry):
-        super().__init__(manager)
         self.manager = manager
         self.entry = entry
         self.path = Path(entry["path"]).expanduser()
-        self.setWindowTitle(f"AppImage — {entry['name']}")
-        self.setModal(True)
-        ui.apply(self)
 
-        layout = QVBoxLayout(self)
-        self.info = QLabel("")
-        self.info.setWordWrap(True)
-        self.info.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(self.info)
-
-        self.resume_button = QPushButton("Finish or undo the interrupted upgrade")
-        self.resume_button.setToolTip(
-            "An upgrade was interrupted: finish it, or go back to how it was.")
-        self.resume_button.clicked.connect(self._resume)
-        self.upgrade_button = QPushButton("Upgrade from an AppImage…")
-        self.upgrade_button.setToolTip(
-            "Replace this install's Affinity with the one in a newer AppImage. The current install is kept to go back to.")
-        self.upgrade_button.clicked.connect(self._upgrade)
-        self.switch_button = QPushButton("Go back to the previous install")
-        self.switch_button.setToolTip("Go back to the install kept from the last upgrade.")
-        self.switch_button.clicked.connect(self._switch)
-        self.remove_button = QPushButton("Delete the previous install")
-        self.remove_button.setToolTip(
-            "Delete the install kept from the last upgrade, to free its space.")
-        self.remove_button.clicked.connect(self._remove_previous)
-        self.locate_button = QPushButton("Locate the AppImage…")
-        self.locate_button.setToolTip(
-            "Point the manager at the AppImage file again after it was moved.")
-        self.locate_button.clicked.connect(self._locate)
-        for b in (self.resume_button, self.upgrade_button, self.switch_button,
-                  self.remove_button, self.locate_button):
-            b.setObjectName("actionButton")
-            layout.addWidget(b)
-
-        row = QHBoxLayout()
-        row.addStretch(1)
-        close = QPushButton("Close")
-        close.clicked.connect(self.accept)
-        row.addWidget(close)
-        layout.addLayout(row)
-        self._reload()
-
-    def _reload(self):
-        inst = appimage.inspect(self.path)
-        if inst is None:
-            self.info.setText(f"{html.escape(str(self.path))} is not an AppImage install.")
-            for b in (self.upgrade_button, self.switch_button, self.remove_button,
-                      self.locate_button, self.resume_button):
-                b.setEnabled(False)
-            return
-        esc = lambda v: html.escape(str(v))  # noqa: E731
-        lines = []
-        if inst.kind == appimage.LINKED:
-            image = appimagerun.image_for(inst)
-            lines.append("<b>Runs from its AppImage</b>: Wine is inside the AppImage "
-                         "file, which starts it and offers each newer AppImage's "
-                         "upgrade.")
-            lines.append("AppImage: " + (esc(image) if image else
-                                        "<span style='color:#E5484D'>not found"
-                                        + (f" (was {esc(inst.image_path)})" if inst.image_path else "")
-                                        + "</span>"))
-        else:
-            lines.append("<b>Self-contained</b>: the AppImage's Wine was copied in, "
-                         "so it runs without the AppImage, like any managed prefix.")
-        lines.append(f"From AppImage {esc(inst.image_version)}"
-                     + (f", built {esc(inst.built[:10])}" if inst.built else "")
-                     + f" — Affinity {esc(inst.affinity or 'not installed')}, "
-                     f"Wine {esc(inst.wine)}")
-        prev = inst.previous
-        prev_size = 0
-        if prev:
-            prev_size = maintenance._du(prev.path)
-            lines.append(f"<b>Kept from the last upgrade</b>: Affinity "
-                         f"{esc(prev.affinity or '?')} ({esc(probe.human_size(prev_size))}), "
-                         f"in {esc(prev.path.name)}. Going back swaps the two, so the "
-                         "newer one is kept in its place.")
-        else:
-            lines.append("No install is kept from an earlier upgrade.")
-        snaps = appimage.list_snapshots(self.path)
-        if snaps:
-            lines.append(f"{len(snaps)} settings snapshot(s), "
-                         f"{esc(probe.human_size(sum(s.bytes for s in snaps)))}, in "
-                         f"{esc(appimage.backups_of(self.path).name)} — see Snapshots…")
-        why = appimage.interrupted(self.path)
-        if why:
-            lines.append(f"<span style='color:#E5484D'><b>Interrupted:</b> {esc(why)}</span>")
-        self.info.setText("<br><br>".join(lines))
-        self.resume_button.setVisible(bool(why))
-        self.upgrade_button.setEnabled(not why)
-        self.switch_button.setEnabled(prev is not None and not why)
-        self.remove_button.setEnabled(prev is not None and not why)
-        self.remove_button.setText(
-            f"Delete the previous install ({probe.human_size(prev_size)})" if prev
-            else "Delete the previous install")
-        self.locate_button.setVisible(inst.kind == appimage.LINKED)
+    def run(self, what: str) -> None:
+        {"resume": self._resume, "upgrade": self._upgrade, "switch": self._switch,
+         "remove-previous": self._remove_previous, "locate": self._locate}[what]()
 
     def _done(self, title, notes, error):
         self.manager.refresh()
-        self._reload()
+        self.manager.state_panel.refresh()
         if error:
-            QMessageBox.critical(self, title, error)
+            QMessageBox.critical(self.manager, title, error)
         elif notes:
-            QMessageBox.information(self, title, "\n".join(notes))
+            QMessageBox.information(self.manager, title, "\n".join(notes[:16]))
+
+    def _in_background(self, operation, message, fn, done_title, failed_title):
+        name = self.entry["name"]
+
+        def work(_progress):
+            return fn(self.path)
+
+        def finished(notes, error):
+            self._done(failed_title if error else done_title,
+                       notes or ["Nothing was left to do."], str(error) if error else None)
+
+        self.manager._run_task(name, operation, message, work, finished)
 
     def _resume(self):
-        try:
-            notes = appimage.resume(self.path)
-        except (OSError, appimage.AppImageError) as exc:
-            self._done("Could not finish it", None, str(exc))
-            return
-        self._done("Done", notes or ["Nothing was left to do."], None)
+        self._in_background("Finish the upgrade", f"Finishing the interrupted upgrade of {self.entry['name']}",
+                            appimage.resume, "Done", "Could not finish it")
 
     def _upgrade(self):
         found = appimagerun.candidates()
         start = str(found[0]) if found else uistate.start_dir("appimage", Path.home())
         chosen, _ = QFileDialog.getOpenFileName(
-            self, "The newer AppImage", start, "AppImages (*.AppImage *.appimage);;All files (*)")
+            self.manager, "The newer AppImage", start, "AppImages (*.AppImage *.appimage);;All files (*)")
         if not chosen:
             return
         uistate.remember_dir("appimage", chosen)
@@ -3505,7 +3412,7 @@ class AppImageDialog(SizedDialog):
             status = appimagerun.status(chosen, self.path)
         except appimagerun.ImageFailed as exc:
             QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "Cannot upgrade from this AppImage", str(exc))
+            QMessageBox.warning(self.manager, "Cannot upgrade from this AppImage", str(exc))
             return
         QApplication.restoreOverrideCursor()
         image, inst = status.get("image") or {}, status.get("install") or {}
@@ -3519,7 +3426,7 @@ class AppImageDialog(SizedDialog):
             text += "\n\nThis is the AppImage the install already came from."
         elif relation == "older":
             text += "\n\nThis AppImage is OLDER than the one the install came from."
-        dialog = QDialog(self)
+        dialog = QDialog(self.manager)
         dialog.setWindowTitle("Upgrade")
         ui.apply(dialog)
         lay = QVBoxLayout(dialog)
@@ -3545,7 +3452,6 @@ class AppImageDialog(SizedDialog):
             return
         args = [] if keep.isChecked() else ["--discard-previous"]
         name = self.entry["name"]
-        self.accept()
         self.manager._run_task(
             name, "Upgrade", f"Upgrading {name}",
             lambda progress: appimagerun.manage(
@@ -3560,7 +3466,7 @@ class AppImageDialog(SizedDialog):
         if prev is None:
             return
         if QMessageBox.question(
-                self, "Go back?",
+                self.manager, "Go back?",
                 f"Use the install with Affinity {prev.affinity or '?'} again?\n\n"
                 f"The one in use now (Affinity {inst.affinity or '?'}) is kept as "
                 f"{prev.path.name}, so you can switch back the same way.",
@@ -3577,23 +3483,20 @@ class AppImageDialog(SizedDialog):
     def _remove_previous(self):
         prev = appimage.previous_of(self.path)
         if not ConfirmDialog.ask(
-                self, "Delete the previous install?",
+                self.manager, "Delete the kept install?",
                 f"{prev}\n\nThis is the way back to the install before the last "
                 "upgrade. Deleting it cannot be undone. Your settings snapshots "
                 "are kept."):
             return
-        try:
-            notes = appimage.remove_previous(self.path)
-        except (OSError, appimage.AppImageError) as exc:
-            self._done("Could not delete it", None, str(exc))
-            return
-        self._done("Deleted", notes, None)
+        self._in_background("Delete the kept install",
+                            f"Deleting the install kept from the last upgrade of {self.entry['name']}",
+                            appimage.remove_previous, "Deleted", "Could not delete it")
 
     def _locate(self):
         found = appimagerun.candidates()
         start = str(found[0]) if found else uistate.start_dir("appimage", Path.home())
         chosen, _ = QFileDialog.getOpenFileName(
-            self, "The AppImage that runs this install", start,
+            self.manager, "The AppImage that runs this install", start,
             "AppImages (*.AppImage *.appimage);;All files (*)")
         if not chosen:
             return
@@ -4198,18 +4101,6 @@ class ManagerWindow(QMainWindow):
             layout.addWidget(button)
         return card
 
-    def _captioned_card(self, title, pairs):
-        card = self._button_card(title, [])
-        layout = card.layout()
-        for button, caption in pairs:
-            layout.addWidget(button)
-            note = QLabel(caption)
-            note.setWordWrap(True)
-            note.setObjectName("cardCaption")
-            note.setContentsMargins(4, 0, 4, 6)
-            layout.addWidget(note)
-        return card
-
     def open_sponsor_page(self):
         """The Sponsor window: the work, then the way to GitHub Sponsors."""
         SponsorDialog(self).exec()
@@ -4303,10 +4194,6 @@ class ManagerWindow(QMainWindow):
             "Install from AppImage…", self.install_from_appimage,
             "A new prefix copied out of an Affinity AppImage: a finished install, "
             "with no installer run and no downloads")
-        self.appimage_button = self._action(
-            "AppImage…", self.appimage_selected,
-            "For an install made by an AppImage, or from one: upgrade it from a "
-            "newer AppImage, go back to the install kept from the last upgrade")
 
         self.launch_button = self._action(
             "Launch", self.launch_selected, "Start Affinity in the selected prefix")
@@ -4380,18 +4267,15 @@ class ManagerWindow(QMainWindow):
             "Selected prefix",
             [self.launch_button, self.menu_button, self.default_button,
              self.protect_button, self.copy_settings_button,
-             self.commands_button, self.appimage_button]))
-        # The three kinds of copy together, each with a line saying what it is
-        # for. They all "copy a prefix", and choosing the wrong one is found out
-        # at the worst moment. Above the maintenance card rather than below it:
-        # the first version put this third, under eight buttons, where Back up
-        # -- the thing to do before an install -- needed a scroll to find.
-        left_layout.addWidget(self._captioned_card(
-            "Copies of this prefix",
-            [(self.backup_button, COPY_CAPTIONS["backup"]),
-             (self.backups_button, COPY_CAPTIONS["backups"]),
-             (self.clone_button, COPY_CAPTIONS["clone"]),
-             (self.snapshots_button, COPY_CAPTIONS["snapshot"])]))
+             self.commands_button]))
+        # The kinds of copy together; each button's tooltip says what it is
+        # for. Above the maintenance card rather than below it: the first
+        # version put this third, under eight buttons, where Back up -- the
+        # thing to do before an install -- needed a scroll to find.
+        left_layout.addWidget(self._button_card(
+            "Copies / Backups",
+            [self.backup_button, self.backups_button, self.clone_button,
+             self.snapshots_button]))
         left_layout.addWidget(self._button_card(
             "Maintenance",
             [self.clean_button, self.fonts_button, self.rename_button,
@@ -4467,6 +4351,7 @@ class ManagerWindow(QMainWindow):
         self.state_panel = StatePanel(self)
         self.state_panel.fix_requested.connect(self.fix_components)
         self.state_panel.start_requested.connect(self.start_and_check)
+        self.state_panel.appimage_requested.connect(self.appimage_action)
         self.state_panel.reports = registry.manager_dir() / "startchecks"
         self.state_split = QSplitter(Qt.Orientation.Vertical)
         self.state_split.setChildrenCollapsible(False)
@@ -4546,7 +4431,7 @@ class ManagerWindow(QMainWindow):
     # not look the same.
 
     BUSY_BUTTONS = ("new_button", "find_button", "launch_button",
-                    "install_appimage_button", "appimage_button",
+                    "install_appimage_button",
                     "commands_button", "clone_button",
                     "default_button", "menu_button",
                     "snapshots_button", "copy_settings_button",
@@ -5015,10 +4900,7 @@ class ManagerWindow(QMainWindow):
                                 "on more than one.")
         if entry is None:
             self.protect_button.setText("Protect")
-            self.appimage_button.setEnabled(False)
             return
-        inst = appimage.inspect(entry["path"])
-        self.appimage_button.setEnabled(inst is not None)
         locked = registry.is_protected(entry)
         self.protect_button.setText("Unprotect" if locked else "Protect")
         self.menu_button.setText("Remove from menu"
@@ -5274,19 +5156,21 @@ class ManagerWindow(QMainWindow):
             return
         self.status.setText(f"Started Affinity in {entry['name']}.")
 
-    def appimage_selected(self):
+    def appimage_action(self, what):
+        """The state panel's AppImage row: see AppImageActions."""
         entry = self.selected_entry()
         if not entry or not appimage.is_install(entry["path"]):
             return
-        AppImageDialog(self, entry).exec()
+        AppImageActions(self, entry).run(what)
 
     def _appimage_finished(self, title, notes, error):
         self.refresh()
+        self.state_panel.refresh()
         if error:
             QMessageBox.critical(self, f"{title.rstrip('ed')} failed" if title else "Failed",
                                  f"{error}\n\nAn upgrade that stops part way is undone "
                                  "before it switches installs, and finished after; "
-                                 "AppImage… says which.")
+                                 "the AppImage row in its state panel says which.")
             return
         QMessageBox.information(self, title, "\n".join((notes or [])[:16]) or title)
 
