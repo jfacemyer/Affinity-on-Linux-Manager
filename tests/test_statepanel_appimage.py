@@ -124,4 +124,4 @@ def test_its_button_waits_while_the_manager_is_busy(tmp_path):
 def test_the_window_has_no_appimage_button_and_copies_has_no_captions():
     source = (Path(__file__).resolve().parents[1] / "AffinityLinuxManager.py").read_text()
     assert "appimage_button" not in source.replace("install_appimage_button", "")
-    assert '"Copies / Backups"' in source and "COPY_CAPTIONS" not in source
+    assert "COPY_CAPTIONS" not in source

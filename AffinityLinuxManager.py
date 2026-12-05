@@ -1443,7 +1443,7 @@ class SnapshotsDialog(SizedDialog):
         ui.apply(self)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(kinds_legend("snapshot"))
+        layout.addWidget(kinds_legend("snapshot", KEEPING_KINDS))
         layout.addSpacing(6)
         blurb = QLabel(
             "Kept under a dated name, as a directory, so you can read one "
@@ -2588,8 +2588,8 @@ class FindDialog(SizedDialog):
 # Snapshot, clone and backup all "copy a prefix", and picking the wrong one is
 # how somebody finds out after an upgrade that what they kept cannot bring back
 # what they lost. So every one of the three dialogs opens with the same table,
-# with its own row marked, and the buttons that start them sit together with a
-# line under each saying what it is for.
+# with its own row marked, and the buttons that open them sit together under
+# Copies / Backups, each with a tooltip saying what it is for.
 
 # The Sponsor button in the top bar. The manager is jfacemyer's work; the
 # installer it hosts keeps its own Donate button for ryzendew.
@@ -2597,7 +2597,7 @@ SPONSOR_URL = "https://github.com/sponsors/jfacemyer"
 
 
 COPY_KINDS = (
-    ("backup", "Back up",
+    ("backup", "Backup",
      "A copy kept wherever you choose, never launched: the whole prefix plus "
      "the desktop files around it (the menu entry, what opens "
      ".afphoto/.afdesign/.afpub, launchers) -- or only Affinity and your "
@@ -2615,16 +2615,24 @@ COPY_KINDS = (
      "A few MB, kept by the manager"),
 )
 
-def kinds_legend(current: str) -> QLabel:
+# The windows about keeping a prefix's state: a clone is not among them. It is
+# a new prefix of its own, which never needs the original again.
+KEEPING_KINDS = ("backup", "snapshot")
+
+
+def kinds_legend(current: str, kinds=None) -> QLabel:
+    """The table of copy kinds with the current one marked; `kinds` limits
+    which rows it shows."""
     rows = []
     for key, name, what, when, size in COPY_KINDS:
+        if kinds is not None and key not in kinds:
+            continue
         mark = "▶ " if key == current else ""
         weight = "font-weight:600;" if key == current else "opacity:0.8;"
         rows.append(
             f"<tr style='{weight}'><td style='padding:4px 10px 4px 0;"
             f"white-space:nowrap;vertical-align:top'>{mark}<b>{name}</b></td>"
-            f"<td style='padding:4px 0'>{what}<br><i>{when}</i> "
-            f"&nbsp;·&nbsp; {size}</td></tr>")
+            f"<td style='padding:4px 0'>{what}<br><i>{when}</i> · {size}</td></tr>")
     label = QLabel("<table>" + "".join(rows) + "</table>")
     label.setWordWrap(True)
     label.setTextFormat(Qt.TextFormat.RichText)
@@ -2761,7 +2769,7 @@ class BackupDialog(SizedDialog):
         self.size = self.sizes[backups.LEVEL_FULL]
 
         layout = QVBoxLayout(self)
-        layout.addWidget(kinds_legend("backup"))
+        layout.addWidget(kinds_legend("backup", KEEPING_KINDS))
         layout.addSpacing(8)
 
         self.banner = ActivityBanner(self, self.prefix, name=entry["name"],
@@ -3033,11 +3041,11 @@ class BackupsDialog(SizedDialog):
         self.setModal(True)
         ui.apply(self)
         layout = QVBoxLayout(self)
-        layout.addWidget(kinds_legend("backup"))
+        layout.addWidget(kinds_legend("backup", KEEPING_KINDS))
         layout.addSpacing(6)
 
         row = QHBoxLayout()
-        row.addWidget(QLabel("Show"))
+        row.addWidget(QLabel("Prefix"))
         self.filter = QComboBox()
         self.filter.addItem("All prefixes", None)
         for e in manager.reg.entries:
@@ -3048,6 +3056,20 @@ class BackupsDialog(SizedDialog):
                 self.filter.setCurrentIndex(index)
         self.filter.currentIndexChanged.connect(self._reload)
         row.addWidget(self.filter)
+        # The copies the table above describes that keep a prefix's state, for
+        # the prefix chosen beside them. Clone makes a new prefix, so it is
+        # with New prefix in the main window.
+        self.backup_button = QPushButton("Back up this prefix…")
+        self.backup_button.setToolTip("Back up the prefix chosen beside it.")
+        self.backup_button.setProperty("class", "primary")
+        self.backup_button.clicked.connect(self._back_up)
+        self.snapshots_button = QPushButton("Snapshots…")
+        self.snapshots_button.setToolTip(
+            "Dated copies of this prefix's preferences, shortcuts and recent files -- "
+            "take one before anything risky")
+        self.snapshots_button.clicked.connect(self._snapshots)
+        for b in (self.backup_button, self.snapshots_button):
+            row.addWidget(b)
         row.addStretch(1)
         layout.addLayout(row)
 
@@ -3089,9 +3111,36 @@ class BackupsDialog(SizedDialog):
         layout.addLayout(buttons)
         self._reload()
 
+    def _back_up(self):
+        """Back up the chosen prefix. The copy runs from the main window
+        under its lock, so this window closes first, as Restore does."""
+        entry = self._chosen_entry()
+        if entry is None:
+            return
+        plan = self.manager.plan_backup(entry, parent=self)
+        if plan is None:
+            return
+        self.accept()
+        self.manager.run_backup(entry, plan)
+
+    def _chosen_entry(self):
+        return self.manager.reg.by_name(self.filter.currentData() or "")
+
+    def _snapshots(self):
+        entry = self._chosen_entry()
+        if entry is not None:
+            self.manager.show_snapshots(entry, parent=self)
+
     def _reload(self):
+        chosen = self.filter.currentData()
+        for b in (self.backup_button, self.snapshots_button):
+            b.setEnabled(chosen is not None)
+        self.backup_button.setToolTip(
+            f"A copy of {chosen} kept wherever you choose and never launched: the whole "
+            "prefix and its desktop files, Affinity and your settings, or only your settings"
+            if chosen else "Choose a prefix to back it up.")
         self.tree.clear()
-        for b in backups.listing(self.filter.currentData()):
+        for b in backups.listing(chosen):
             status = {"ok": "ok", "partial": "did not finish",
                       "unreachable": "not reachable", "damaged": "damaged"}[b.status]
             row = QTreeWidgetItem([
@@ -3249,9 +3298,9 @@ class SettingsDialog(SizedDialog):
         holder3.setLayout(row3)
         form.addRow("Backup location", holder3)
         backups_note = QLabel(
-            "Where 'Back up' offers first. Any folder can still be chosen for "
+            "Where 'Back up this prefix' offers first. Any folder can still be chosen for "
             "a single backup. For a backup that survives a disk failing, pick "
-            "one on a different physical disk -- the Back up dialog says which "
+            "one on a different physical disk -- the backup dialog says which "
             "ones are.")
         backups_note.setObjectName("descriptionLabel")
         backups_note.setWordWrap(True)
@@ -4134,7 +4183,7 @@ class ManagerWindow(QMainWindow):
 
         settings_button = QPushButton("Settings")
         settings_button.setToolTip(
-            "The base directory, the installer script and the backup location.")
+            "The base directory, the backup location, the theme, the menu entry and the layout.")
         settings_button.setObjectName("zoomButton")
         settings_button.setMinimumHeight(30)
         settings_button.clicked.connect(self.open_settings)
@@ -4212,10 +4261,6 @@ class ManagerWindow(QMainWindow):
             "Copy settings…", self.copy_settings_selected,
             "Bring preferences, workspaces, recent files and drive letters in "
             "from another prefix. Use after installing, before first launch")
-        self.snapshots_button = self._action(
-            "Snapshots…", self.show_snapshots,
-            "Dated copies of this prefix's preferences, shortcuts and recent "
-            "files -- take one before anything risky")
         self.protect_button = self._action(
             "Protect", self.toggle_protection, "Mark this prefix as not deletable")
         self.rename_button = self._action(
@@ -4227,15 +4272,11 @@ class ManagerWindow(QMainWindow):
             "Remove from the list. The directory is left alone")
         self.clone_button = self._action(
             "Clone…", self.clone_selected,
-            "A second prefix you can launch and experiment in. Not a backup: "
-            "using it changes it")
-        self.backup_button = self._action(
-            "Back up this prefix…", self.backup_selected,
-            "A copy kept wherever you choose and never launched: the whole prefix "
-            "and its desktop files, Affinity and your settings, or only your settings")
+            "A second prefix, copied from the selected one, to launch and experiment in. "
+            "Not a backup: using it changes it")
         self.backups_button = self._action(
-            "Backups…", self.show_backups,
-            "Every backup: restore, verify, delete -- including ones whose "
+            "Backup / Copy / Snapshot…", self.show_backups,
+            "Back up or snapshot a prefix; restore, verify or delete backups -- including ones whose "
             "prefix has gone or whose disk is unplugged")
         self.clean_button = self._action(
             "Clean", self.clean_selected,
@@ -4262,24 +4303,20 @@ class ManagerWindow(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(self._button_card(
             "Prefixes", [self.new_button, self.install_appimage_button,
-                         self.find_button]))
+                         self.clone_button, self.find_button]))
         left_layout.addWidget(self._button_card(
             "Selected prefix",
             [self.launch_button, self.menu_button, self.default_button,
              self.protect_button, self.copy_settings_button,
              self.commands_button]))
-        # The kinds of copy together; each button's tooltip says what it is
-        # for. Above the maintenance card rather than below it: the first
-        # version put this third, under eight buttons, where Back up -- the
-        # thing to do before an install -- needed a scroll to find.
-        left_layout.addWidget(self._button_card(
-            "Copies / Backups",
-            [self.backup_button, self.backups_button, self.clone_button,
-             self.snapshots_button]))
+        # Backup / Copy / Snapshot first in Maintenance: its window holds the
+        # copies that keep a prefix's state beside the table that tells them
+        # apart from a clone, and backing up is the thing to do before an
+        # install.
         left_layout.addWidget(self._button_card(
             "Maintenance",
-            [self.clean_button, self.fonts_button, self.rename_button,
-             self.forget_button, self.delete_button]))
+            [self.backups_button, self.clean_button, self.fonts_button,
+             self.rename_button, self.forget_button, self.delete_button]))
         left_layout.addWidget(self._button_card("View", [self.refresh_button, self.help_button]))
         left_layout.addStretch(1)
 
@@ -4434,8 +4471,8 @@ class ManagerWindow(QMainWindow):
                     "install_appimage_button",
                     "commands_button", "clone_button",
                     "default_button", "menu_button",
-                    "snapshots_button", "copy_settings_button",
-                    "backup_button", "backups_button",
+                    "copy_settings_button",
+                    "backups_button",
                     "clean_button", "fonts_button", "protect_button", "forget_button",
                     "delete_button", "refresh_button")
 
@@ -4876,9 +4913,7 @@ class ManagerWindow(QMainWindow):
             self.launch_button,
             self.forget_button,
             self.commands_button,
-            self.snapshots_button,
             self.copy_settings_button,
-            self.backup_button,
             self.protect_button,
             self.rename_button,
             self.delete_button,
@@ -5205,16 +5240,16 @@ class ManagerWindow(QMainWindow):
         self._run_task(name, "Install from AppImage",
                        f"Installing {name} from {image.name}", work, done)
 
-    def backup_selected(self):
-        entry = self.selected_entry()
-        if not entry:
-            return
-        dialog = BackupDialog(self, entry)
-        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.plan is None:
-            return
-        plan = dialog.plan
+    def plan_backup(self, entry, parent=None):
+        """Ask where and what to back up; the plan, or None if cancelled."""
+        dialog = BackupDialog(parent or self, entry)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.plan
+
+    def run_backup(self, entry, plan):
         self._run_task(
-            entry["name"], "Back up",
+            entry["name"], "Backup",
             f"Backing up {entry['name']} to {plan.dest.parent}",
             lambda progress: backups.create(plan, progress=progress),
             self._backup_finished)
@@ -5311,11 +5346,11 @@ class ManagerWindow(QMainWindow):
         thread.done.connect(finished)
         thread.start()
 
-    def show_snapshots(self):
-        entry = self.selected_entry()
+    def show_snapshots(self, entry=None, parent=None):
+        entry = entry or self.selected_entry()
         if not entry:
             return
-        SnapshotsDialog(self, entry).exec()
+        SnapshotsDialog(parent or self, entry).exec()
 
     def show_commands(self):
         """One dialog at a time, and not while the prefix is being worked on.
@@ -5467,12 +5502,12 @@ class ManagerWindow(QMainWindow):
             f"{entry['name']} is now {'deletable' if locked else 'protected from deletion'}."
         )
 
-    def clone_selected(self):
-        """Copy the selected prefix into a new managed one.
+    def clone_selected(self, entry=None):
+        """Copy the selected prefix (or the one given) into a new managed one.
 
         The copy is registered like any other prefix, so it appears in the list
         and can be launched, cleaned or deleted from here."""
-        entry = self.selected_entry()
+        entry = entry or self.selected_entry()
         if not entry:
             return
         name, path = entry["name"], Path(entry["path"])
@@ -5530,8 +5565,8 @@ class ManagerWindow(QMainWindow):
             f"About {probe.human_size(plan.est_size)}.{dropped}<br><br>"
             "This reads the original and writes only to the copy. The copy "
             "joins the list as a prefix of its own. If what you want is "
-            "something to fall back to after an upgrade, use <b>Back up</b> "
-            "instead.", "Clone",
+            "something to fall back to after an upgrade, use <b>Back up this "
+            "prefix</b> in <b>Backup / Copy / Snapshot…</b> instead.", "Clone",
         ).exec() != QDialog.DialogCode.Accepted:
             return
 

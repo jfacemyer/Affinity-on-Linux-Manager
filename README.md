@@ -99,17 +99,21 @@ winetricks. Copy a command, run it, or add it to your menu.
 
 ### Keeping installs safe
 
+**Clone…** is under Prefixes, for the selected prefix. Backups and snapshots
+are in **Backup / Copy / Snapshot…**, at the top of Maintenance, for the prefix
+chosen there.
+
 | | What it is | Use it |
 |---|---|---|
-| **Back up** | An exact copy of the whole prefix, plus the desktop files around it (menu entries, document associations, launchers), kept wherever you choose and never run. | Before an install or an upgrade. **Restore** puts back the prefix, the desktop files, or both. |
-| **Clone** | A second, working prefix in the list. | To try something without touching the original. |
+| **Back up this prefix…** | An exact copy of the whole prefix, plus the desktop files around it (menu entries, document associations, launchers), kept wherever you choose and never run. | Before an install or an upgrade. **Restore** puts back the prefix, the desktop files, or both. |
+| **Clone…** | A second, working prefix in the list. | To try something without touching the original. |
 | **Snapshots…** | Just the settings: preferences, workspaces, shortcuts, recent files. A few MB. | Before changing settings. |
 
 The backup dialog shows each location's free space and warns when it is on the
 same physical disk as the prefix, which would not survive that disk failing. It
 refuses locations that cannot hold a prefix, such as FAT or exFAT drives and
 `/tmp`. A restore deletes nothing: whatever it replaces is kept aside, so a
-restore can itself be undone. **Backups…** lists every backup, including ones on
+restore can itself be undone. **Backup / Copy / Snapshot…** lists every backup, including ones on
 a disk that is not plugged in.
 
 A clone keeps the prefix's internal links pointing into the copy, so it can

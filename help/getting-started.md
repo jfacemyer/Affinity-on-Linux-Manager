@@ -33,10 +33,13 @@ You can leave them all alone.
 
 ## Before trying something new
 
-- **Clone…** makes a second prefix to try a new Wine build or Affinity
-  release in, so the one you work in stays as it is.
-- **Back up this prefix…** keeps a copy you never launch, to restore if
-  something goes wrong. **Backups…**, under it, restores one.
+- **Clone…**, under Prefixes, makes a second prefix from the selected one
+  to try a new Wine build or Affinity release in, so the one you work in
+  stays as it is.
+- **Backup / Copy / Snapshot…**, at the top of Maintenance, keeps copies
+  you never launch. Choose a prefix in it, then **Back up this prefix…**
+  for a copy to restore if something goes wrong, or **Snapshots…** for
+  just the settings. Its list restores a backup.
 
 Something not right? See [Troubleshooting](troubleshooting.md). What each
 part of a prefix is: [Components](components.md).
