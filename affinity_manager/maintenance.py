@@ -21,6 +21,7 @@ called with that plan.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -921,3 +922,171 @@ def _unused_backup(path: Path) -> Path:
         candidate = path.with_name(f"{path.name}.before-move-{stamp}-{n}")
         n += 1
     return candidate
+
+
+# ── what every prefix shares ─────────────────────────────────────────────────
+#
+# The shared store, the download cache and the kept Affinity installers belong
+# to no one prefix, so they are offered in every prefix's Clean (decision 4:
+# "unreferenced builds are offered in Clean, never auto-deleted"). Each is
+# removed only from its own folder, after the same checks again.
+
+SHARED_KINDS = {"store-wine", "store-piece", "store-temp", "download", "kept-installer"}
+
+
+def _running_from(folder: Path, proc_root: str = "/proc") -> bool:
+    """Whether any process runs a program from inside folder."""
+    real = os.path.realpath(folder) + os.sep
+    try:
+        entries = os.listdir(proc_root)
+    except OSError:
+        return False
+    for pid in entries:
+        if not pid.isdigit():
+            continue
+        try:
+            exe = os.readlink(f"{proc_root}/{pid}/exe")
+        except OSError:
+            continue
+        if exe.startswith(real):
+            return True
+    return False
+
+
+def store_users(base: Path | None = None) -> list[Path]:
+    """Every prefix that might link into the store: the registered ones,
+    every folder in the base directory, and every prefix a search finds
+    (one may have stopped being managed and still link here)."""
+    from . import discover, registry
+    found: dict[str, Path] = {}
+    try:
+        for entry in registry.Registry().entries:
+            p = Path(entry["path"]).expanduser()
+            found[str(p)] = p
+    except (OSError, ValueError, KeyError):
+        pass
+    root = Path(base) if base else registry.base_dir()
+    if root.is_dir():
+        for p in root.iterdir():
+            if p.is_dir() and p.name not in ("Store", "Manager"):
+                found[str(p)] = p
+    for inst in discover.find_installations():
+        p = Path(inst["path"]).expanduser()
+        found[str(p)] = p
+    return list(found.values())
+
+
+def _store():
+    from .setup import store
+    return store
+
+
+def _store_marker_shas(store_root: Path) -> set[str]:
+    shas = set()
+    for marker in store_root.glob(f"*/*/{_store().MARKER}"):
+        try:
+            sha = json.loads(marker.read_text(encoding="utf-8")).get("sha256")
+        except (OSError, ValueError):
+            continue
+        if isinstance(sha, str):
+            shas.add(sha)
+    return shas
+
+
+def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
+    """What the store, the download cache and the kept installers hold that
+    nothing needs. Wine builds no prefix links to (and none runs from) are
+    offered but never ticked; so are kept installers, which are there to
+    install that Affinity again. Downloads already unpacked, superseded small
+    pieces and unfinished leftovers are spoil."""
+    from .setup import affinity_setup
+    store = _store()
+    items: list[Item] = []
+    root = store.root(base)
+    prefixes = list(prefixes)
+
+    wine = root / "wine"
+    for name in store.unused_wine(prefixes, base):
+        d = wine / name
+        if not _running_from(d):
+            items.append(Item(d, "store-wine", _du(d),
+                              "Shared: a Wine build no prefix links to"))
+    pins = {kind: art.id for kind, art in catalog.pieces.items()}
+    if root.is_dir():
+        for kind_dir in sorted(root.iterdir()):
+            if not kind_dir.is_dir():
+                continue
+            for d in sorted(kind_dir.iterdir()):
+                if ".partial-" in d.name:
+                    items.append(Item(d, "store-temp", _du(d), "Shared: an unpack that never finished"))
+                elif kind_dir.name != "wine" and d.is_dir() and pins.get(kind_dir.name) != d.name:
+                    items.append(Item(d, "store-piece", _du(d),
+                                      f"Shared: {kind_dir.name} {d.name}, which this manager no "
+                                      "longer installs (prefixes keep their own copies)"))
+
+    unpacked = _store_marker_shas(root)
+    cache = store.cache_dir()
+    if cache.is_dir():
+        for f in sorted(cache.iterdir()):
+            if not f.is_file():
+                continue
+            if ".partial-" in f.name:
+                items.append(Item(f, "download", _du(f), "Shared: a download that never finished"))
+            elif re.fullmatch(r"[0-9a-f]{16}-.+", f.name) and any(s.startswith(f.name[:16]) for s in unpacked):
+                items.append(Item(f, "download", _du(f),
+                                  "Shared: a download already unpacked in the store"))
+
+    for version, f in affinity_setup.kept():
+        items.append(Item(f, "kept-installer", _du(f),
+                          f"Shared: the Affinity {version} installer, kept to install that "
+                          "version again without downloading it"))
+    leftover = affinity_setup.kept_dir() / ".current-download.exe"
+    if leftover.is_file():
+        items.append(Item(leftover, "download", _du(leftover),
+                          "Shared: an Affinity download that never finished"))
+    return items
+
+
+def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[int, list[str]]:
+    """Remove shared items, each only from the folder it belongs in and only
+    after checking again that nothing uses it. Returns (bytes freed, problems)."""
+    from .setup import affinity_setup
+    store = _store()
+    root = store.root(base).resolve()
+    cache = store.cache_dir().resolve()
+    kept = affinity_setup.kept_dir().resolve()
+    pins = {kind: art.id for kind, art in catalog.pieces.items()}
+    prefixes = list(prefixes)
+    freed, problems = 0, []
+    for item in items:
+        target = Path(item.path)
+        parent = target.parent.resolve()
+        try:
+            if item.kind == "store-wine":
+                if parent != root / "wine" or ".partial-" in target.name:
+                    raise store.StoreError(f"{target} is not a Wine build in the store")
+                if _running_from(target):
+                    raise store.InUse(f"Wine {target.name} is running")
+                store.remove_wine(target.name, prefixes, base)
+            elif item.kind in ("store-piece", "store-temp"):
+                if parent.parent != root:
+                    raise store.StoreError(f"{target} is not in the store")
+                if item.kind == "store-piece" and (parent.name == "wine" or pins.get(parent.name) == target.name):
+                    raise store.StoreError(f"{target.name} is still in use")
+                if item.kind == "store-temp" and ".partial-" not in target.name:
+                    raise store.StoreError(f"{target.name} is not an unfinished unpack")
+                store._discard(target)
+            elif item.kind == "download":
+                if parent not in (cache, kept) or not target.is_file():
+                    raise store.StoreError(f"{target} is not a download")
+                target.unlink()
+            elif item.kind == "kept-installer":
+                if parent != kept or not re.fullmatch(r"Affinity-x64-[\d.]+\.exe", target.name):
+                    raise store.StoreError(f"{target} is not a kept Affinity installer")
+                target.unlink()
+            else:
+                raise store.StoreError(f"{target}: not a shared item")
+            freed += item.size
+        except (store.StoreError, OSError) as exc:
+            problems.append(f"kept {target.name}: {exc}")
+    return freed, problems

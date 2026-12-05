@@ -19,7 +19,9 @@ says so.
 
 **Share** appears on Wine when the prefix holds its own copy of a Wine build
 the manager also keeps in its shared store. Sharing points the prefix at the
-shared copy and frees about 800 MB; nothing about how Wine runs changes.
+shared copy and frees about 800 MB; nothing about how Wine runs changes. The
+old copy stays in the prefix until **Clean** removes it. A shared build that no
+prefix links to any more is offered in every prefix's **Clean**, marked Shared.
 
 ## The buttons at the top
 

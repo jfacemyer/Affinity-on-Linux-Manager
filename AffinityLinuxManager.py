@@ -1573,7 +1573,7 @@ class CleanDialog(SizedDialog):
     default except what is unambiguously spoil: archives already unpacked,
     saved-aside copies, and temporary files."""
 
-    SAFE_BY_DEFAULT = {"archive", "temp", "backup"}
+    SAFE_BY_DEFAULT = {"archive", "temp", "backup", "store-piece", "store-temp", "download"}
     COLUMNS = ["Item", "Size", "What it is"]
 
     def __init__(self, parent, name, items):
@@ -1587,7 +1587,11 @@ class CleanDialog(SizedDialog):
         blurb = QLabel(
             "Nothing here is needed to run Affinity. Wine builds are offered "
             "only when this prefix is neither running them nor pointing a "
-            "launcher or its ElementalWarriorWine symlink at them.\n\n"
+            "launcher or its Wine link at them.\n\n"
+            "Items marked Shared belong to every prefix: Wine builds in the shared "
+            "store that no prefix links to, downloads already unpacked, and kept "
+            "Affinity installers. They are offered here because no one prefix "
+            "owns them.\n\n"
             "Click a column heading to sort."
         )
         blurb.setWordWrap(True)
@@ -1627,8 +1631,8 @@ class CleanDialog(SizedDialog):
         none_button = QPushButton("Select none")
         safe_button = QPushButton("Select the safe ones")
         safe_button.setToolTip(
-            "Archives, saved-aside copies and temporary files -- everything "
-            "except the Wine builds.")
+            "Archives, downloads, saved-aside copies and temporary files: "
+            "everything except Wine builds and kept Affinity installers.")
         all_button.clicked.connect(lambda: self._set_all(Qt.CheckState.Checked))
         none_button.clicked.connect(lambda: self._set_all(Qt.CheckState.Unchecked))
         safe_button.clicked.connect(self._select_safe)
@@ -5895,6 +5899,18 @@ class ManagerWindow(QMainWindow):
         except maintenance.NotAPrefix as exc:
             QMessageBox.warning(self, "Not a prefix", str(exc))
             return
+        # The store, the download cache and the kept installers are no one
+        # prefix's, so every prefix's Clean offers them.
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            store_users = maintenance.store_users(registry.base_dir())
+            catalog = setup_catalog.load()
+            items += maintenance.shared_cleanable(store_users, catalog, registry.base_dir())
+        except (OSError, ValueError) as exc:
+            store_users, catalog = [], None
+            prefixlog.write(name, f"Clean: the shared items could not be read: {exc}")
+        finally:
+            QApplication.restoreOverrideCursor()
         # An AppImage install's previous install sits beside it, not in it,
         # so it is offered here rather than by cleanable(). Never ticked:
         # deleting it is deleting the way back.
@@ -5908,7 +5924,8 @@ class ManagerWindow(QMainWindow):
         if not items:
             QMessageBox.information(
                 self, "Nothing to clean",
-                f"{name} has no spare Wine builds, archives or saved-aside copies.")
+                f"{name} has no spare Wine builds, archives or saved-aside copies, "
+                "and nothing shared is unused.")
             return
 
         dialog = CleanDialog(self, name, items)
@@ -5919,9 +5936,13 @@ class ManagerWindow(QMainWindow):
             return
 
         size = probe.human_size(sum(i.size for i in chosen))
+        shared = sum(1 for i in chosen if i.kind in maintenance.SHARED_KINDS)
+        where = (f"from {name}" if not shared else
+                 f"({shared} of them shared by every prefix)" if shared < len(chosen) else
+                 "shared by every prefix")
         if QMessageBox.question(
             self, "Remove these?",
-            f"Permanently remove {len(chosen)} item(s) from {name}, freeing about {size}.\n\n"
+            f"Permanently remove {len(chosen)} item(s) {where}, freeing about {size}.\n\n"
             "There is no undo.",
             QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
@@ -5938,6 +5959,15 @@ class ManagerWindow(QMainWindow):
         try:
             for n, item in enumerate(chosen, 1):
                 self._busy_step(n, f"Cleaning {name} — {item.path.name}")
+                if item.kind in maintenance.SHARED_KINDS:
+                    if catalog is None:
+                        problems.append(f"kept {item.path.name}: the catalog could not be read")
+                        continue
+                    got, trouble = maintenance.clean_shared(
+                        [item], store_users, catalog, registry.base_dir())
+                    freed += got
+                    problems += trouble
+                    continue
                 if item.kind == "appimage-previous":
                     try:
                         appimage.remove_previous(path)
