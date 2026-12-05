@@ -126,20 +126,23 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(registry.dir_name("My Test  Build"), "My_Test_Build")
         self.assertNotEqual(registry.dir_name("Affinity 33"), registry.dir_name("Affinity33"))
 
-    def test_suggested_names_are_dated_and_numbered_in_order(self):
+    def test_suggested_names_are_dated_and_numbered_only_when_taken(self):
         import datetime
 
         day = datetime.datetime(2026, 9, 15)
         first = self.reg.suggest_name(when=day)
-        self.assertEqual("AffinityLinux 2026-09-15 01", first)
+        self.assertEqual("AffinityLinux 2026-09-15", first)
         self.reg.add(first, registry.path_for(first))
-        self.assertEqual("AffinityLinux 2026-09-15 02", self.reg.suggest_name(when=day))
+        second = self.reg.suggest_name(when=day)
+        self.assertEqual("AffinityLinux 2026-09-15 02", second)
+        self.reg.add(second, registry.path_for(second))
+        self.assertEqual("AffinityLinux 2026-09-15 03", self.reg.suggest_name(when=day))
 
     def test_suggestion_skips_a_directory_nobody_registered(self):
         import datetime
 
         day = datetime.datetime(2026, 9, 15)
-        (Path(self.tmp.name) / "AffinityLinux_2026-09-15_01").mkdir(parents=True)
+        (Path(self.tmp.name) / "AffinityLinux_2026-09-15").mkdir(parents=True)
         self.assertEqual("AffinityLinux 2026-09-15 02", self.reg.suggest_name(when=day))
 
 

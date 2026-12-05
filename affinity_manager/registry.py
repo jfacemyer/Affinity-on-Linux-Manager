@@ -3,7 +3,7 @@
 Everything sits under one base directory that the user picks:
 
     <base>/Manager/prefixes.json    the registry
-    <base>/AffinityLinux_2026-09-15_01/   a managed prefix
+    <base>/AffinityLinux_2026-09-15/      a managed prefix
     <base>/My_Test_Build/                 another
 
 The base directory is the one thing that cannot live inside itself, so it is
@@ -414,13 +414,13 @@ class Registry:
         return path_for(name)
 
     def suggest_name(self, when=None, base: Path | None = None) -> str:
-        """The name offered for a new prefix: AffinityLinux YYYY-MM-DD 0N.
+        """The name offered for a new prefix: AffinityLinux YYYY-MM-DD, and
+        only when that is taken, AffinityLinux YYYY-MM-DD 02, 03 and so on.
 
-        Numbered in creation order within the day, and the number skips past
-        anything already taken -- whether by a registry entry or by a directory
-        sitting in the base that was never registered. Offering a name whose
-        directory already exists would walk every new prefix straight into the
-        collision dialog."""
+        Taken means by a registry entry or by a directory sitting in the base
+        that was never registered. Offering a name whose directory already
+        exists would walk every new prefix straight into the collision
+        dialog."""
         day = (when or datetime.now()).strftime("%Y-%m-%d")
         root = Path(base) if base else base_dir()
         taken_names = {e["name"].lower() for e in self.entries}
@@ -429,7 +429,7 @@ class Registry:
         except OSError:
             taken_dirs = set()
         for n in range(1, 100):
-            candidate = f"AffinityLinux {day} {n:02d}"
+            candidate = f"AffinityLinux {day}" + (f" {n:02d}" if n > 1 else "")
             if candidate.lower() in taken_names:
                 continue
             if dir_name(candidate).lower() in taken_dirs:

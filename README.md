@@ -55,7 +55,7 @@ time, never remembered, so it cannot go stale.
 
 ### A new install
 
-**New prefix** asks for a name (it suggests `AffinityLinux YYYY-MM-DD 01`) and
+**New prefix** asks for a name (it suggests `AffinityLinux YYYY-MM-DD`, with 02, 03 added only when that is taken) and
 installs everything into it itself, one step at a time: the Wine build, the
 Windows components, Affinity, vkd3d-proton, the Affinity on Linux loader and
 the launcher. Each row of the state panel turns OK as its step finishes. An
@@ -163,7 +163,7 @@ taken, and every prefix keeps its own log.
     snapshots/                    settings snapshots
     backups.json                  where the backups are
     restores/                     what each restore replaced
-  AffinityLinux_2026-10-16_01/    a prefix
+  AffinityLinux_2026-10-16/       a prefix
   My_Test_Build/                  another
 ```
 
