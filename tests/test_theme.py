@@ -1,5 +1,6 @@
 """The AoLM themes and System: complete, readable, and a saved choice carries over."""
 import re
+from pathlib import Path
 
 import pytest
 
@@ -59,7 +60,7 @@ def test_a_saved_choice_carries_over(saved, now, monkeypatch):
     assert ui.current_theme() == now
 
 
-def test_the_button_cycles_through_all_three():
-    assert ui.next_theme("aolm-dark") == "aolm-light"
-    assert ui.next_theme("aolm-light") == "system"
-    assert ui.next_theme("system") == "aolm-dark"
+def test_the_theme_is_chosen_in_settings_not_the_top_bar():
+    source = (Path(__file__).resolve().parents[1] / "AffinityLinuxManager.py").read_text()
+    assert "theme_button" not in source and "cycle_theme" not in source
+    assert 'form.addRow("Theme", self.theme)' in source

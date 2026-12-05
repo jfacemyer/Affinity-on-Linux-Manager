@@ -4090,11 +4090,6 @@ class ManagerWindow(QMainWindow):
             if button.property("class"):
                 button.style().unpolish(button)
                 button.style().polish(button)
-        self.theme_button.setText(ui.DISPLAY_NAMES[ui.next_theme()])
-
-    def cycle_theme(self):
-        ui.set_theme(ui.next_theme())
-        self.apply_theme()
 
     # ── the installer's own shape ────────────────────────────────────────────
     #
@@ -4189,12 +4184,6 @@ class ManagerWindow(QMainWindow):
         settings_button.clicked.connect(self.open_settings)
         top_layout.addWidget(settings_button)
 
-        self.theme_button = QPushButton(ui.DISPLAY_NAMES[ui.next_theme()])
-        self.theme_button.setObjectName("themeToggle")
-        self.theme_button.setMinimumHeight(30)
-        self.theme_button.setToolTip("Switch theme")
-        self.theme_button.clicked.connect(self.cycle_theme)
-        top_layout.addWidget(self.theme_button)
 
         main_layout.addWidget(top_bar)
 

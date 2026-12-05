@@ -123,7 +123,7 @@ QPushButton[class="primary"]:disabled, QPushButton#okButton:disabled { backgroun
 QPushButton[class="danger"] { background-color: $danger; color: #FFFFFF; border-color: $danger; }
 QPushButton[class="danger"]:hover { background-color: $danger_hover; }
 QPushButton[class="danger"]:disabled { background-color: $raised; color: $faint; border-color: $raised; }
-QPushButton#themeToggle, QPushButton#zoomButton { padding: 5px 12px; }
+QPushButton#zoomButton { padding: 5px 12px; }
 
 QLineEdit, QSpinBox, QPlainTextEdit, QTextEdit { background-color: $base; color: $text;
     border: 1px solid $border; border-radius: 6px; padding: 6px;
@@ -252,11 +252,6 @@ def current_theme() -> str:
 def set_theme(theme: str) -> None:
     if theme in THEMES:
         settings.set("theme", theme)
-
-
-def next_theme(theme: str | None = None) -> str:
-    theme = theme or current_theme()
-    return THEMES[(THEMES.index(theme) + 1) % len(THEMES)]
 
 
 def colors(theme: str | None = None) -> dict[str, str] | None:
