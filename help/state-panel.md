@@ -14,7 +14,7 @@ Reading it changes nothing.
 | ✕ Needs repair | There, but not working; the line says why. | **Repair** |
 | ? Unknown | The manager could not tell. | none |
 
-A greyed button means the manager cannot set that part up yet; the tooltip
+A grayed-out button means the manager cannot set that part up yet; the tooltip
 says so.
 
 **Share** appears on Wine when the prefix holds its own copy of a Wine build

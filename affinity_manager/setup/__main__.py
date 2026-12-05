@@ -24,7 +24,7 @@ MARKS = {"ok": "ok      ", "outdated": "update  ", "missing": "missing ",
 
 def show(ctx: Context) -> None:
     for component, status in survey(checks.components(), ctx):
-        extra = f"  ->  {status.available}" if status.available else ""
+        extra = f" -> {status.available}" if status.available else ""
         print(f"{MARKS[status.state.value]}{component.title:<26} {status.detail}{extra}")
 
 

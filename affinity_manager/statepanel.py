@@ -236,7 +236,7 @@ class StatePanel(QFrame):
             heading.setFirstColumnSpanned(True)     # only takes once the item is in the tree
             for comp, st in rows:
                 glyph, word = WORDS[st.state]
-                detail = st.detail + (f"  →  {st.available}" if st.available else "")
+                detail = st.detail + (f" → {st.available}" if st.available else "")
                 item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, ""])
                 item.setData(1, Qt.ItemDataRole.UserRole, comp.title)
                 color = QColor(c[COLOR_KEYS[st.state]])

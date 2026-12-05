@@ -53,7 +53,7 @@ class WineBuild(Artifact):
     revision: int = 0
     recommended: bool = False
     opencl: str = "works"    # "works", or "off": turned off at launch (it deadlocks)
-    # A few files' SHA-256, enough to recognise this build in a prefix that
+    # A few files' SHA-256, enough to recognize this build in a prefix that
     # holds its own unpacked copy and whose folder name says only "11.22".
     fingerprint: dict[str, str] = field(default_factory=dict)
 

@@ -1135,7 +1135,7 @@ class CarrySettingsDialog(SizedDialog):
                 notes.append("already set here")
             elif clash:
                 notes.append("already %s here; left alone" % clash)
-            box = QCheckBox("%s  →  %s%s" % (d.label, d.target,
+            box = QCheckBox("%s → %s%s" % (d.label, d.target,
                             ("   (" + ", ".join(notes) + ")") if notes else ""))
             box.setChecked(ready and clash is None)
             box.setEnabled(ready and clash is None)
