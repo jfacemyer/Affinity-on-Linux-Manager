@@ -32,8 +32,10 @@ OPENCL_DEADLOCK = ((11, 11), (11, 19))
 
 
 def wine_build_version(build: str):
-    """(major, minor) from a build name such as "ElementalWarrior-wine-11.19", or None."""
-    m = re.search(r"wine-(\d+)\.(\d+)", str(build))
+    """(major, minor) from a build name, or None: "ElementalWarrior-wine-11.19"
+    (the old installer's folders) or "11.22-r3" (the shared store's)."""
+    name = Path(str(build)).name
+    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(r"(\d+)\.(\d+)(?:-r\d+)?", name)
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
@@ -93,6 +95,12 @@ def launch_env(prefix, build: str, **kwargs) -> dict:
     WINEPREFIX, the Vulkan runtime environment and the OpenCL guard, with the
     DLL overrides of both joined rather than one replacing the other."""
     env = {"WINEPREFIX": str(prefix), **runtime_env(prefix, **kwargs)}
+    # A Wine link names no version ("Affinity-on-Linux-Wine"): the build it
+    # points to does. Read from the link's name, every manager-built prefix
+    # launched with OpenCL off.
+    link = Path(prefix) / str(build)
+    if link.is_symlink():
+        build = link.resolve().name
     for key, value in affinity_env(build).items():
         if key == "WINEDLLOVERRIDES" and env.get(key):
             value = f"{env[key]};{value}"

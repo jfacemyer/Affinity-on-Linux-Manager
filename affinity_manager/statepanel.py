@@ -70,6 +70,7 @@ class StatePanel(QFrame):
         self._prefix: Path | None = None
         self._results: list = []
         self.reports: Path | None = None      # where Start and check keeps its results
+        self.busy = False                     # an operation holds the manager's lock
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
@@ -173,6 +174,18 @@ class StatePanel(QFrame):
         if title:
             helpwindow.show(self.window(), "components.md", helpwindow.slug(title))
 
+    def set_busy(self, busy: bool) -> None:
+        """While an operation runs (an install, say) nothing here may start
+        another: the buttons are disabled, and given back afterwards."""
+        if busy == self.busy:
+            return
+        self.busy = busy
+        if self._results:
+            self._fill()
+        elif busy:
+            self.update_all.setEnabled(False)
+            self.start_button.setEnabled(False)
+
     def set_banner(self, text: str) -> None:
         """A line that must not be missed, such as Serif's setup window
         waiting for a click; empty hides it."""
@@ -242,6 +255,7 @@ class StatePanel(QFrame):
                     item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
                     if checks.fixable(comp):
                         fixable += 1
+                        button.setEnabled(not self.busy)
                         button.setToolTip(f"{label} {comp.title}"
                                           + (f" to {st.available}" if st.available else ""))
                         button.clicked.connect(lambda _=False, k=comp.key: self.fix_requested.emit([k]))
@@ -259,6 +273,6 @@ class StatePanel(QFrame):
             parts.append(last)
         self.summary.setText(" · ".join(parts))
         has_affinity = any(comp.key == "affinity" and st.state is State.OK for comp, st in self._results)
-        self.start_button.setEnabled(has_affinity)
+        self.start_button.setEnabled(has_affinity and not self.busy)
         self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
-        self.update_all.setEnabled(fixable > 0)
+        self.update_all.setEnabled(fixable > 0 and not self.busy)

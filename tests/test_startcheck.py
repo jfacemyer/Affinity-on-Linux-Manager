@@ -211,3 +211,16 @@ def test_the_panel_shows_the_last_saved_check(tmp_path):
     for when, state in (("2026-12-03T10:00:00", sc.PROBLEM), ("2026-12-04T18:09:42", sc.OK)):
         sc.save(sc.Report(str(panel._prefix), when, findings=[sc.Finding("GPU", state, "")]), tmp_path)
     assert panel.last_start_check() == "Last started and checked 2026-12-04 18:09: all OK"
+
+
+def test_the_panel_holds_its_buttons_while_an_operation_runs():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    from affinity_manager.statepanel import StatePanel
+    QApplication.instance() or QApplication([])
+    panel = StatePanel()
+    panel.update_all.setEnabled(True)
+    panel.set_busy(True)
+    assert not panel.update_all.isEnabled() and not panel.start_button.isEnabled()

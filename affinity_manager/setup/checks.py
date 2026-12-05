@@ -401,7 +401,7 @@ class FontsCheck(Check):
         missing = [name for name, file in CORE_FONTS
                    if f"{name} (TrueType)" not in regs or not (fonts_dir / file).is_file()]
         foreign = [name.removesuffix(" (TrueType)") for name, data in regs.items()
-                   if "\\share\\wine\\fonts\\" in (_string(data) or "").lower().replace("/", "\\")]
+                   if regfile.is_other_wines_font(_string(data) or "", ctx.prefix)]
         if foreign:
             return Status(State.BROKEN, "fonts registered from another Wine's folder: "
                           + ", ".join(sorted(foreign)[:3]) + (" …" if len(foreign) > 3 else ""))

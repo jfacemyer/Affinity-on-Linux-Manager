@@ -183,6 +183,19 @@ def test_a_font_registered_from_another_wine_is_broken(prefix):
     assert state is State.BROKEN and "Microsoft Yahei" in detail
 
 
+def test_fonts_from_the_prefixs_own_wine_are_fine(prefix):
+    """Wine registers its own Marlett, Symbol and Wingdings from its own
+    folder when the host has none (an empty ~/.fonts): that is not the Yahei
+    bug. Found by a first install under a clean home, which stopped here."""
+    own = (prefix / "Affinity-on-Linux-Wine").resolve() / "share" / "wine" / "fonts" / "marlett.ttf"
+    windows = "Z:" + str(own).replace("/", "\\\\")
+    text = (prefix / "system.reg").read_text().replace(
+        '"Webdings (TrueType)"="webdings.ttf"',
+        f'"Webdings (TrueType)"="webdings.ttf"\n"Marlett (TrueType)"="{windows}"')
+    (prefix / "system.reg").write_text(text)
+    assert states(prefix)["fonts"][0] is State.OK
+
+
 def test_missing_font_registrations_are_broken(prefix):
     text = (prefix / "system.reg").read_text().replace('"Tahoma Bold (TrueType)"="tahomabd.ttf"\n', "")
     (prefix / "system.reg").write_text(text)

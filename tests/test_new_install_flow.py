@@ -16,7 +16,8 @@ def flow(window, monkeypatch):
     qapp = QApplication.instance() or QApplication([])
     calls = []
     w.state_panel = types.SimpleNamespace(set_banner=lambda t: calls.append(("banner", t)),
-                                          refresh=lambda: calls.append(("refresh",)))
+                                          refresh=lambda: calls.append(("refresh",)),
+                                          set_busy=lambda b: calls.append(("busy", b)))
     for name in ("install_prefix", "_install_step", "_installed", "_run_task"):
         setattr(w, name, types.MethodType(getattr(app.ManagerWindow, name), w))
     w._refuse = lambda exc: calls.append(("refused", str(exc)))
@@ -69,6 +70,8 @@ def test_steps_show_the_banner_and_the_end_offers_start_and_check(flow, monkeypa
     assert any("click Install" in b for b in banners) and banners[-1] == ""
     order = [c[0] for c in flow.calls if c[0] in ("default", "carry", "box", "start")]
     assert order == ["default", "carry", "box", "start"]     # settings before the first start
+    busy = [c[1] for c in flow.calls if c[0] == "busy"]
+    assert busy[0] is True and busy[-1] is False             # the panel is held, then given back
 
 
 def test_a_failure_keeps_the_prefix_and_retry_runs_again(flow, monkeypatch):

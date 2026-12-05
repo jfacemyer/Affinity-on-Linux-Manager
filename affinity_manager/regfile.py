@@ -216,6 +216,36 @@ def _string_data(entry: str) -> str | None:
     return rest[1:-1].replace("\\\\", "\\")
 
 
+def own_wine_font_dirs(prefix) -> set[str]:
+    """This prefix's own Wine's font folders, as Wine writes them in the
+    registry (lower case, Z: and backslashes): a Wine inside the prefix (the
+    old installer's copy), and wherever the prefix's Wine links point (the
+    shared store). Wine registers its own Marlett, Symbol and Wingdings from
+    there when the host has none, and that is right."""
+    root = Path(prefix)
+    out = set()
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return out
+    for child in children:
+        if not (child / "bin" / "wine").exists():
+            continue
+        for where in {child, child.resolve()}:
+            out.add(("z:" + str(where / "share" / "wine" / "fonts")).lower().replace("/", "\\") + "\\")
+    return out
+
+
+def is_other_wines_font(data: str, prefix) -> bool:
+    """A registration naming a font in some other Wine's own folder: the bug
+    that put Microsoft Yahei, from the system Wine, into Affinity's bold
+    interface text. The prefix's own Wine's folder does not count."""
+    low = data.lower().replace("/", "\\")
+    if "\\share\\wine\\fonts\\" not in low:
+        return False
+    return not any(low.startswith(d) for d in own_wine_font_dirs(prefix))
+
+
 def font_file_exists(entry: str, prefix) -> bool:
     """Does the file a font registration names exist, here and now?
 
@@ -226,8 +256,7 @@ def font_file_exists(entry: str, prefix) -> bool:
     data = _string_data(entry)
     if data is None:
         return True                     # not a plain string: leave it to Wine
-    low = data.lower().replace("/", "\\")
-    if "\\share\\wine\\fonts\\" in low:
+    if is_other_wines_font(data, prefix):
         return False
     root = Path(prefix)
     if len(data) > 2 and data[1] == ":":

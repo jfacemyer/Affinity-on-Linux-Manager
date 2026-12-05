@@ -4781,6 +4781,9 @@ class ManagerWindow(QMainWindow):
 
         for page in self._setup_pages.values():
             page.set_actions_enabled(held is None or held.prefix == page.name)
+        panel = getattr(self, "state_panel", None)
+        if panel is not None:
+            panel.set_busy(held is not None)
 
         if held is None:
             self.lock_row.hide()
@@ -5232,6 +5235,8 @@ class ManagerWindow(QMainWindow):
             return
         path = Path(entry["path"]).expanduser()
         notes: list[str] = []
+        total = len([c for c in setup_checks.components() if c.key not in skip])
+        self._install_progress = {"done": 0, "total": total}
         asker, steps = Asker(), StepSignal()
         self._install_signals = (asker, steps)      # alive while the worker uses them
         steps.step.connect(lambda key, title, what: self._install_step(name, key, title, what))
@@ -5249,13 +5254,18 @@ class ManagerWindow(QMainWindow):
                        lambda done, error: self._installed(name, options, skip, notes, error))
 
     def _install_step(self, name, key, title, what):
+        count = getattr(self, "_install_progress", {"done": 0, "total": 1})
+        if what == "done":
+            count["done"] += 1
+        pct = min(99, int(100 * count["done"] / max(1, count["total"])))
         if what == "start":
-            self._show_step(0, f"Installing into {name}: {title}…")
+            self._show_step(pct, f"Installing into {name}: {title}…")
             if key == "affinity":
                 self.state_panel.set_banner(
                     "Affinity's setup window is open: click Install in it, then Close "
                     "when it says it is done.")
         else:
+            self._show_step(pct, f"Installing into {name}: {title} done")
             self.state_panel.set_banner("")
             self.state_panel.refresh()
 
