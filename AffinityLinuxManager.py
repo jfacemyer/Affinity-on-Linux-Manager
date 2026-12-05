@@ -2242,9 +2242,12 @@ class CommandsDialog(SizedDialog):
     and the difference between them is the difference between a meaningful test
     and a misleading one. Listing them beats remembering them."""
 
-    def __init__(self, parent, entry):
+    def __init__(self, parent, entry, on_tool_started=None):
         super().__init__(parent)
         self.entry = entry
+        # on_tool_started(entry, process, label), for a tool that can change
+        # the prefix: the window checks the prefix again when it closes.
+        self.on_tool_started = on_tool_started
         self.setWindowTitle(f"Commands — {entry['name']}")
         self.setModal(False)
         ui.apply(self)
@@ -2287,7 +2290,15 @@ class CommandsDialog(SizedDialog):
         row.addStretch(1)
         row.addWidget(close)
 
+        untracked = QLabel(
+            "The manager does not track changes made with these tools. When one that can "
+            "change the prefix closes (Wine configuration, the registry editor, winetricks), "
+            "the state panel checks the prefix again; Check now does the same at any time.")
+        untracked.setObjectName("descriptionLabel")
+        untracked.setWordWrap(True)
+
         layout = QVBoxLayout(self)
+        layout.addWidget(untracked)
         layout.addWidget(self.tree, 1)
         layout.addWidget(self.detail)
         layout.addWidget(self.command_line)
@@ -2372,11 +2383,14 @@ class CommandsDialog(SizedDialog):
                 )
                 return
         try:
-            command.run()
+            process = command.run()
         except OSError as e:
             QMessageBox.critical(self, "Could not run", str(e))
             return
-        self.detail.setText(f"Started: {command.label}")
+        if command.changes and self.on_tool_started is not None:
+            self.on_tool_started(self.entry, process, command.label)
+        self.detail.setText(f"Started: {command.label}"
+                            + ("; the prefix is checked again when it closes." if command.changes else ""))
 
     def menu_selected(self):
         command = self.selected_command()
@@ -5509,8 +5523,46 @@ class ManagerWindow(QMainWindow):
         if existing is not None:
             existing.close()
             existing.deleteLater()
-        self._commands_dialog = CommandsDialog(self, entry)
+        self._commands_dialog = CommandsDialog(self, entry, on_tool_started=self.watch_tool)
         self._commands_dialog.show()
+
+    TOOL_SETTLE = 30        # seconds to wait for the prefix to go quiet after a tool
+    TOOL_POLL_MS = 1000
+
+    def watch_tool(self, entry, process, label):
+        """Check the prefix again when a tool that can change it closes
+        (decision 19). Once the tool has exited, wait for the prefix to go
+        quiet -- its wineserver writes the registry when it exits -- but no
+        longer than TOOL_SETTLE, in case Affinity is open there too."""
+        path = Path(entry["path"]).expanduser()
+        timer = QTimer()                  # kept alive by the set below
+        timer.setInterval(self.TOOL_POLL_MS)
+        exited = []
+        watchers = self.__dict__.setdefault("_tool_watchers", set())
+
+        def tick():
+            try:
+                if process.poll() is None:
+                    return
+                if not exited:
+                    exited.append(time.monotonic())
+                if (liveness.scan(path).state != liveness.QUIET
+                        and time.monotonic() - exited[0] < self.TOOL_SETTLE):
+                    return
+                timer.stop()
+                watchers.discard(timer)
+                timer.deleteLater()
+                if self.state_panel._prefix == path:
+                    self.state_panel.refresh()
+                    self.status.setText(f"{label} closed; {entry['name']} checked again.")
+            except Exception as exc:  # noqa: BLE001 -- a timer slot: nothing may escape it
+                timer.stop()
+                watchers.discard(timer)
+                prefixlog.write(entry["name"], f"Watching {label} failed: {exc}")
+
+        timer.timeout.connect(tick)
+        watchers.add(timer)
+        timer.start()
 
     def find_installations(self):
         dialog = FindDialog(self, self.reg)

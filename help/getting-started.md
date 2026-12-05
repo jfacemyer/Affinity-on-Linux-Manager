@@ -30,6 +30,12 @@ You can leave them all alone.
   double-clicked document and the Canva sign-in use.
 - The **state panel** under the list shows what is in the selected prefix
   and what needs doing. See [The state panel](state-panel.md).
+- **Commands** lists every way the prefix can be run, and Wine's own tools:
+  Wine configuration, the registry editor, winetricks (the manager's pinned
+  copy, on the prefix's Wine). The manager does not track what those tools
+  change; when one that can change the prefix closes, the state panel checks
+  it again. Winetricks' window needs zenity or kdialog; without either, it
+  opens a terminal set up for the prefix instead.
 
 ## Before trying something new
 

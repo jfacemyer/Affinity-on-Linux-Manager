@@ -153,9 +153,9 @@ def user_env(prefix) -> dict:
 
 
 class Command:
-    __slots__ = ("group", "label", "detail", "argv", "env", "risky")
+    __slots__ = ("argv", "changes", "detail", "env", "group", "label", "risky")
 
-    def __init__(self, group, label, detail, argv, env=None, risky=False):
+    def __init__(self, group, label, detail, argv, env=None, risky=False, changes=False):
         self.group = group
         self.label = label
         self.detail = detail
@@ -164,6 +164,9 @@ class Command:
         # Risky ones are not run on a double-click, because "shut the prefix
         # down" next to "launch" in a list is an accident waiting to happen.
         self.risky = risky
+        # Can change the prefix behind the manager's back (winecfg, regedit,
+        # winetricks): the window checks the prefix again when it closes.
+        self.changes = changes
 
     @property
     def shell(self) -> str:
@@ -267,9 +270,10 @@ def for_prefix(prefix) -> list[Command]:
         ("winecfg", "Wine configuration", "Drives, graphics, DLL overrides and Windows version.", False),
         ("regedit", "Registry editor", "Where the DLL overrides and the DPI setting actually live.", False),
         ("winefile", "Wine file manager", "Browse the prefix as Windows sees it.", False),
-        ("wineboot", "Restart the prefix", "Re-runs prefix initialisation. Closes anything running in it.", True),
+        ("wineboot", "Restart the prefix", "Re-runs prefix initialization. Closes anything running in it.", True),
         ("winedbg", "Wine debugger", "Attach to a hung Affinity: 'attach 0x<pid>', 'bt all', 'detach'.", False),
     ]
+    changing = {"winecfg", "regedit", "wineboot"}
     for wine_label, wine in _wine_binaries(prefix):
         wine_dir = wine.parent
         for tool, label, detail, risky in tools:
@@ -284,6 +288,7 @@ def for_prefix(prefix) -> list[Command]:
                     argv=[binary],
                     env=base_env,
                     risky=risky,
+                    changes=tool in changing,
                 )
             )
         server = wine_dir / "wineserver"
@@ -301,17 +306,9 @@ def for_prefix(prefix) -> list[Command]:
                 )
             )
 
-    winetricks = shutil.which("winetricks")
-    if winetricks:
-        commands.append(
-            Command(
-                group="Other",
-                label="Winetricks",
-                detail="Install redistributables and fonts into this prefix.",
-                argv=[winetricks],
-                env=base_env,
-            )
-        )
+    tricks = winetricks_command(prefix, base_env)
+    if tricks is not None:
+        commands.append(tricks)
 
     commands.append(
         Command(
@@ -330,6 +327,79 @@ def grouped(prefix) -> dict[str, list[Command]]:
     for command in for_prefix(prefix):
         out.setdefault(command.group, []).append(command)
     return out
+
+
+def pinned_winetricks(base: Path | None = None) -> Path | None:
+    """The winetricks the manager pins and installs .NET with, if it is in
+    the store (it arrives with the .NET step)."""
+    from .setup import catalog as catalog_mod
+    from .setup import store
+    try:
+        art = catalog_mod.load()["winetricks"]
+    except (OSError, ValueError, KeyError):
+        return None
+    if not store.is_present(art, base):
+        return None
+    script = store.path_for(art, base) / "winetricks"
+    return script if script.is_file() else None
+
+
+# A terminal and how it is told what to run, most specific last-resort last.
+TERMINALS = (("x-terminal-emulator", ["-e"]), ("konsole", ["-e"]), ("gnome-terminal", ["--"]),
+             ("xfce4-terminal", ["-x"]), ("mate-terminal", ["-x"]), ("kitty", []),
+             ("alacritty", ["-e"]), ("foot", []), ("xterm", ["-e"]))
+
+
+def terminal(which=shutil.which) -> list[str] | None:
+    for name, flag in TERMINALS:
+        found = which(name)
+        if found:
+            return [found, *flag]
+    return None
+
+
+def winetricks_command(prefix: Path, base_env: dict, which=shutil.which,
+                       pinned: Path | None = None) -> Command | None:
+    """Winetricks for this prefix, from the manager's pinned copy (decision
+    19), on the prefix's own Wine. Its window needs zenity or kdialog; with
+    neither, a terminal set up for the prefix, to type winetricks verbs in."""
+    script = pinned or pinned_winetricks()
+    whose = "The manager's pinned winetricks"
+    if script is None:
+        system = which("winetricks")
+        if system is None:
+            return None
+        script, whose = Path(system), "The system's winetricks (the manager's comes with the .NET step)"
+    env = dict(base_env, WINEDLLOVERRIDES="winemenubuilder.exe=d")
+    try:
+        _build, wine = launch_wine(prefix)
+        env.update(WINE=str(wine), WINESERVER=str(wine.parent / "wineserver"))
+    except FileNotFoundError:
+        pass
+    note = " The manager does not track what it changes; the prefix is checked again when it closes."
+    if which("zenity") or which("kdialog"):
+        return Command("Other", "Winetricks", f"{whose}, on this prefix's Wine.{note}",
+                       [script], env=env, changes=True)
+    term = terminal(which)
+    lacking = "Its window needs zenity or kdialog, and neither is installed"
+    if term is None:
+        return Command("Other", "Winetricks",
+                       f"{whose}. {lacking}, nor a terminal the manager knows: copy this line "
+                       f"and run it in a terminal with a verb, for example corefonts.{note}",
+                       [script], env=env, changes=True)
+    # The env is in the command, not only the process: gnome-terminal and
+    # xfce4-terminal hand the command to a running server, whose environment
+    # it would otherwise get. This winetricks and this Wine come first on PATH.
+    dirs = [str(script.parent)] + ([str(Path(env["WINE"]).parent)] if "WINE" in env else [])
+    shell_env = dict(env, PATH=":".join([*dirs, os.environ.get("PATH", "/usr/bin:/bin")]))
+    message = (f"winetricks for {prefix.name}: type winetricks and a verb, for example "
+               "winetricks corefonts")
+    hello = f"echo {shlex.quote(message)}; exec bash -i"
+    argv = [*term, "env", *(f"{k}={v}" for k, v in sorted(shell_env.items())), "bash", "-c", hello]
+    return Command("Other", "Winetricks (in a terminal)",
+                   f"{whose}. {lacking}, so this opens a terminal set up for the prefix; "
+                   f"type winetricks and a verb there, for example winetricks corefonts.{note}",
+                   argv, env={}, changes=True)
 
 
 def launch_affinity(prefix, *, wine_build: str | None = None) -> subprocess.Popen:
