@@ -411,20 +411,22 @@ class StatePanel(QFrame):
         return button
 
     def _place(self, item: QTreeWidgetItem, widgets: list) -> None:
-        """A row's buttons in its last column: one as it is, several side by side."""
+        """A row's buttons in its last column, right-aligned at their own
+        width: a lone button would otherwise stretch to the widest row's."""
         if not widgets:
             return
-        if len(widgets) == 1:
-            holder = widgets[0]
-        else:
-            holder = QWidget()
-            holder.setFixedHeight(28)       # the row's own height, or the buttons sit low and clip
-            lay = QHBoxLayout(holder)
-            lay.setContentsMargins(0, 0, 0, 0)
-            lay.setSpacing(6)
-            lay.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-            for w in widgets:
-                lay.addWidget(w)
+        holder = QWidget()
+        holder.setObjectName("rowButtons")
+        holder.setStyleSheet("#rowButtons { background: transparent; }")   # not the app's panel fill
+        holder.setFixedHeight(28)           # the row's own height, or the buttons sit low and clip
+        lay = QHBoxLayout(holder)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        lay.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        lay.addStretch(1)
+        for w in widgets:
+            lay.addWidget(w)
+        holder.setEnabled(not self.busy)
         item.setSizeHint(3, QSize(holder.sizeHint().width() + 8, 34))
         self.tree.setItemWidget(item, 3, holder)
 
@@ -463,8 +465,6 @@ class StatePanel(QFrame):
         menu.setToolTipsVisible(True)
         more.setMenu(menu)
         out.append(more)
-        for b in out:
-            b.setEnabled(not self.busy)
         return out
 
     def _fill_appimage(self, c: dict, bold: QFont) -> int:
@@ -525,7 +525,5 @@ class StatePanel(QFrame):
                               "install kept from the last upgrade, or delete that.")
         button.setStyleSheet("padding: 0 14px;")
         button.setFixedHeight(26)
-        button.setEnabled(not self.busy)
-        item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
-        self.tree.setItemWidget(item, 3, button)
+        self._place(item, [button])
         return 1 if (facts.interrupted or facts.missing) else 0

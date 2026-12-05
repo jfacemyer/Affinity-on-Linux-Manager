@@ -41,7 +41,8 @@ def shown(f, tmp_path):
     panel._checked(str(tmp_path), [], f)
     rows = [panel.tree.topLevelItem(i) for i in range(panel.tree.topLevelItemCount())]
     row = next(r for r in rows if r is not None and r.text(1) == "AppImage")
-    button = panel.tree.itemWidget(row, 3)
+    holder = panel.tree.itemWidget(row, 3)
+    button = holder.findChild(QPushButton) if holder is not None else None
     assert isinstance(button, QPushButton)
     return panel, row, button, asked
 

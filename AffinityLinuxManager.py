@@ -2654,18 +2654,22 @@ def keep_until_finished(thread):
 
 
 class TaskThread(QThread):
-    """One long job off the UI thread: fn(progress) -> result."""
+    """One long job off the UI thread: fn(progress) -> result, or
+    fn(progress, note) -> result when noted, note(text) showing the step."""
 
     done = pyqtSignal(object, str)
     progress = pyqtSignal(int)
+    note = pyqtSignal(str)  # ty: ignore[missing-argument]
 
-    def __init__(self, fn):
+    def __init__(self, fn, noted=False):
         super().__init__()
         self.fn = fn
+        self.noted = noted
 
     def run(self):
         try:
-            result = self.fn(self.progress.emit)
+            result = (self.fn(self.progress.emit, self.note.emit) if self.noted
+                      else self.fn(self.progress.emit))
         except Exception as exc:                  # surfaced, not swallowed
             self.done.emit(None, str(exc))
             return
@@ -5308,10 +5312,12 @@ class ManagerWindow(QMainWindow):
         QMessageBox.information(self, "Restored",
                                 "\n".join((notes or [])[:16] + extra))
 
-    def _run_task(self, prefix, operation, message, fn, on_done):
+    def _run_task(self, prefix, operation, message, fn, on_done, *, noted=False):
         """A long job for one prefix: under the lock, off the UI thread, with
-        the progress bar, and its result handed to on_done(result, error)."""
-        thread = TaskThread(fn)
+        the progress bar, and its result handed to on_done(result, error).
+        noted: fn also gets note(text), whose steps show in the status line
+        and the prefix log."""
+        thread = TaskThread(fn, noted)
         try:
             self._busy_start(message, 100, prefix=prefix, operation=operation,
                              alive=thread.isRunning)
@@ -5320,6 +5326,8 @@ class ManagerWindow(QMainWindow):
             return
         self._task_thread = thread           # a live reference, or Qt deletes it
         thread.progress.connect(lambda pct: self._busy_progress(pct, f"{message} — {pct}%"))
+        thread.note.connect(lambda text: self._show_step(0, text, log=not text.startswith("Downloading"))
+                            if text else None)
 
         def finished(result, error):
             # A slot: anything escaping it aborts the process, and this one
@@ -5492,15 +5500,18 @@ class ManagerWindow(QMainWindow):
             f"{entry['name']} is now {'deletable' if locked else 'protected from deletion'}."
         )
 
-    def clone_selected(self, entry=None):
+    def clone_selected(self, entry=None, *, suggested_name=None, purpose=None, then=None):
         """Copy the selected prefix (or the one given) into a new managed one.
 
         The copy is registered like any other prefix, so it appears in the list
-        and can be launched, cleaned or deleted from here."""
+        and can be launched, cleaned or deleted from here. Change Wine on a
+        copy passes a name, a sentence saying what happens next (purpose), and
+        then(new name, new path), run once the copy is made."""
         entry = entry or self.selected_entry()
         if not entry:
             return
         name, path = entry["name"], Path(entry["path"])
+        self._clone_then = None
 
         pids = probe.running_pids(path)
         if pids:
@@ -5513,7 +5524,8 @@ class ManagerWindow(QMainWindow):
             )
             return
 
-        suggested = self.reg.suggest_name()
+        suggested = suggested_name if suggested_name and not self.reg.by_name(suggested_name) \
+            else self.reg.suggest_name()
         new_name, ok = _ask_name(
             self, suggested,
             title=f"Clone {name}",
@@ -5554,9 +5566,10 @@ class ManagerWindow(QMainWindow):
             f"Copy <b>{path}</b><br>to <b>{dest}</b><br><br>"
             f"About {probe.human_size(plan.est_size)}.{dropped}<br><br>"
             "This reads the original and writes only to the copy. The copy "
-            "joins the list as a prefix of its own. If what you want is "
-            "something to fall back to after an upgrade, use <b>Back up this "
-            "prefix</b> in <b>Backup / Snapshot…</b> instead.", "Clone",
+            "joins the list as a prefix of its own. "
+            + (purpose or "If what you want is something to fall back to after an "
+               "upgrade, use <b>Back up this prefix</b> in <b>Backup / Snapshot…</b> "
+               "instead."), "Clone",
         ).exec() != QDialog.DialogCode.Accepted:
             return
 
@@ -5594,6 +5607,7 @@ class ManagerWindow(QMainWindow):
 
         self._clone_name = new_name
         self._clone_dest = dest
+        self._clone_then = then
         self._clone_thread = CloneThread(plan)
         try:
             self._busy_start(
@@ -5634,6 +5648,17 @@ class ManagerWindow(QMainWindow):
         # therefore nothing that can raise in a slot.
         self._busy_done(f"Cloned to {self._clone_name}", owner=self._clone_name)
         self.refresh()
+
+        then, self._clone_then = getattr(self, "_clone_then", None), None
+        if then is not None:
+            for line in problems:
+                prefixlog.write(self._clone_name, f"Clone: {line}")
+            try:
+                then(self._clone_name, self._clone_dest)
+            except Exception as exc:  # noqa: BLE001 -- a slot: nothing may escape it
+                QMessageBox.warning(self, "Cloned", f"{self._clone_name} was made, but the "
+                                    f"next step could not start: {exc}")
+            return
 
         detail = ""
         if repointed:
@@ -5915,6 +5940,9 @@ class ManagerWindow(QMainWindow):
                 f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
                 "leftovers), then try again.")
             return
+        if key == "wine":
+            self.change_wine(entry, choice, payload)
+            return
         title = next((c.title for c in setup_checks.components() if c.key == key), key)
         options = {"base": registry.base_dir(), **StatePanel.check_options()}   # the screen: UI thread
 
@@ -5934,6 +5962,97 @@ class ManagerWindow(QMainWindow):
                 self.status.setText(" ".join(lines or []) or f"{title} changed.")
 
         self._run_task(name, title, f"Changing {title.lower()} for {name}", work, finished)
+
+    def change_wine(self, entry, choice, payload):
+        """Change Wine (decision 17). A newer revision of the same Wine is
+        changed in place, like the row's Update. Another version, or an older
+        revision, is changed on a copy unless he says otherwise, so the
+        prefix he works in stays as it is; in place needs a second yes. Undo
+        points back at the build before the last change."""
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        payload = payload if isinstance(payload, dict) else {}
+        if choice == "undo":
+            to = payload.get("to", "the one before")
+            if QMessageBox.question(
+                    self, "Undo the Wine change",
+                    f"Point {name} back at Wine {to}?\n\nThe prefix is updated for it (wineboot), "
+                    "as when it was changed.") != QMessageBox.StandardButton.Yes:
+                return
+            self._change_wine_in(name, path, None)
+            return
+        build_id = payload.get("id")
+        if not isinstance(build_id, str):
+            return
+        if payload.get("kind") == "revision":
+            self._change_wine_in(name, path, build_id)
+            return
+        current = payload.get("from") or "the Wine it has"
+        box = message_box(
+            self, QMessageBox.Icon.Question, "Change Wine",
+            f"Change {name} from Wine {current} to Wine {build_id}?\n\n"
+            "Moving to another Wine version (or back to an older build) can change how "
+            "Affinity behaves. Changing a copy leaves this prefix exactly as it is to go "
+            "back to; you can make the copy the Default once it works.")
+        copy = box.addButton("Change a copy", QMessageBox.ButtonRole.AcceptRole)
+        here = box.addButton("Change this prefix…", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(copy)
+        box.exec()
+        if box.clickedButton() is copy:
+            self.clone_selected(
+                entry, suggested_name=f"{name} Wine {build_id}"[:64],
+                purpose=f"Once it is made, the copy is changed to <b>Wine {build_id}</b>; "
+                        f"<b>{name}</b> keeps Wine {current}.",
+                then=lambda new_name, new_path: self._change_wine_in(
+                    new_name, Path(new_path), build_id, copy_of=name))
+        elif box.clickedButton() is here and QMessageBox.warning(
+                self, "Change this prefix",
+                f"Change {name} itself to Wine {build_id}?\n\nUndo on the Wine row points it "
+                f"back at Wine {current}, which stays until Clean removes it. A backup first "
+                "(Backup / Snapshot) is the safer way back.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
+            self._change_wine_in(name, path, build_id)
+
+    def _change_wine_in(self, name, path, build_id, copy_of=None):
+        """Change (build_id) or undo (None) the Wine of one prefix, under the
+        lock and off the UI thread, each step shown as it happens."""
+        activity = liveness.scan(path)
+        if activity.state != liveness.QUIET:
+            QMessageBox.information(
+                self, "Close it first",
+                f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
+                "leftovers), then try again.")
+            return
+        base = registry.base_dir()
+        what = f"Wine {build_id}" if build_id else "the earlier Wine"
+
+        def work(_progress, note):
+            def say(line):
+                prefixlog.write(name, line)
+                note(line)
+            ctx = setup_engine.Context(prefix=path, log=say, note=note, options={"base": base})
+            try:
+                if build_id is None:
+                    return setup_checks.undo_wine(ctx)
+                return setup_checks.change_wine(ctx, build_id)
+            except setup_engine.InstallError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+        def finished(lines, error):
+            self.refresh()
+            self._select_name(name)
+            self.state_panel.refresh()
+            if error:
+                QMessageBox.warning(self, "Change Wine", f"{name}: {error}")
+                return
+            text = " ".join(lines or [])
+            if copy_of:
+                text += f"\n\n{copy_of} is unchanged. Try {name}; if it works, Make Default on it."
+            self.status.setText(f"{name}: {(lines or ['Wine changed.'])[0]}")
+            QMessageBox.information(self, "Change Wine", f"{name}: {text}")
+
+        self._run_task(name, "Change Wine", f"Changing {name} to {what}", work, finished, noted=True)
 
     def _components_fixed(self, name, notes, done, error):
         prefixlog.write(name, "State panel: " + ("; ".join(notes) or "nothing to do")

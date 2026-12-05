@@ -170,7 +170,72 @@ SHARED = "shared"
 
 
 class WineCheck(Check):
+    """The Wine build a prefix runs, its in-place revision update, and Change
+    Wine (decision 17): any build in the table, in place or on a copy, with
+    Undo back to the one before."""
+
     def status(self, ctx: Context) -> Status:
+        st = self._status(ctx)
+        try:
+            st.values.update(self._facts(ctx))
+        except (OSError, InstallError):
+            pass
+        return st
+
+    def _facts(self, ctx: Context) -> dict:
+        """What Change Wine is offered from: the build in use, whether the
+        link can be changed at all, the table, and the build before."""
+        prefix, cat = ctx.prefix, _cat(ctx)
+        link = store.wine_link(prefix)
+        changeable = link is not None and link.is_symlink()
+        current = None
+        if link is not None and (link.resolve() / "bin" / "wine").is_file():
+            build_id = store.linked_build(prefix, _base(ctx))
+            build = cat.wine_by_id(build_id) if build_id else cat.identify_wine(
+                lambda rel: _sha(link.resolve() / rel))
+            current = build.id if build else build_id
+        previous = _manager_note(prefix, PREVIOUS_WINE_BUILD) or None
+        previous_path = _manager_note(prefix, PREVIOUS_WINE) or None
+        if previous is None and previous_path:
+            previous = Path(previous_path).name
+        return {"changeable": changeable, "current": current, "previous": previous,
+                "builds": [(w.id, w.version, w.revision, w.recommended) for w in cat.wine]}
+
+    def choices(self, status: Status) -> list[Choice]:
+        v = status.values
+        if not v.get("changeable") or not v.get("builds"):
+            return []
+        current = next((b for b in v["builds"] if b[0] == v.get("current")), None)
+        out = []
+        for build_id, version, revision, recommended in v["builds"]:
+            if current is None:
+                kind = "version"
+            elif build_id == current[0]:
+                kind = "same"
+            elif version == current[1] and revision > current[2]:
+                kind = "revision"
+            else:
+                kind = "version"        # another Wine version, or an older revision
+            out.append(Choice(f"Wine {build_id}" + (", recommended" if recommended else ""),
+                              "build", {"id": build_id, "kind": kind, "from": v.get("current")},
+                              checked=kind == "same", enabled=kind != "same"))
+        if v.get("previous"):
+            out.append(Choice(f"Undo: back to Wine {v['previous']}", "undo",
+                              {"to": v["previous"], "from": v.get("current")},
+                              tooltip="Point this prefix at the Wine it ran before the last change"))
+        return out
+
+    def choices_label(self, status: Status) -> str:
+        return "Change Wine"
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        if key == "build" and isinstance(payload, dict) and isinstance(payload.get("id"), str):
+            return change_wine(ctx, payload["id"])
+        if key == "undo":
+            return undo_wine(ctx)
+        return super().choose(ctx, key, payload)
+
+    def _status(self, ctx: Context) -> Status:
         prefix, cat = ctx.prefix, _cat(ctx)
         link = store.wine_link(prefix)
         if link is None:
@@ -209,7 +274,7 @@ class WineCheck(Check):
         if goal is None:
             rec = cat.recommended_wine()
             return Status(State.OUTDATED, f"{label} ({where}); to move to Wine {rec.id}, use "
-                          "Clone with that Wine, so this one stays as it is", action=False)
+                          "Change Wine, which changes a copy unless you say otherwise", action=False)
         if build is None or goal.id != build.id:
             return Status(State.OUTDATED, f"{label} ({where})", available=goal.id)
         if not shared:
@@ -229,8 +294,8 @@ class WineCheck(Check):
     def _target(self, ctx: Context) -> catalog_mod.WineBuild:
         """The build an install or update moves this prefix to. A newer
         revision of the same Wine version is an in-place update; a different
-        version is not done here (Clone with the new Wine instead, so the old
-        install stays to go back to)."""
+        version is Change Wine's (change_wine), which the window does on a copy
+        unless he says otherwise."""
         cat = _cat(ctx)
         link = store.wine_link(ctx.prefix)
         rec = cat.recommended_wine()
@@ -253,8 +318,9 @@ class WineCheck(Check):
         if same:
             return max(same, key=lambda w: w.revision)
         raise InstallError(f"This prefix runs Wine {version or target.name}; moving it to Wine "
-                           f"{rec.version} is a version change. Clone the prefix with the new "
-                           "Wine instead, so this one stays as it is to go back to.")
+                           f"{rec.version} is a version change. Use Change Wine on the Wine "
+                           "row: it changes a copy unless you say otherwise, so this one stays as "
+                           "it is to go back to.")
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
@@ -277,6 +343,98 @@ class WineCheck(Check):
             ctx.log("The prefix's own copy of this Wine is no longer used; Clean can remove it")
             return
         update_prefix(ctx, unpacked)
+
+
+# The Wine a prefix ran before Change Wine, for Undo: the link's old target,
+# and its build when the table knew it.
+PREVIOUS_WINE = "PreviousWine"
+PREVIOUS_WINE_BUILD = "PreviousWineBuild"
+
+
+def _manager_note(prefix: Path, name: str) -> str | None:
+    return _string(_reg(prefix, "user.reg", MANAGER_KEY).get(name))
+
+
+def _set_manager_notes(prefix: Path, notes: dict[str, str]) -> None:
+    def quoted(text: str) -> str:
+        return text.replace("\\", "\\\\").replace('"', '\\"')
+    regfile.set_values(prefix / "user.reg", MANAGER_KEY,
+                       {f'"{k}"': f'"{k}"="{quoted(v)}"' for k, v in notes.items()})
+
+
+def _repoint(link: Path, target: Path) -> None:
+    tmp = link.with_name(link.name + ".aolm-new")
+    tmp.unlink(missing_ok=True)
+    tmp.symlink_to(target)
+    tmp.replace(link)
+
+
+def _changeable_link(ctx: Context) -> Path:
+    link = store.wine_link(ctx.prefix)
+    if link is None:
+        raise InstallError("This prefix has no Wine link to change; install Wine first.")
+    if not link.is_symlink():
+        raise InstallError(f"{link.name} in this prefix is a folder the old installer unpacked, "
+                           "not a link; the manager leaves it alone.")
+    return link
+
+
+def _after_wine_change(ctx: Context, wine_dir: Path, what: str) -> list[str]:
+    """wineboot -u under the new Wine, then whatever the checks find the
+    change needs (the build-dependent steps), as at install."""
+    update_prefix(ctx, wine_dir)
+    redone = fix(ctx, None, include_updates=False)
+    out = [what]
+    if redone:
+        out.append("Set up again for it: " + ", ".join(c.title for c, _before, _after in redone))
+    return out
+
+
+def change_wine(ctx: Context, build_id: str) -> list[str]:
+    """Point the prefix at another build from the table, in place (decision
+    17). The build before is noted for Undo; it stays in the store until
+    Clean."""
+    require_quiet(ctx.prefix)
+    cat = _cat(ctx)
+    build = cat.wine_by_id(build_id)
+    if build is None:
+        raise InstallError(f"Wine {build_id} is not in this manager's list.")
+    link = _changeable_link(ctx)
+    old_target = link.resolve()
+    old_id = store.linked_build(ctx.prefix, _base(ctx))
+    if old_id == build.id:
+        return [f"This prefix already runs Wine {build.id}."]
+    ctx.log(f"Getting Wine {build.id}")
+    unpacked = _piece_artifact(ctx, build)
+    _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
+    _repoint(link, unpacked)
+    ctx.log(f"{link.name} now points to Wine {build.id}")
+    return _after_wine_change(ctx, unpacked, f"Wine changed from {old_id or old_target.name} to {build.id}.")
+
+
+def undo_wine(ctx: Context) -> list[str]:
+    """Back to the Wine before the last change; the one undone becomes the
+    one Undo goes back to."""
+    require_quiet(ctx.prefix)
+    link = _changeable_link(ctx)
+    previous = _manager_note(ctx.prefix, PREVIOUS_WINE)
+    previous_id = _manager_note(ctx.prefix, PREVIOUS_WINE_BUILD) or None
+    if not previous:
+        raise InstallError("There is no earlier Wine to go back to.")
+    target = Path(previous)
+    if not (target / "bin" / "wine").is_file():
+        build = _cat(ctx).wine_by_id(previous_id) if previous_id else None
+        if build is None:
+            raise InstallError(f"The Wine this prefix ran before ({previous}) is gone, and this "
+                               "manager's list does not have it to fetch again.")
+        target = _piece_artifact(ctx, build)       # Clean removed it: fetch it again
+    old_target = link.resolve()
+    old_id = store.linked_build(ctx.prefix, _base(ctx))
+    _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
+    _repoint(link, target)
+    back = previous_id or target.name
+    ctx.log(f"{link.name} points back to Wine {back}")
+    return _after_wine_change(ctx, target, f"Back to Wine {back}, from {old_id or old_target.name}.")
 
 
 def new_link_name(prefix: Path) -> str:

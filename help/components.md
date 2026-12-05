@@ -6,7 +6,9 @@ Every row of the state panel, in the order it is installed.
 
 ### Wine
 
-The Wine build this prefix runs on. Builds live once in the manager's shared store, and each prefix links to one, so three prefixes on the same build hold one copy. A newer revision of the same Wine is an in-place **Update**. A different Wine version is a Clone, so the prefix you work in stays as it is to go back to.
+The Wine build this prefix runs on. Builds live once in the manager's shared store, and each prefix links to one, so three prefixes on the same build hold one copy. A newer revision of the same Wine is an in-place **Update**.
+
+**Change Wine** lists every build the manager offers, the one in use ticked. A newer revision of the same Wine changes in place. Another Wine version, or an older build, changes **a copy** unless you say otherwise: the manager clones the prefix, then changes the copy, so the prefix you work in stays as it is; once the copy works, Make Default on it. Changing the prefix itself takes a second yes. Either way the prefix is updated for the new Wine (wineboot) and anything the change breaks is set up again. **Undo** in the same menu points the prefix back at the Wine it ran before; that build stays in the store until Clean removes it, and if Clean already has, Undo downloads it again. Affinity has to be closed.
 
 ### .NET Framework 4.8
 

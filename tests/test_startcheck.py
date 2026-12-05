@@ -282,6 +282,7 @@ def test_an_optional_piece_that_is_not_installed_is_no_problem(tmp_path):
     assert panel.summary.text().startswith("1 of 1 OK")
     assert "to update or repair" not in panel.summary.text()
     assert panel.update_all.text() == "Update all" and not panel.update_all.isEnabled()
-    buttons = [panel.tree.itemWidget(panel.tree.topLevelItem(i), 3)
+    holders = [panel.tree.itemWidget(panel.tree.topLevelItem(i), 3)
                for i in range(panel.tree.topLevelItemCount())]
-    assert [b.text() for b in buttons if isinstance(b, QPushButton)] == ["Install"]
+    assert [b.text() for h in holders if h is not None
+            for b in h.findChildren(QPushButton)] == ["Install"]

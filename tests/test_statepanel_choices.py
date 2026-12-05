@@ -25,7 +25,7 @@ def panel_with(status, tmp_path):
     rows = [panel.tree.topLevelItem(i) for i in range(panel.tree.topLevelItemCount())]
     row = next(r for r in rows if r is not None and r.text(1) == "Interface size")
     holder = panel.tree.itemWidget(row, 3)
-    buttons = holder.findChildren(QPushButton) if not isinstance(holder, QPushButton) else [holder]
+    buttons = holder.findChildren(QPushButton)
     return panel, row, buttons, asked
 
 

@@ -462,7 +462,7 @@ def test_a_different_wine_version_is_left_to_clone(wine_env, tmp_path):
     link = env.prefix / "Affinity-on-Linux-Wine"
     link.unlink()
     link.symlink_to(own)
-    with pytest.raises(InstallError, match="Clone"):
+    with pytest.raises(InstallError, match="Change Wine"):
         checks.fix(env.ctx, ["wine"])
     assert link.resolve() == own.resolve() and env.calls == []
 
@@ -587,7 +587,7 @@ def test_a_new_install_without_affinity_is_not_finished(env):
 
 
 def test_update_all_passes_a_row_it_cannot_fix_and_does_the_rest(wine_env, tmp_path):
-    """A Wine version change is Clone's: Update all leaves it and carries on."""
+    """A Wine version change is Change Wine's: Update all leaves it and carries on."""
     env = wine_env
     own = tmp_path / "own" / "ElementalWarrior-wine-10.10"
     (own / "bin").mkdir(parents=True)
@@ -597,7 +597,7 @@ def test_update_all_passes_a_row_it_cannot_fix_and_does_the_rest(wine_env, tmp_p
     link.symlink_to(own)
     wine = next(c for c in checks.components() if c.key == "wine")
     st = wine.status(env.ctx)
-    assert st.state is State.OUTDATED and not st.action and "Clone" in st.detail
+    assert st.state is State.OUTDATED and not st.action and "Change Wine" in st.detail
     (env.app / "aol-loader.dll").write_bytes(b"old")
     done = checks.fix(env.ctx)
     assert [c.key for c, _, _ in done] == ["loader"]
@@ -701,3 +701,107 @@ def test_a_store_download_is_shown_and_then_cleared(wine_env):
     (env.prefix / "Affinity-on-Linux-Wine").unlink()
     checks.fix(env.ctx, ["wine"])
     assert any(s.startswith("Downloading Wine 11.22-r3:") for s in shown) and shown[-1] == ""
+
+
+# ── Change Wine (decision 17) ────────────────────────────────────────────────
+
+@pytest.fixture
+def three_wines(wine_env):
+    """wine_env, plus Wine 11.21-r6: another version, to change to."""
+    env = wine_env
+    data = tar_of("w", {"bin/wine": b"#!wine 11.21-r6", "bin/wineserver": b"#!ws"})
+    url = "https://e.org/11.21-r6.tar.xz"
+    old = env.ctx.options["catalog"]
+    entry = {"id": "11.21-r6", "version": "11.21", "revision": 6, "url": url,
+             "sha256": sha(data), "size": len(data), "top": "w"}
+    raw = [{"id": w.id, "version": w.version, "revision": w.revision, "recommended": w.recommended,
+            "url": w.url, "sha256": w.sha256, "size": w.size, "top": w.top} for w in old.wine]
+    cat = catalog.parse({"schema": 1, "wine": [*raw, entry], "pieces": {}})
+    object.__setattr__(cat, "pieces", old.pieces)
+    inner = env.ctx.options["fetch"]
+
+    def fetch(u, dest, progress, total):
+        if u == url:
+            Path(dest).write_bytes(data)
+        else:
+            inner(u, dest, progress, total)
+
+    env.ctx.options.update(catalog=cat, fetch=fetch)
+    return env
+
+
+def _wine(env):
+    return next(c for c in checks.components() if c.key == "wine")
+
+
+def test_change_wine_lists_the_table_with_the_current_build_ticked(three_wines):
+    env = three_wines
+    st = _wine(env).status(env.ctx)
+    choices = _wine(env).choices(st)
+    assert [c.label for c in choices] == ["Wine 11.22-r3, recommended", "Wine 11.22-r2", "Wine 11.21-r6"]
+    assert [c.checked for c in choices] == [True, False, False]
+    assert not choices[0].enabled
+    assert [c.payload["kind"] for c in choices] == ["same", "version", "version"]   # older revision too
+    assert _wine(env).choices_label(st) == "Change Wine"
+
+
+def test_changing_wine_repoints_runs_wineboot_and_offers_undo(three_wines):
+    env = three_wines
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    first = link.resolve()
+    notes = checks.choose(env.ctx, "wine", "build", {"id": "11.21-r6"})
+    assert link.resolve() == (env.store_wine / "11.21-r6").resolve()
+    assert ["wineboot", "-u"] in [a[1:] for a in env.calls]
+    assert notes[0] == "Wine changed from 11.22-r3 to 11.21-r6."
+    assert first.is_dir()                                # kept for Undo, until Clean
+    st = _wine(env).status(env.ctx)
+    assert st.state is State.OK and st.values["previous"] == "11.22-r3"
+    undo = [c for c in _wine(env).choices(st) if c.key == "undo"]
+    assert [c.label for c in undo] == ["Undo: back to Wine 11.22-r3"]
+    notes = checks.choose(env.ctx, "wine", "undo", undo[0].payload)
+    assert link.resolve() == first.resolve() and notes[0].startswith("Back to Wine 11.22-r3")
+    assert _wine(env).status(env.ctx).values["previous"] == "11.21-r6"   # Undo undoes the Undo
+
+
+def test_a_newer_revision_is_a_revision_change(three_wines):
+    env = three_wines
+    checks.choose(env.ctx, "wine", "build", {"id": "11.22-r2"})
+    st = _wine(env).status(env.ctx)
+    assert st.state is State.OUTDATED and st.available == "11.22-r3"     # Update available
+    kinds = {c.payload["id"]: c.payload["kind"] for c in _wine(env).choices(st) if c.key == "build"}
+    assert kinds == {"11.22-r3": "revision", "11.22-r2": "same", "11.21-r6": "version"}
+
+
+def test_undo_fetches_the_build_again_when_clean_removed_it(three_wines):
+    env = three_wines
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    checks.choose(env.ctx, "wine", "build", {"id": "11.21-r6"})
+    store.remove_wine("11.22-r3", [], base=env.ctx.options["base"])
+    assert not (env.store_wine / "11.22-r3").exists()
+    checks.choose(env.ctx, "wine", "undo", None)
+    assert link.resolve() == (env.store_wine / "11.22-r3").resolve()
+    assert (link / "bin" / "wine").read_bytes() == b"#!wine 11.22-r3"
+
+
+def test_change_wine_refuses_a_folder_and_a_running_prefix(three_wines, monkeypatch):
+    env = three_wines
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    target = link.resolve()
+    link.unlink()
+    link.mkdir()
+    assert _wine(env).choices(_wine(env).status(env.ctx)) == []
+    with pytest.raises(InstallError, match="not a link"):
+        checks.choose(env.ctx, "wine", "build", {"id": "11.21-r6"})
+    link.rmdir()
+    link.symlink_to(target)
+
+    class Busy:
+        state = "running"
+
+        def summary(self):
+            return "Affinity is running"
+
+    monkeypatch.setattr(liveness, "scan", lambda _p: Busy())
+    with pytest.raises(InstallError):
+        checks.choose(env.ctx, "wine", "build", {"id": "11.21-r6"})
+    assert link.resolve() == target
