@@ -71,6 +71,7 @@ class Report:
     pid: int | None = None
     ready_after: float | None = None     # seconds from start to ready
     outcome: str = ""                    # one sentence for the user
+    running: bool = False                # Affinity still running when the check ended
     findings: list[Finding] = field(default_factory=list)
     log_errors: list[str] = field(default_factory=list)
 
@@ -232,7 +233,9 @@ def evidence(prefix: Path, pid: int, log_text: str, proc_root: str = "/proc") ->
     maps = _maps(pid, proc_root)
     if not maps:
         return [Finding("Process", UNKNOWN, "Affinity's memory map could not be read.")]
-    app = str(probe.affinity_dir(prefix)).rstrip("/") + "/"
+    # The map lists real paths; a prefix reached through a symlink must be
+    # compared by its real path too.
+    app = str(probe.affinity_dir(Path(prefix).resolve())).rstrip("/") + "/"
     out = []
 
     d3d12 = [p for p in maps if p.lower().endswith("/d3d12.dll")]
@@ -307,10 +310,13 @@ def run(prefix: Path, launch: Callable[[], object], *, proc_root: str = "/proc",
     report.pid, report.ready_after, report.outcome = pid, ready, outcome
     text = _read(log_path(prefix))
     report.log_errors = log_errors(text)
-    if pid is not None and Path(f"{proc_root}/{pid}").exists():
+    report.running = pid is not None and Path(f"{proc_root}/{pid}").exists()
+    if report.running:
         report.findings = evidence(prefix, pid, text, proc_root)
     if ready is None:
-        report.findings.insert(0, Finding("Startup", PROBLEM if pid is None else UNKNOWN, outcome))
+        # Never seen, or seen and gone (a crash during startup), is a problem;
+        # still running but not settled in time is unknown.
+        report.findings.insert(0, Finding("Startup", UNKNOWN if report.running else PROBLEM, outcome))
     else:
         report.findings.insert(0, Finding("Startup", OK, f"Ready after {ready:.0f} seconds."))
     return report
@@ -331,6 +337,6 @@ def summary(report: Report) -> str:
     lines += [f"{marks[f.state]}: {f.what}. {f.detail}" for f in report.findings]
     if report.log_errors:
         lines += ["", "Affinity's log reports:"] + [f"  {e}" for e in report.log_errors[:8]]
-    if report.pid is not None:
+    if report.running:
         lines += ["", "Check done. You can close Affinity or keep using it."]
     return "\n".join(lines)

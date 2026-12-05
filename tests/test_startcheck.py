@@ -48,6 +48,20 @@ def good_maps(prefix: Path) -> list[str]:
             f"{app}/aol-loader.dll", f"{app}/aol/plugins/aol-fixes.dll"]
 
 
+_APP = []
+
+
+def _qapp():
+    """One QApplication, kept: a temporary one is freed at once, and a widget
+    made after that aborts the whole run."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    if not _APP:
+        _APP.append(QApplication.instance() or QApplication([]))
+    return _APP[0]
+
+
 def states(findings):
     return {f.what: f.state for f in findings}
 
@@ -154,7 +168,7 @@ def test_never_starting_times_out(tmp_path):
 
 def test_report_is_saved_with_its_date_and_summarized(tmp_path):
     r = sc.Report("/x/AffinityLinux_2026-12-02", "2026-12-04T18:00:00", pid=1, ready_after=19.0,
-                  outcome="Affinity is up.", findings=[sc.Finding("Startup", sc.OK, "Ready after 19 seconds.")])
+                  outcome="Affinity is up.", running=True, findings=[sc.Finding("Startup", sc.OK, "Ready after 19 seconds.")])
     path = sc.save(r, tmp_path)
     assert path.name == "AffinityLinux_2026-12-02-2026-12-04T180000.json"
     assert "Check done. You can close Affinity or keep using it." in sc.summary(r)
@@ -198,12 +212,8 @@ def test_wine_color_profile_and_tablet_lines_are_not_errors():
 
 
 def test_the_panel_shows_the_last_saved_check(tmp_path):
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication
-
+    _qapp()
     from affinity_manager.statepanel import StatePanel
-    QApplication.instance() or QApplication([])
     panel = StatePanel()
     panel.reports = tmp_path
     panel._prefix = tmp_path / "AffinityLinux_2026-12-02"
@@ -214,13 +224,43 @@ def test_the_panel_shows_the_last_saved_check(tmp_path):
 
 
 def test_the_panel_holds_its_buttons_while_an_operation_runs():
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtWidgets import QApplication
-
+    _qapp()
     from affinity_manager.statepanel import StatePanel
-    QApplication.instance() or QApplication([])
     panel = StatePanel()
     panel.update_all.setEnabled(True)
     panel.set_busy(True)
     assert not panel.update_all.isEnabled() and not panel.start_button.isEnabled()
+
+
+def test_a_crash_during_startup_is_a_problem(tmp_path):
+    p = make_prefix(tmp_path)
+    root = tmp_path / "proc"
+    root.mkdir()
+    (root / "stat").write_text("btime 1\n")              # Affinity was seen, and is gone
+    report = sc.run(p, lambda: None, proc_root=str(root),
+                    wait=lambda *a, **k: (PID, None, "Affinity closed during startup."))
+    assert states(report.findings)["Startup"] == sc.PROBLEM
+    assert report.worst == sc.PROBLEM and not report.running
+    assert "keep using it" not in sc.summary(report)
+
+
+def test_a_prefix_reached_through_a_symlink_is_compared_by_its_real_path(tmp_path):
+    real = make_prefix(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    root = fake_proc(tmp_path, real, good_maps(real))      # maps hold real paths
+    assert states(sc.evidence(alias, PID, "", str(root)))["vkd3d-proton"] == sc.OK
+
+
+def test_the_panel_never_shows_another_prefixs_check(tmp_path):
+    _qapp()
+    from affinity_manager.statepanel import StatePanel
+    panel = StatePanel()
+    panel.reports = tmp_path / "reports"
+    other_name = tmp_path / "Test-2"
+    same_name_elsewhere = tmp_path / "elsewhere" / "Test"
+    for prefix in (other_name, same_name_elsewhere):
+        sc.save(sc.Report(str(prefix), "2026-12-04T18:09:42",
+                          findings=[sc.Finding("GPU", sc.PROBLEM, "")]), panel.reports)
+    panel._prefix = tmp_path / "Test"
+    assert panel.last_start_check() == ""

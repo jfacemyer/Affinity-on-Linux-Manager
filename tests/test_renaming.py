@@ -111,11 +111,14 @@ def test_a_move_onto_an_existing_folder_is_refused_and_nothing_changes(host):
     assert reg.by_name("Work Prefix")["path"] == str(prefix) and prefix.is_dir()
 
 
+_KEEP: list = []
+
+
 def test_the_dialog_offers_a_move_only_when_the_folder_would_change(host):
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication, QDialogButtonBox
-    QApplication.instance() or QApplication([])
+    _KEEP.append(QApplication.instance() or QApplication([]))  # a freed one aborts the run
     import AffinityLinuxManager as app
     root, prefix, reg = host
     d = app.RenameMoveDialog(None, reg, reg.by_name("Work Prefix"))
