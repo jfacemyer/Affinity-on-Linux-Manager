@@ -51,8 +51,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     for name in ("AFFINITY_MANAGER_REPO", "AFFINITY_MANAGER_BRANCH",
                  "AFFINITY_MANAGER_SOURCE", "AFFINITY_MANAGER_RELEASE",
-                 "AFFINITY_MANAGER_SELF_REPO", "AFFINITY_MANAGER_LAUNCHER",
-                 "AFFINITY_INSTALLER_BRANCH"):
+                 "AFFINITY_MANAGER_SELF_REPO", "AFFINITY_MANAGER_LAUNCHER"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(run, "check_environment", lambda: None)
     monkeypatch.setattr(run, "ensure_pyqt", lambda: None)
@@ -233,33 +232,14 @@ def test_without_a_commit_in_the_header_the_contents_name_the_copy(env, monkeypa
 
 
 def test_the_manager_source_is_handed_on_under_its_own_name(env, monkeypatch):
-    """The installer reads AFFINITY_MANAGER_REPO/_BRANCH for its own files, so
-    the manager's repository must not reach it under those names."""
+    """The manager's source goes on under a name of its own, and the
+    originals go, so a restart from inside cannot start the branch again."""
     monkeypatch.setenv("AFFINITY_MANAGER_REPO", "https://git.example.org/o/r")
     monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "staging")
     env.go()
     assert os.environ["AFFINITY_MANAGER_SELF_REPO"] == "https://git.example.org/o/r"
     assert "AFFINITY_MANAGER_REPO" not in os.environ
     assert "AFFINITY_MANAGER_BRANCH" not in os.environ
-
-
-def test_staging_takes_the_installer_from_staging_too(env, monkeypatch):
-    monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "staging")
-    env.go()
-    assert os.environ["AFFINITY_INSTALLER_BRANCH"] == "staging"
-
-
-def test_another_branch_keeps_the_installers_main(env, monkeypatch):
-    monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "feature/x")
-    env.go()
-    assert "AFFINITY_INSTALLER_BRANCH" not in os.environ
-
-
-def test_an_installer_branch_given_wins_over_staging(env, monkeypatch):
-    monkeypatch.setenv("AFFINITY_MANAGER_BRANCH", "staging")
-    monkeypatch.setenv("AFFINITY_INSTALLER_BRANCH", "experimental")
-    env.go()
-    assert os.environ["AFFINITY_INSTALLER_BRANCH"] == "experimental"
 
 
 def test_a_missing_pyqt6_stops_before_downloading(env, monkeypatch, capsys):

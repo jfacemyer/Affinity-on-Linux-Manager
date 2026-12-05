@@ -18,10 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 @pytest.fixture(autouse=True)
 def no_document_definitions(monkeypatch):
-    """Making a prefix the Default also installs the document types, through
-    the real installer, into the real ~/.local/share. No test may do that;
-    the ones about it get the real function from this fixture and give it a
-    stand-in installer."""
+    """Making a prefix the Default also installs the document types into the
+    real ~/.local/share. No test may do that; the ones about it get the real
+    function from this fixture and stand in for what it calls."""
     from affinity_manager import defaultentry
     real = defaultentry.install_document_definitions
     monkeypatch.setattr(defaultentry, "install_document_definitions", lambda: [])
@@ -60,8 +59,6 @@ def window(tmp_path, monkeypatch):
             setRange=lambda *_: None, setValue=lambda *_: None,
             show=lambda: None, hide=lambda: None, maximum=lambda: 0),
         BUSY_BUTTONS=(),
-        _setup_pages={},
-        current_prefix=lambda: None,
         _selection_changed=lambda: None,
         refresh=lambda: None,
     )

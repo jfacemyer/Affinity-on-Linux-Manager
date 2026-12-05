@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=python3
+Exec=python3 -c "import sys;s,i,o=sys.argv[1:4];d=open(i,'rb').read();t=d.rfind(b'Thmb');p=d.find(bytes.fromhex('89504e470d0a1a0a'),t,t+64) if t>=0 else -1;e=d.find(b'IEND',p) if p>=0 else -1;e<0 and sys.exit(1);open(o,'wb').write(d[p:e+8])" %s %i %o
+MimeType=application/af;application/afdesign;application/afphoto;application/afpub;

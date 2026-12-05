@@ -225,35 +225,18 @@ def install_document_definitions() -> list[str]:
     """Make sure the desktop knows the Affinity document types and can make
     thumbnails of them. Returns problems, for the notes.
 
-    The installer's job, done by its own code: the definitions are the same
-    for every prefix, so an install writes them whoever hosts it. Run here as
-    well because a Default set up before they existed -- or by an installer
-    hosted before it wrote them -- would otherwise never get them, and a
-    default handler for application/af means nothing to a file manager that
-    has never heard of the type."""
-    try:
-        from . import aol
-        install = getattr(aol.module(), "install_document_definitions", None)
-    except Exception as exc:  # noqa: BLE001 -- reported, not fatal
-        return [f"Affinity document types not checked: {exc}"]
-    if install is None:
-        return ["The installer in use cannot install the Affinity document types "
-                "and thumbnails; a newer one can."]
-    problems: list[str] = []
+    Run with every Default: a default handler for application/af means
+    nothing to a file manager that has never heard of the type."""
+    from . import documenttypes
 
-    def log(message, level="info"):
-        if level in ("warning", "error"):
-            problems.append(message)
-
-    install(log)
-    return problems
+    return documenttypes.install()
 
 
 def apply(p: DefaultPlan, definitions=None) -> list[str]:
     """Make the prefix in the plan the Default. Returns notes for the user.
 
     `definitions` installs the document types and thumbnailer instead of the
-    installer's code: an AppImage carries the files but not the installer."""
+    manager's own copies: an AppImage install carries its own."""
     command, takes_files = launch_command(p.to_path)
     notes: list[str] = (definitions or install_document_definitions)()
     apps = desktopentry.applications_dir()

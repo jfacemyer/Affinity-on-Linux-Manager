@@ -121,61 +121,41 @@ def test_the_default_belongs_to_its_prefix_for_removal(host):
 def test_launch_uses_the_prefixs_wine_not_system_wine(tmp_path, monkeypatch):
     """active_wine says "<build> (link)" for a prefix that is not running; that
     label used as a directory sent Affinity to system Wine."""
-    from affinity_manager import installer, probe
+    from affinity_manager import commands, probe
     prefix = make_prefix(tmp_path, "Work")
     started = {}
-    monkeypatch.setattr(installer.subprocess, "Popen",
+    monkeypatch.setattr(commands.subprocess, "Popen",
                         lambda argv, **kw: started.setdefault("argv", argv))
     monkeypatch.setattr(probe, "active_wine", lambda p: "ElementalWarrior-wine-11.19 (link)")
-    installer.launch_affinity(prefix)
+    commands.launch_affinity(prefix)
     assert started["argv"][0] == str(prefix / "ElementalWarrior-wine-11.19" / "bin" / "wine")
 
 
 def test_launch_goes_through_the_launcher_that_loads_the_fixes(tmp_path, monkeypatch):
     """affinity-on-linux.exe loads the Affinity on Linux fixes; AffinityHook.exe
     would load AffinityPluginLoader instead, and Affinity.exe neither."""
-    from affinity_manager import installer
+    from affinity_manager import commands
     prefix = make_prefix(tmp_path, "Work")
     started = {}
-    monkeypatch.setattr(installer.subprocess, "Popen",
+    monkeypatch.setattr(commands.subprocess, "Popen",
                         lambda argv, **kw: started.setdefault("argv", argv))
-    installer.launch_affinity(prefix)
+    commands.launch_affinity(prefix)
     assert Path(started["argv"][-1]).name == "affinity-on-linux.exe"
 
 
 def test_making_a_default_installs_the_document_types_and_reports_problems(
         host, monkeypatch, no_document_definitions):
-    """A Default made before the installer wrote the document types would
-    otherwise never get them -- and with them the thumbnails."""
-    import types
-    from affinity_manager import aol
+    """A Default made before the document types were written would otherwise
+    never get them -- and with them the thumbnails."""
+    from affinity_manager import documenttypes
     calls = []
-
-    def install(log):
-        calls.append(1)
-        log("installed", "info")
-        log("update-mime-database exited 1", "warning")
-        return False
-
-    monkeypatch.setattr(aol, "module",
-                        lambda: types.SimpleNamespace(install_document_definitions=install))
+    monkeypatch.setattr(documenttypes, "install",
+                        lambda: calls.append(1) or ["update-mime-database exited 1"])
     monkeypatch.setattr(defaultentry, "install_document_definitions", no_document_definitions)
     root, _ = host
     notes = defaultentry.apply(defaultentry.plan("Work", make_prefix(root, "Work")))
     assert calls == [1]
     assert "update-mime-database exited 1" in notes
-    assert "installed" not in notes
-
-
-def test_an_installer_without_the_document_types_is_said_not_fatal(
-        host, monkeypatch, no_document_definitions):
-    import types
-    from affinity_manager import aol
-    monkeypatch.setattr(aol, "module", lambda: types.SimpleNamespace())
-    monkeypatch.setattr(defaultentry, "install_document_definitions", no_document_definitions)
-    root, _ = host
-    notes = defaultentry.apply(defaultentry.plan("Work", make_prefix(root, "Work")))
-    assert any("cannot install the Affinity document types" in n for n in notes)
     assert defaultentry.current() == "Work"
 
 

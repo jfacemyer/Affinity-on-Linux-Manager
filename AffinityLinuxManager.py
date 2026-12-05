@@ -50,7 +50,6 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QSplitter,
-    QStackedWidget,
     QProgressBar,
     QPushButton,
     QRadioButton,
@@ -63,7 +62,6 @@ from PyQt6.QtWidgets import (
 
 from affinity_manager import (
     __version__,
-    aol,
     appimage,
     appimagerun,
     backups,
@@ -73,8 +71,6 @@ from affinity_manager import (
     desktopentry,
     helpwindow,
     discover,
-    hosted,
-    installer,
     keyguard,
     liveness,
     prefsseed,
@@ -1114,7 +1110,7 @@ class CarrySettingsDialog(SizedDialog):
             self.letters_note.setText(
                 "This prefix has not been set up by Wine yet, so drive letters "
                 "cannot be added: Wine only creates C: when it creates the "
-                "drive list itself. Run Configure first, then copy again.")
+                "drive list itself. Install into it first, then copy again.")
         else:
             self.letters_note.setText(
                 "Recent files and paths inside documents are Windows paths, so "
@@ -2407,10 +2403,10 @@ class FindDialog(SizedDialog):
         if incomplete:
             note = (f" {incomplete} of them has no Affinity installed yet — an "
                     "interrupted install looks like that, and managing it lets "
-                    "Configure finish the job." if incomplete == 1 else
+                    "its state panel finish the job." if incomplete == 1 else
                     f" {incomplete} of them have no Affinity installed yet — an "
                     "interrupted install looks like that, and managing one lets "
-                    "Configure finish the job.")
+                    "its state panel finish the job.")
         self.status.setText(
             f"{len(self.found)} prefix(es) found, {new} not yet managed.{note} "
             "Names are editable — double-click one. Ticked entries are added to "
@@ -3158,33 +3154,6 @@ class SettingsDialog(SizedDialog):
         holder.setLayout(row)
         form.addRow("Base directory", holder)
 
-        row2 = QHBoxLayout()
-        self.installer_script = QLineEdit(str(installer.describe().get("script") or ""))
-        pick_installer = QPushButton("Browse\u2026")
-        pick_installer.setToolTip(
-            "Choose the AffinityOnLinux installer script that Configure runs.")
-        pick_installer.setObjectName("actionButton")
-        pick_installer.clicked.connect(self._pick_installer)
-        fetch = QPushButton("Fetch branch\u2026")
-        fetch.setObjectName("actionButton")
-        fetch.setToolTip(
-            f"Clone or update {installer.PREFERRED_BRANCH} into the Manager "
-            "directory and use that, so installs do not depend on a development "
-            "checkout being on the right branch."
-        )
-        fetch.clicked.connect(self._fetch_branch)
-        row2.addWidget(self.installer_script, 1)
-        row2.addWidget(pick_installer)
-        row2.addWidget(fetch)
-        holder2 = QWidget()
-        holder2.setLayout(row2)
-        form.addRow("AffinityOnLinux installer", holder2)
-
-        self.installer_state = QLabel(installer.summary())
-        self.installer_state.setObjectName("descriptionLabel")
-        self.installer_state.setWordWrap(True)
-        form.addRow("", self.installer_state)
-
         row3 = QHBoxLayout()
         self._original_backups = backups.default_location()
         self.backup_location = QLineEdit(str(self._original_backups))
@@ -3259,34 +3228,6 @@ class SettingsDialog(SizedDialog):
         if chosen:
             self.base.setText(chosen)
 
-    def _pick_installer(self):
-        chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            "AffinityLinuxInstaller.py",
-            self.installer_script.text() or str(Path.home()),
-            "Python (*.py);;All files (*)",
-        )
-        if chosen:
-            self.installer_script.setText(chosen)
-            self._restate()
-
-    def _fetch_branch(self):
-        lines = []
-        for line in installer.fetch_managed_checkout():
-            lines.append(line)
-        QMessageBox.information(self, "Fetch branch", "\n".join(lines) or "Nothing happened.")
-        from affinity_manager import settings
-
-        fetched = settings.get("installer_script")
-        if fetched:
-            self.installer_script.setText(fetched)
-        self._restate()
-
-    def _restate(self):
-        path = self.installer_script.text().strip()
-        info = installer.describe(Path(path)) if path else installer.describe()
-        self.installer_state.setText(installer.summary(info))
-
     def _accept(self):
         chosen = Path(self.base.text().strip()).expanduser() if self.base.text().strip() else registry.DEFAULT_BASE
         if chosen != self._original_base:
@@ -3297,15 +3238,6 @@ class SettingsDialog(SizedDialog):
                 return
             registry.set_base_dir(chosen)
             self.base_changed = True
-        script = self.installer_script.text().strip()
-        if script:
-            from affinity_manager import settings as _settings
-
-            if not Path(script).expanduser().is_file():
-                QMessageBox.warning(self, "Installer not found", f"{script} does not exist.")
-                return
-            _settings.set("installer_script", str(Path(script).expanduser()))
-
         chosen_backups = self.backup_location.text().strip()
         if chosen_backups and Path(chosen_backups).expanduser() != self._original_backups:
             backups.set_default_location(chosen_backups)
@@ -3718,11 +3650,6 @@ class ManagerWindow(QMainWindow):
         super().__init__()
         self.reg = registry.Registry()
         self.probe_thread = None
-        # Setup pages, one per prefix, built on first entry. Kept rather than
-        # rebuilt because building one constructs the whole installer window;
-        # bounded in _drop_spare_setup_pages, because keeping every prefix's is
-        # not the same thing as keeping the useful ones.
-        self._setup_pages = {}
         # One operation at a time, across every prefix. See oplock: two
         # prefixes provisioning at once collide in the distro package manager
         # whatever this application believes, so this is a correctness matter
@@ -3739,9 +3666,9 @@ class ManagerWindow(QMainWindow):
         self._ensure_manager_dir()
         self.refresh()
         # The watchdog. Every release ought to be explicit and in this file it
-        # is, but a hosted installer's work runs in daemon threads that can die
-        # without reaching any release, so something has to notice. Two seconds
-        # is also what keeps the elapsed time in the caution line moving.
+        # is, but a worker can die without reaching one, so something has to
+        # notice. Two seconds is also what keeps the elapsed time in the caution
+        # line moving.
         self._lock_timer = QTimer(self)
         self._lock_timer.setInterval(2000)
         self._lock_timer.timeout.connect(self._lock_tick)
@@ -4110,7 +4037,6 @@ class ManagerWindow(QMainWindow):
             self._ensure_manager_dir()
         if dialog.theme_changed:
             self.apply_theme()
-        self._check_installer()
         self.refresh()
 
     def apply_theme(self):
@@ -4301,10 +4227,6 @@ class ManagerWindow(QMainWindow):
         self.commands_button = self._action(
             "Commands", self.show_commands,
             "Every way this prefix can be run -- copy, run, or add to the menu")
-        self.installer_button = self._action(
-            "Configure", self.open_installer,
-            "Install, update and configure this prefix -- AffinityOnLinux, "
-            "inside this window")
         self.default_button = self._action(
             "Make Default", self.make_default_selected,
             "The menu's Affinity entry, double-clicked documents and the Canva "
@@ -4316,7 +4238,7 @@ class ManagerWindow(QMainWindow):
         self.copy_settings_button = self._action(
             "Copy settings…", self.copy_settings_selected,
             "Bring preferences, workspaces, recent files and drive letters in "
-            "from another prefix. Use after Configure, before first launch")
+            "from another prefix. Use after installing, before first launch")
         self.snapshots_button = self._action(
             "Snapshots…", self.show_snapshots,
             "Dated copies of this prefix's preferences, shortcuts and recent "
@@ -4370,7 +4292,7 @@ class ManagerWindow(QMainWindow):
                          self.find_button, self.adopt_button, self.backups_button]))
         left_layout.addWidget(self._button_card(
             "Selected prefix",
-            [self.launch_button, self.installer_button, self.appimage_button,
+            [self.launch_button, self.appimage_button,
              self.copy_settings_button, self.commands_button,
              self.default_button, self.menu_button]))
         # The three kinds of copy together, each with a line saying what it is
@@ -4418,13 +4340,6 @@ class ManagerWindow(QMainWindow):
         self.base_label.setObjectName("descriptionLabel")
         self.base_label.setWordWrap(True)
         status_layout.addWidget(self.base_label)
-
-        # Its own line rather than the status bar: which installer builds new
-        # prefixes is standing information, and the status bar is transient.
-        self.installer_label = QLabel()
-        self.installer_label.setObjectName("descriptionLabel")
-        self.installer_label.setWordWrap(True)
-        status_layout.addWidget(self.installer_label)
 
         middle_layout.addWidget(status_card)
 
@@ -4505,14 +4420,6 @@ class ManagerWindow(QMainWindow):
         content_layout.addWidget(middle, 3)
         main_layout.addWidget(content, 1)
 
-        # The list is page 0 of a stack rather than the central widget itself.
-        # With one page a QStackedWidget lays out exactly as the widget it
-        # holds. What it buys is that Setup can become a page later instead of
-        # a second window, which is the whole point of the manager being the
-        # main window.
-        self.stack = QStackedWidget()
-        self.stack.addWidget(central)
-        self.list_page = central
 
         # What is holding the lock, and the way out if it is never going to
         # let go. Hidden whenever nothing is running, which is nearly always.
@@ -4524,12 +4431,6 @@ class ManagerWindow(QMainWindow):
         self.lock_banner.setObjectName("cautionText")
         self.lock_banner.setWordWrap(True)
         lock_layout.addWidget(self.lock_banner, 1)
-        # The way back to a Setup that is working: on the list, every button
-        # that could reopen it is disabled while anything runs.
-        self.lock_show_button = QPushButton("Show Configure")
-        self.lock_show_button.setToolTip("Go back to the Configure page doing this.")
-        self.lock_show_button.clicked.connect(self._show_lock_owner)
-        lock_layout.addWidget(self.lock_show_button, 0)
         self.lock_release_button = QPushButton("Release")
         self.lock_release_button.setToolTip(
             "Stop waiting for this operation. It does not stop the work.")
@@ -4537,102 +4438,17 @@ class ManagerWindow(QMainWindow):
         lock_layout.addWidget(self.lock_release_button, 0)
         self.lock_row.hide()
 
-        # Stack, then caution, then status: the two lower rows sit outside the
-        # stack so they read the same in either state.
+        # The window's content, then caution, then status.
         shell = QWidget()
         shell_layout = QVBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
-        shell_layout.addWidget(self.stack, 1)
+        shell_layout.addWidget(central, 1)
         shell_layout.addWidget(self.lock_row, 0)
         shell_layout.addWidget(status_row, 0)
         self.setCentralWidget(shell)
 
         self._selection_changed()
-        self._check_installer()
-
-    # ── states ───────────────────────────────────────────────────────────────
-
-    def show_list(self):
-        """Back to the prefix list."""
-        self.stack.setCurrentWidget(self.list_page)
-        self.refresh()
-        self._sync_lock_ui(force=True)
-
-    def show_setup(self, entry):
-        """Open Setup for one prefix, as a state of this window.
-
-        The installer used to be a child process. Hosting it is what makes the
-        manager the main window rather than a launcher for a second one, and it
-        is also what lets the two agree about which prefix is being worked on
-        and whether anything is already running."""
-        # Building one takes a second or two -- it constructs the whole
-        # installer window -- and it happens on this thread, so say so.
-        self.status.setText(f"Opening Configure for {entry['name']}…")
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        QApplication.processEvents()
-        try:
-            page = self._setup_page(entry)
-        except (aol.NotAvailable, hosted.WrongTarget) as exc:
-            QMessageBox.critical(self, "Cannot open Configure", str(exc))
-            return
-        except Exception as exc:                  # a constructor is a lot of code
-            QMessageBox.critical(
-                self, "Cannot open Configure",
-                f"The installer could not be built for {entry['name']}.\n\n{exc}")
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.stack.setCurrentWidget(page)
-        hosted.own_thread_exceptions(page)
-        page.entered()
-        self._sync_lock_ui(force=True)
-
-    def _setup_page(self, entry):
-        name = entry["name"]
-        page = self._setup_pages.get(name)
-        # Keyed by name, but validated against the path. Forget a prefix and
-        # add a different directory under the same name -- or move one -- and
-        # the cached page still drives the OLD directory, with the installer
-        # already built and the WrongTarget check long past. The one guard
-        # against installing into the wrong prefix is a constructor check, so a
-        # page that skips the constructor skips the guard.
-        if page is not None and page.path != Path(entry["path"]).expanduser():
-            self.stack.removeWidget(page)
-            page.dispose()
-            page.deleteLater()
-            del self._setup_pages[name]
-            page = None
-        if page is None:
-            page = hosted.SetupPage(self, entry)
-            self.stack.addWidget(page)
-            self._setup_pages[name] = page
-        self._drop_spare_setup_pages(keep=name)
-        return page
-
-    def _drop_spare_setup_pages(self, keep):
-        """Hold on to the one being looked at and the one that is working.
-
-        Each page owns a whole installer window and the threads it started, so
-        they are not free to keep. They are also not safe to throw away while
-        an operation is running in one -- the threads are daemon threads with
-        no join -- which is why the lock holder is exempt."""
-        held = self.lock.held
-        busy = held.prefix if held is not None else None
-        for name, page in list(self._setup_pages.items()):
-            if name in (keep, busy):
-                continue
-            self.stack.removeWidget(page)
-            page.dispose()
-            page.deleteLater()
-            del self._setup_pages[name]
-
-    def current_state(self) -> str:
-        return "list" if self.stack.currentWidget() is self.list_page else "setup"
-
-    def current_prefix(self):
-        """The prefix the visible page is about, or None on the list."""
-        return getattr(self.stack.currentWidget(), "name", None)
 
 
     # ── busy indication ──────────────────────────────────────────────────────
@@ -4644,7 +4460,7 @@ class ManagerWindow(QMainWindow):
 
     BUSY_BUTTONS = ("new_button", "find_button", "adopt_button", "launch_button",
                     "install_appimage_button", "appimage_button",
-                    "commands_button", "installer_button", "clone_button",
+                    "commands_button", "clone_button",
                     "default_button", "menu_button",
                     "snapshots_button", "copy_settings_button",
                     "backup_button", "backups_button",
@@ -4652,7 +4468,7 @@ class ManagerWindow(QMainWindow):
                     "delete_button", "refresh_button")
 
     def _busy_start(self, message, maximum=0, *, prefix=None, operation=None,
-                    alive=None, already_held=False):
+                    alive=None):
         """Begin an operation, or refuse because another one is running.
 
         Two things happen before any work does. The lock is claimed, which can
@@ -4665,14 +4481,8 @@ class ManagerWindow(QMainWindow):
 
         `alive` is the watchdog's oracle -- a QThread's isRunning for work that
         outlives this call, None for work that does not, which is read as
-        still running for as long as the lock is held.
-
-        `already_held` is for the hosted Setup page. Its claim is taken on the
-        installer's own worker thread, where the answer is needed immediately
-        and nothing may touch a widget; this then runs on the GUI thread to do
-        the recording and the painting. Claiming twice would refuse the
-        operation that had already been allowed."""
-        if prefix and not already_held:
+        still running for as long as the lock is held."""
+        if prefix:
             self.lock.claim(prefix, operation or message, alive=alive)
         self._busy_prefix = prefix
         self._last_step = None
@@ -4779,26 +4589,20 @@ class ManagerWindow(QMainWindow):
         """Make the window agree with the lock.
 
         One place decides, and it decides from the lock rather than from who
-        called it, so a claim made on a Setup page disables the list's buttons
-        without the two having to know about each other.
+        called it.
 
         Nothing happens unless the rendered line would change, or the caller
         says the state did. The watchdog calls this twice a second's worth of
         ticks and _selection_changed is not free -- it re-reads the protection
         flag off the selected entry -- so an idle manager should do no work
-        here at all. Changing page is the case `force` exists for: the lock has
-        not moved, but what should be said about it has."""
+        here at all."""
         held = self.lock.held
-        here = self.current_prefix()
         line = "" if held is None else "%s on %s (%s)" % (
             held.label, held.prefix, held.elapsed)
-        stamp = (line, here)
-        if stamp == getattr(self, "_lock_shown", None) and not force:
+        if line == getattr(self, "_lock_shown", None) and not force:
             return
-        self._lock_shown = stamp
+        self._lock_shown = line
 
-        for page in self._setup_pages.values():
-            page.set_actions_enabled(held is None or held.prefix == page.name)
         panel = getattr(self, "state_panel", None)
         if panel is not None:
             panel.set_busy(held is not None)
@@ -4817,24 +4621,8 @@ class ManagerWindow(QMainWindow):
             if b is not None:
                 b.setEnabled(False)
 
-        # On the page that owns the operation there is nothing to caution
-        # about: that page's own status line already says what it is doing.
-        caution = self.lock.caution_for(here) if here else (
-            line + " — other prefixes are unavailable until it finishes.")
-        if caution is None:
-            self.lock_row.hide()
-            return
-        self.lock_banner.setText(caution)
-        show = getattr(self, "lock_show_button", None)
-        if show is not None:
-            show.setVisible(held.prefix in self._setup_pages and here != held.prefix)
+        self.lock_banner.setText(line + " — other prefixes are unavailable until it finishes.")
         self.lock_row.show()
-
-    def _show_lock_owner(self):
-        held = self.lock.held
-        entry = self.reg.by_name(held.prefix) if held is not None else None
-        if entry is not None:
-            self.show_setup(entry)
 
     def _lock_tick(self):
         """The watchdog, and the clock behind the elapsed time."""
@@ -4849,23 +4637,11 @@ class ManagerWindow(QMainWindow):
             # ended without reporting a result is exactly the case where the
             # prefix needs looking at.
             note = "%s stopped without reporting a result." % swept.label
-            if swept.prefix in getattr(self, "_setup_pages", {}):
-                # The hosted installer's flag dropping is how its work normally
-                # ends -- it reports its own results in its log -- and it may be
-                # asking its next question right now. Not a failure to report.
-                note = "%s finished." % swept.label
             if getattr(self, "_busy_prefix", None) == swept.prefix:
                 self._busy_done(note)
             else:
                 prefixlog.write(swept.prefix, note)
                 self.status.setText("%s — %s" % (swept.prefix, note))
-            # A Setup page's work usually ends here rather than through the
-            # page's own settle -- the installer's flag drops first -- so the
-            # settings copy chosen at creation is offered from here as well.
-            if swept.prefix in getattr(self, "_setup_pages", {}):
-                settled = getattr(self, "setup_settled", None)
-                if settled is not None:
-                    settled(swept.prefix)
         self._sync_lock_ui()
 
     def _release_lock(self):
@@ -4909,20 +4685,6 @@ class ManagerWindow(QMainWindow):
             "whichever prefixes they are.\n\n"
             "Wait for it to finish, or release it from the bar at the foot of "
             "the window if you are certain it has stopped.")
-
-    def _check_installer(self):
-        """Which installer new prefixes will be built with, said out loud.
-
-        Not a detail worth hiding: until the work is upstream, a checkout on the
-        wrong branch has an installer that ignores the prefix it is handed and
-        installs into ~/.AffinityLinux instead."""
-        info = installer.describe()
-        usable = bool(info.get("found") and info.get("supports_install_dir"))
-        text = installer.summary(info)
-        if not usable:
-            text += f"  Settings can point at one, or fetch {installer.PREFERRED_BRANCH}."
-        self.installer_label.setText(text)
-        self.new_button.setEnabled(usable)
 
     # ── listing ──────────────────────────────────────────────────────────────
 
@@ -5004,7 +4766,6 @@ class ManagerWindow(QMainWindow):
         super().closeEvent(event)
 
     def refresh(self):
-        self._check_installer()
         self.base_label.setText(
             f"Base directory: {registry.base_dir()}   "
             f"(metadata in {registry.MANAGER_SUBDIR}/)"
@@ -5141,7 +4902,6 @@ class ManagerWindow(QMainWindow):
             self.state_panel.show_prefix(entry["name"], entry["path"])
         for b in (
             self.launch_button,
-            self.installer_button,
             self.forget_button,
             self.commands_button,
             self.snapshots_button,
@@ -5172,16 +4932,6 @@ class ManagerWindow(QMainWindow):
             return
         inst = appimage.inspect(entry["path"])
         self.appimage_button.setEnabled(inst is not None)
-        # Configure is the AffinityOnLinux installer, which installs its own
-        # Wine into the prefix. A linked AppImage install gets its Wine from
-        # the AppImage, and its upgrades from the next AppImage.
-        linked = inst is not None and inst.kind == appimage.LINKED
-        self.installer_button.setEnabled(not linked)
-        self.installer_button.setToolTip(
-            "This install runs from its AppImage: it is upgraded from a newer "
-            "AppImage (AppImage…), not configured here." if linked else
-            "Install, update and configure this prefix -- AffinityOnLinux, "
-            "inside this window")
         locked = registry.is_protected(entry)
         self.protect_button.setText("Unprotect" if locked else "Protect")
         self.menu_button.setText("Remove from menu"
@@ -5329,9 +5079,6 @@ class ManagerWindow(QMainWindow):
             self._select_name(name)
             self.start_and_check()
 
-    def setup_settled(self, name):
-        self._default_if_none(name)
-
     def _default_if_none(self, name):
         """With no Affinity menu entry at all, a prefix that has finished Setup
         becomes the Default without asking -- there is nothing to take it from.
@@ -5349,9 +5096,9 @@ class ManagerWindow(QMainWindow):
         """Offer a settings copy chosen when a prefix was created, as soon as
         the prefix is in the state the copy needs: nothing running in the
         manager, Wine has made the prefix, Affinity is installed and not
-        running. Checked on the lock timer, so it does not depend on how
-        Configure ended (its own settle, the watchdog, a restart of the
-        manager); every reason for waiting goes to the prefix's log once."""
+        running. Checked on the lock timer, so it does not depend on how the
+        install ended (finished, stopped, a restart of the manager); every
+        reason for waiting goes to the prefix's log once."""
         if self.lock.held is not None or getattr(self, "_carry_open", False):
             return
         for entry in self.reg.entries:
@@ -5431,17 +5178,11 @@ class ManagerWindow(QMainWindow):
             )
             return
         try:
-            installer.launch_affinity(entry["path"])
+            commands_mod.launch_affinity(entry["path"])
         except FileNotFoundError as e:
             QMessageBox.warning(self, "Cannot launch", str(e))
             return
         self.status.setText(f"Started Affinity in {entry['name']}.")
-
-    def open_installer(self):
-        entry = self.selected_entry()
-        if not entry:
-            return
-        self.show_setup(entry)
 
     def appimage_selected(self):
         entry = self.selected_entry()
@@ -5642,7 +5383,7 @@ class ManagerWindow(QMainWindow):
         try:
             plan = defaultentry.plan(entry["name"], entry["path"])
         except FileNotFoundError as exc:
-            QMessageBox.information(self, "Not installed yet", f"{exc}\n\nRun Configure there first.")
+            QMessageBox.information(self, "Not installed yet", f"{exc}\n\nInstall into it first.")
             return
         reply = QMessageBox.question(
             self, f"Make {entry['name']} the Default?", plan.summary,
@@ -5717,14 +5458,6 @@ class ManagerWindow(QMainWindow):
                 self, "Not moved",
                 (f"{old} is now {new}, but its folder was not moved:\n\n{exc}"
                  if new != old else f"The folder was not moved:\n\n{exc}"))
-        page = self._setup_pages.pop(old, None)
-        if page is not None:
-            # Built for the old name and path; the next Configure builds afresh.
-            if self.stack.currentWidget() is page:
-                self.stack.setCurrentWidget(self.list_page)
-            self.stack.removeWidget(page)
-            page.dispose()
-            page.deleteLater()
         moved = self.reg.by_name(new)["path"] if self.reg.by_name(new) else entry["path"]
         what = ([f"renamed from {old}"] if new != old else []) + \
                ([f"moved to {moved}"] if moved != entry["path"] else [])
@@ -6184,75 +5917,25 @@ class ManagerWindow(QMainWindow):
                 + "\n\nStart Affinity again to use the changes.")
 
     def check_fonts_selected(self):
-        """Repair the selected prefix's font registrations (installer code).
+        """The Fonts row of the state panel, from a button: check the selected
+        prefix's fonts and repair them when they are not right.
 
         Fresh prefixes have come out with the core fonts on disk but not
         registered in the 64-bit Fonts keys, and with Microsoft Yahei
         registered from another Wine's folder -- Affinity's bold text then
-        falls back to Arial Narrow and Yahei. The installer now checks this at
-        the end of an install; this is the same check for a prefix that
-        already exists. Through the prefix's own Wine, and only while nothing
-        runs in it: Wine reads fonts at startup, and a second Wine against a
-        live prefix can disagree with the one already serving it."""
+        falls back to Arial Narrow and Yahei."""
         entry = self.selected_entry()
         if not entry:
             return
         name, path = entry["name"], Path(entry["path"]).expanduser()
-        activity = liveness.scan(path)
-        if activity.state != liveness.QUIET:
-            QMessageBox.information(
-                self, "Close it first",
-                f"{activity.summary()}\n\nFonts are read when Wine starts, so "
-                f"close Affinity in {name} (and end any leftovers) and check again.")
-            return
-        wine = (probe.wine_link(path) or path / probe.WINE_LINKS[1]) / "bin" / "wine"
-        if not wine.exists():
-            builds = [b for b in probe.wine_builds(path) if b not in probe.WINE_LINKS]
-            wine = path / builds[-1] / "bin" / "wine" if builds else wine
-        if not wine.exists():
-            QMessageBox.warning(self, "No Wine found",
-                                f"{name} has no Wine build to check its fonts with.")
-            return
-        try:
-            repair = aol.module().repair_font_registrations
-        except (aol.NotAvailable, AttributeError) as exc:
-            QMessageBox.warning(
-                self, "Installer too old",
-                f"The font check lives in the installer, and the one found "
-                f"does not have it: {exc}")
-            return
-        def work(progress):
-            # The repair never raises -- an install must not fail over fonts
-            # -- so its warnings are the only sign it did not run. Without
-            # them a failed check would report "fonts are fine".
-            problems = []
-            notes = repair(path, wine, lambda message, level="info":
-                           problems.append(message) if level != "info" else None)
-            if problems and not notes:
-                raise RuntimeError("; ".join(problems))
-            return notes
-
-        self._run_task(
-            name, "Check fonts", f"Checking fonts in {name}", work,
-            lambda notes, error: self._fonts_checked(name, notes, error))
-
-    def _fonts_checked(self, name, notes, error):
-        if error:
-            QMessageBox.warning(self, "Check fonts", f"The check failed: {error}")
-            return
-        prefixlog.write(name, "Check fonts: " + ("; ".join(notes) if notes
-                                                 else "nothing to repair"))
-        if not notes:
+        fonts = next(c for c in setup_checks.components() if c.key == "fonts")
+        if fonts.status(setup_engine.Context(prefix=path)).state is setup_engine.State.OK:
             QMessageBox.information(
                 self, "Fonts are fine",
-                f"Every font in {name} is registered, and none is borrowed from "
-                "another Wine. Nothing was changed.")
+                f"Every core font in {name} is registered, and none is borrowed "
+                "from another Wine. Nothing was changed.")
             return
-        QMessageBox.information(
-            self, "Fonts repaired",
-            f"{len(notes)} change(s) in {name}:\n\n" + "\n".join(notes[:30])
-            + ("\n…" if len(notes) > 30 else "")
-            + "\n\nStart Affinity again to see them.")
+        self.fix_components(["fonts"])
 
     def forget_selected(self):
         entry = self.selected_entry()

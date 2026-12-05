@@ -328,3 +328,48 @@ def grouped(prefix) -> dict[str, list[Command]]:
     for command in for_prefix(prefix):
         out.setdefault(command.group, []).append(command)
     return out
+
+
+def launch_affinity(prefix, *, wine_build: str | None = None) -> subprocess.Popen:
+    """Start Affinity in a prefix.
+
+    Goes through affinity-on-linux.exe when it is there, so the Affinity on
+    Linux fixes load and a running Affinity is not joined by a second; then
+    AffinityPluginLoader's AffinityHook.exe; then Affinity.exe. opencl is disabled on the builds where,
+    on a real GPU, it deadlocks Affinity at startup (Wine 11.11 to 11.18)."""
+    prefix = Path(prefix).expanduser()
+    from . import appimage, appimagerun
+    inst = appimage.inspect(prefix)
+    if inst is not None and inst.kind == appimage.LINKED:
+        # Wine is inside the AppImage, which knows how to start it.
+        return appimagerun.launch_command(prefix).run()
+    app = probe.affinity_dir(prefix)
+    exe = next((app / n for n in ("affinity-on-linux.exe", "AffinityHook.exe", "Affinity.exe")
+                if (app / n).is_file()), None)
+    if exe is None:
+        raise FileNotFoundError(f"No Affinity found in {prefix}")
+
+    build = wine_build or probe.active_wine(prefix)
+    if not build:
+        raise FileNotFoundError(f"No Wine build found in {prefix}")
+
+    # active_wine labels a guess from the symlink "<build> (link)": a label for
+    # people, not a directory. Used as one, the path did not exist and Affinity
+    # was started under system Wine -- none of the patches, and a black UI.
+    build = build.removesuffix(" (link)")
+    wine = prefix / build / "bin" / "wine"
+    if not wine.is_file():
+        wine = (probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]) / "bin" / "wine"
+    if not wine.is_file():
+        # Never system Wine: it is not the build this prefix was set up with.
+        raise FileNotFoundError(f"No Wine build {build} in {prefix}")
+
+    env = dict(os.environ)
+    env.update(launch_env(prefix, build))
+    return subprocess.Popen(
+        [str(wine), str(exe)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )

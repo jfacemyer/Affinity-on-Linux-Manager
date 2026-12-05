@@ -107,11 +107,9 @@ def skip(release: Release) -> None:
 def restart_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     """The environment for the relaunched launcher.
 
-    Inside the manager, AFFINITY_MANAGER_REPO/_BRANCH name the INSTALLER's
-    source (see installer.py). Handed to the launcher as they are, a branch name
-    there would make it start that branch instead of the latest release, and
-    the restarted manager would never be offered an update again. So: the
-    manager's own repository, and no branch."""
+    A branch name handed to the launcher would make it start that branch
+    instead of the latest release, and the restarted manager would never be
+    offered an update again. So: the manager's own repository, and no branch."""
     env = dict(os.environ if environ is None else environ)
     env["AFFINITY_MANAGER_REPO"] = repo()
     env.pop("AFFINITY_MANAGER_BRANCH", None)

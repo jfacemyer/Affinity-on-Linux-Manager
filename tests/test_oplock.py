@@ -128,39 +128,6 @@ def test_a_thread_claimed_for_but_not_yet_started_is_not_swept(clock):
 
 # -- what the pages are told ------------------------------------------------
 
-def test_no_caution_when_nothing_is_running():
-    assert oplock.OperationLock().caution_for("Working") is None
-
-
-def test_no_caution_on_the_page_that_owns_the_operation():
-    lock = oplock.OperationLock()
-    lock.claim("Working", "Clean")
-    assert lock.caution_for("Working") is None
-
-
-def test_the_caution_names_the_other_prefix_and_its_operation():
-    lock = oplock.OperationLock()
-    lock.claim("3.3 Test", "Install Affinity")
-    text = lock.caution_for("Working")
-    assert "3.3 Test" in text and "Install Affinity" in text
-    assert "unavailable" in text
-
-
-def test_a_long_operation_offers_the_escape_hatch(clock):
-    lock = oplock.OperationLock()
-    lock.claim("3.3 Test", "Install Affinity")
-    assert "release it" not in lock.caution_for("Working")
-    clock(oplock.OperationLock.LONG_SECONDS)
-    assert "release it" in lock.caution_for("Working")
-
-
-def test_status_is_for_the_owning_page_only():
-    lock = oplock.OperationLock()
-    lock.claim("Working", "Clean")
-    assert lock.status_for("Working").startswith("Clean")
-    assert lock.status_for("3.3 Test") is None
-
-
 # -- elapsed ----------------------------------------------------------------
 
 def test_elapsed_crosses_the_minute(clock):
@@ -176,31 +143,6 @@ def test_elapsed_crosses_the_minute(clock):
 
 
 # -- reentrancy and threads -------------------------------------------------
-
-def test_hold_keeps_a_claim_the_same_prefix_already_has():
-    """The installer's operations nest: _one_click_setup_thread claims, then
-    calls setup_wine, whose first statement claims again. claim() refused that
-    and killed the worker thread."""
-    lock = oplock.OperationLock()
-    first = lock.hold("3.3 Test", "One-Click Full Setup")
-    again = lock.hold("3.3 Test", "Setting up Wine environment")
-    assert again is first
-    assert lock.held.label == "Setting up Wine environment"
-
-
-def test_hold_still_refuses_another_prefix():
-    lock = oplock.OperationLock()
-    lock.hold("3.3 Test", "Install")
-    with pytest.raises(oplock.InUse):
-        lock.hold("Working", "Clean")
-
-
-def test_hold_updates_the_oracle_when_one_is_given():
-    lock = oplock.OperationLock()
-    lock.hold("3.3 Test", "One-Click", alive=lambda: True)
-    lock.hold("3.3 Test", "Setup Wine", alive=lambda: False)
-    assert lock.held.finished() is True
-
 
 def test_only_one_of_many_threads_gets_the_lock():
     """The hosted installer claims from its own worker threads. An

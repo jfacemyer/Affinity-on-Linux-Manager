@@ -199,15 +199,15 @@ def test_a_refresh_during_an_operation_does_not_re_enable_the_list():
 
 # -- the footer belongs to the window, not to the list page -----------------
 
-def test_the_status_row_sits_outside_the_stack():
+def test_the_status_row_sits_below_the_content():
     """Read off the source rather than built, because building the window
-    probes the real home. The point is that Setup keeps the status line: a
-    status row added to the list page would vanish on the way into it."""
+    probes the real home. The status line and the caution row belong to the
+    window, under its content, not inside the list's layout."""
     import AffinityLinuxManager as app
     source = inspect.getsource(app.ManagerWindow._build)
     assert "shell_layout.addWidget(status_row" in source
     assert "middle_layout.addWidget(status_row" not in source
-    assert source.index("shell_layout.addWidget(self.stack") < \
+    assert source.index("shell_layout.addWidget(central") < \
            source.index("shell_layout.addWidget(status_row")
 
 
@@ -269,53 +269,6 @@ def test_a_prefix_that_cannot_be_read_does_not_abort_the_probe():
 
 # ── a cached Setup page belongs to the directory it was built for ──────────
 
-def test_a_reused_prefix_name_does_not_reuse_the_old_setup_page(tmp_path):
-    """The only guard against installing into the wrong prefix is a check in
-    SetupPage's constructor. A page taken from the cache skips the constructor,
-    so it skips the guard -- and forget-then-add under the same name is enough
-    to get one."""
-    import AffinityLinuxManager as app
-
-    built, disposed = [], []
-
-    class FakePage:
-        def __init__(self, manager, entry):
-            self.name = entry["name"]
-            self.path = Path(entry["path"])
-            built.append(self.path)
-
-        def dispose(self):
-            disposed.append(self.path)
-
-        def deleteLater(self):
-            pass
-
-    stub = types.SimpleNamespace(
-        _setup_pages={},
-        lock=oplock.OperationLock(),
-        stack=types.SimpleNamespace(addWidget=lambda w: None,
-                                    removeWidget=lambda w: None),
-    )
-    stub._drop_spare_setup_pages = types.MethodType(
-        app.ManagerWindow._drop_spare_setup_pages, stub)
-    setup_page = types.MethodType(app.ManagerWindow._setup_page, stub)
-
-    original = app.hosted.SetupPage
-    app.hosted.SetupPage = FakePage
-    try:
-        first = setup_page({"name": "Working", "path": str(tmp_path / "one")})
-        again = setup_page({"name": "Working", "path": str(tmp_path / "one")})
-        assert again is first, "the cache should still work for the same path"
-
-        moved = setup_page({"name": "Working", "path": str(tmp_path / "two")})
-    finally:
-        app.hosted.SetupPage = original
-
-    assert moved is not first
-    assert moved.path == tmp_path / "two"
-    assert disposed == [tmp_path / "one"]
-
-
 # ── an interrupted clone leaves something to recover ───────────────────────
 
 def test_the_clone_destination_is_recorded_before_the_copy_starts(window):
@@ -338,28 +291,7 @@ def test_recording_failure_is_written_to_the_log_not_swallowed(window):
     assert "Could not record the operation" in prefixlog.tail("Nonexistent")
 
 
-# -- back to a working Setup, and the settings chosen at creation --------------
-
-def test_the_banner_offers_the_way_back_to_a_working_setup(window):
-    """On the list every button that could reopen Setup is disabled while it
-    works, so the banner has to carry the way back."""
-    w, _, _ = window
-    shown = []
-    w.lock_show_button = types.SimpleNamespace(setVisible=shown.append)
-    w._setup_pages = {"Managed": types.SimpleNamespace(name="Managed", set_actions_enabled=lambda *_: None)}
-    w._busy_start("Managed — Setup", 100, prefix="Managed", operation="Setup")
-    w._sync_lock_ui(force=True)
-    assert shown[-1] is True
-
-
-def test_no_way_back_is_offered_for_work_that_is_not_a_setup(window):
-    w, _, _ = window
-    shown = []
-    w.lock_show_button = types.SimpleNamespace(setVisible=shown.append)
-    w._busy_start("Cleaning Managed", 3, prefix="Managed", operation="Clean")
-    w._sync_lock_ui(force=True)
-    assert shown[-1] is False
-
+# -- the settings chosen at creation --------------------------------------------
 
 @pytest.fixture
 def carry(window, monkeypatch):
@@ -427,34 +359,3 @@ def test_the_choice_survives_a_restart_of_the_manager(carry, tmp_path):
     w, reg, offered, _ = carry
     reloaded = registry.Registry(reg.path)
     assert reloaded.by_name("Managed")["carry_from"] == "/somewhere/Old"
-
-
-def test_a_setup_ended_by_the_watchdog_still_offers_the_settings_copy(window, monkeypatch):
-    """The installer's flag drops before the page settles, so the watchdog is
-    what usually ends a Setup -- and the copy chosen at creation was never offered."""
-    w, _, _ = window
-    import AffinityLinuxManager as app
-    settled = []
-    w.setup_settled = settled.append
-    w._setup_pages = {"Managed": types.SimpleNamespace(name="Managed", set_actions_enabled=lambda *_: None)}
-    running = {"yes": True}
-    w._busy_start("Managed — Setup", 100, prefix="Managed", operation="Setup", alive=lambda: running["yes"])
-    running["yes"] = False
-    monkeypatch.setattr(w.lock, "sweep", lambda: w.lock.held)
-    w._lock_tick()
-    assert settled == ["Managed"]
-
-
-def test_a_setup_ended_by_the_watchdog_is_reported_as_finished(window, monkeypatch):
-    """The usual end of a hosted installer step, often with the installer's next
-    question already on screen: "stopped without reporting a result" read as a failure."""
-    w, _, prefixlog = window
-    w.setup_settled = lambda *_: None
-    w._setup_pages = {"Managed": types.SimpleNamespace(name="Managed", set_actions_enabled=lambda *_: None)}
-    running = {"yes": True}
-    w._busy_start("Managed — Setup", 100, prefix="Managed", operation="Setup", alive=lambda: running["yes"])
-    running["yes"] = False
-    monkeypatch.setattr(w.lock, "sweep", lambda: w.lock.held)
-    w._lock_tick()
-    assert "without reporting" not in prefixlog.tail("Managed")
-    assert "finished" in prefixlog.tail("Managed")

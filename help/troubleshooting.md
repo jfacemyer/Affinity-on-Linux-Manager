@@ -20,7 +20,7 @@ Run Start and check:
   distribution's Vulkan driver for the GPU is missing. Install it (Mesa's
   Vulkan driver for Intel or AMD, or NVIDIA's driver), then check again.
 - **Wine renderer** not set: use **Install** on that row. A renderer you
-  chose (OpenGL) is kept; to change it, use **Configure**.
+  chose (OpenGL) is kept.
 
 ## The Help window is empty
 
@@ -35,7 +35,8 @@ on the Core fonts row, or **Check fonts**.
 
 The Interface size row shows the current size. A new install sets it from
 the desktop's scale, read from the main screen when you press Install. To
-change it afterwards, use **Configure** for now.
+change it afterwards, for now: **Commands**, then Wine configuration,
+Graphics tab, Screen resolution.
 
 ## Double-clicked documents do not open, or the Canva sign-in does not come back
 

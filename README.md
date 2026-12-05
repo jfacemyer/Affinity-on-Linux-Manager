@@ -56,11 +56,11 @@ time, never remembered, so it cannot go stale.
 ### A new install
 
 **New prefix** asks for a name (it suggests `AffinityLinux YYYY-MM-DD 01`) and
-opens **Setup**. Setup is the [Affinity on Linux installer](../README.md): the
-manager loads it from the same repository and runs it as a page of its own
-window, pointed at the new prefix, so the install is exactly what the installer
-does on its own. When the install finishes, the manager offers to make the new
-prefix the Default.
+installs everything into it itself, one step at a time: the Wine build, the
+Windows components, Affinity, vkd3d-proton, the Affinity on Linux loader and
+the launcher. Each row of the state panel turns OK as its step finishes. An
+install that stops keeps the prefix, and **Retry** carries on from the step that
+failed. When it finishes, the new prefix becomes the Default if there is none.
 
 **Adopt existing** takes over prefixes already on the machine, such as an
 installer's `~/.AffinityLinux`, wherever they are. It can move them into the
@@ -156,7 +156,7 @@ taken, and every prefix keeps its own log.
 ~/.AffinityLinuxManager/          the base folder (changeable in Settings)
   Manager/
     prefixes.json                 the list of prefixes
-    settings.json                 theme, backup location, installer
+    settings.json                 theme, backup location
     logs/                         one log per prefix
     snapshots/                    settings snapshots
     backups.json                  where the backups are
@@ -171,23 +171,8 @@ Adopted prefixes can stay where they are; the list records their full path.
 ## Requirements
 
 - Python 3.10 or newer, and PyQt6
-- The Affinity on Linux installer, recent enough to install into a folder it is
-  given. Run from the repository or a clone, the one beside the manager is used
-  and nothing needs setting up. Settings shows which installer is in use; the
-  manager refuses an installer too old to be told where to install.
 
 ## Development
-
-This repository is the upstream of the copy in the installer's repository,
-`AffinityManager/`. It is carried there with `git subtree`:
-
-```sh
-# from the installer's checkout
-git subtree pull --prefix=AffinityManager --squash <path-to-this-repo> main
-```
-
-The manager loads the installer as a module at run time and copies none of its
-code, so the installer stays a single file that can be piped into `python3`.
 
 Run the tests with:
 

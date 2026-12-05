@@ -1,7 +1,7 @@
 """One manager at a time, and know what else is already running.
 
-Two copies of the manager means two writers to prefixes.json and two hosted
-installers racing for the same package manager. Worse, the old standalone
+Two copies of the manager means two writers to prefixes.json and two
+installs racing for the same wineserver and caches. Worse, the old standalone
 installer can be started straight from a checkout or a curl pipe, entirely
 outside the manager, and it will happily provision a prefix the manager thinks
 it owns.
@@ -99,8 +99,7 @@ def find_standalone_installer(exclude_pid: int | None = None) -> list[tuple[int,
 
     Matched on the command line, which is right here and not the trap it is for
     Affinity.exe: this is a script name that only appears in an argv that is
-    actually running it. It cannot match a hosted installer, which has no
-    process of its own -- that is the point of hosting it."""
+    actually running it."""
     found = []
     try:
         pids = [int(e) for e in os.listdir("/proc") if e.isdigit()]

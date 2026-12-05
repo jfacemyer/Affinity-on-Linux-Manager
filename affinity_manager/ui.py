@@ -14,8 +14,6 @@ included, are left alone.
 Every text color here clears WCAG AA (4.5:1) against the background it sits
 on; tests/test_theme.py measures them. The brand blue #1177DD falls just short
 under white text (4.46), so filled buttons and selections use #0F6BC6.
-
-The two widgets below still come from the installer until it is folded in.
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ import string
 
 from PyQt6.QtCore import Qt
 
-from . import aol, settings
+from . import settings
 
 THEMES = ("aolm-dark", "aolm-light", "system")
 DISPLAY_NAMES = {"aolm-dark": "AoLM Dark", "aolm-light": "AoLM Light", "system": "System"}
@@ -185,16 +183,6 @@ QLabel#cardCaption { background: transparent; border: none; }
 
 _stylesheet_cache: dict[str, str] = {}
 _system_look: dict[str, object] = {}
-
-
-# The installer's own widgets. Resolved on use rather than at import, so that
-# a manager whose installer cannot be found still starts and can say so.
-def log_widget_class():
-    return aol.module().ZoomableTextEdit
-
-
-def spinner_class():
-    return aol.module().ProgressSpinner
 
 
 def _cached_svg(name: str, svg: str) -> str:

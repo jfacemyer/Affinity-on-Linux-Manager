@@ -30,9 +30,6 @@ branch before it is released:
 
     curl -fsSL <repo>/raw/<branch>/affinity-on-linux-manager.py | \
         AFFINITY_MANAGER_REPO=<repo> AFFINITY_MANAGER_BRANCH=<branch> python3
-
-Run from the branch named staging, the manager also takes the installer from
-the installer's staging branch; AFFINITY_INSTALLER_BRANCH overrides that.
 """
 
 from __future__ import annotations
@@ -55,9 +52,6 @@ from pathlib import Path
 REPO = "https://github.com/jfacemyer/Affinity-on-Linux-Manager"
 
 ENTRY = Path("AffinityLinuxManager.py")
-# The branch a commit is tried from before it is released, here and in the
-# installer's repository alike.
-STAGING = "staging"
 LAUNCHER = Path("affinity-on-linux-manager.py")
 KEEP = 3                    # copies kept, plus any still running
 MIN_PYTHON = (3, 10)
@@ -702,18 +696,12 @@ def main(argv=None, run=None) -> int:
     else:
         os.environ["AFFINITY_MANAGER_SOURCE"] = f"{name} @ {copy.name}"
         os.environ.pop("AFFINITY_MANAGER_RELEASE", None)
-    # The manager's own source, for its update check. Under a new name: the
-    # installer reads AFFINITY_MANAGER_REPO/_BRANCH for ITS files, and the
-    # manager sets those to the installer's repository.
+    # The manager's own source, for its update check, under a name of its own.
+    # The originals go: a branch left in AFFINITY_MANAGER_BRANCH would make a
+    # restart from the manager start that branch instead of a release.
     os.environ["AFFINITY_MANAGER_SELF_REPO"] = repo()
     os.environ.pop("AFFINITY_MANAGER_REPO", None)
     os.environ.pop("AFFINITY_MANAGER_BRANCH", None)
-    # Run from the staging branch, the manager takes the installer from the
-    # installer's staging branch too, so one line tests the whole staging set.
-    # Any other branch keeps the installer's main. AFFINITY_INSTALLER_BRANCH,
-    # when given, wins either way.
-    if name == STAGING and not os.environ.get("AFFINITY_INSTALLER_BRANCH", "").strip():
-        os.environ["AFFINITY_INSTALLER_BRANCH"] = STAGING
     if launcher is not None:
         os.environ["AFFINITY_MANAGER_LAUNCHER"] = str(launcher)
     # PyQt6 from the manager's own folder, when that is where it is.
