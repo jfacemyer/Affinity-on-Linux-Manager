@@ -38,6 +38,10 @@ class Artifact:
     top: str = ""            # the archive's single top folder, stripped on unpacking
     files: dict[str, str] = field(default_factory=dict)  # path in the unpacked tree -> sha256
     note: str = ""
+    # The piece whose download this one is part of: the launcher comes inside
+    # the loader's release ("in": "loader"), sharing its download and its
+    # unpacked folder in the store, so the two cannot be pinned apart.
+    within: str = ""
 
     @property
     def file_name(self) -> str:
@@ -127,7 +131,19 @@ def parse(data: dict) -> Catalog:
     _require(sum(w.recommended for w in builds) == 1, "exactly one Wine build must be recommended")
     ids = [w.id for w in builds]
     _require(len(ids) == len(set(ids)), "duplicate Wine build ids")
-    pieces = {kind: Artifact(**_fields(kind, raw)) for kind, raw in data.get("pieces", {}).items()}
+    raw_pieces = data.get("pieces", {})
+    pieces: dict[str, Artifact] = {}
+    for kind, raw in raw_pieces.items():
+        if "in" not in raw:
+            pieces[kind] = Artifact(**_fields(kind, raw))
+            continue
+        host = raw_pieces.get(raw["in"])
+        _require(isinstance(host, dict) and "in" not in host,
+                 f"{kind}: 'in' must name another piece of the catalog")
+        _require(bool(raw.get("files")), f"{kind}: a piece inside {raw['in']} must name its files")
+        merged = {k: host[k] for k in ("id", "version", "url", "sha256", "size", "top") if k in host}
+        merged.update(files=raw["files"], note=raw.get("note", ""))
+        pieces[kind] = Artifact(**_fields(kind, merged), within=raw["in"])
     return Catalog(wine=tuple(builds), pieces=pieces)
 
 

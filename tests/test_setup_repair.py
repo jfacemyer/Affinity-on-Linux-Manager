@@ -63,7 +63,8 @@ def env(tmp_path, monkeypatch):
         return {"id": "1", "version": "pinned", "url": url, "sha256": sha(data), "size": len(data),
                 "top": top, "files": {k: sha(v) for k, v in (pinned or files).items()}}
 
-    loader_files = dict(LOADER, **{"LICENSE-aol-loader.txt": b"GPL"})
+    # Since loader 1.2.0 the launcher comes in the loader's release (decision 10).
+    loader_files = dict(LOADER, **{"LICENSE-aol-loader.txt": b"GPL", "affinity-on-linux.exe": LAUNCHER})
     wine = {"id": "11.22-r3", "version": "11.22", "revision": 3, "recommended": True,
             "url": "https://e.org/w", "sha256": "a" * 64, "size": 1}
     cat = catalog.parse({"schema": 1, "wine": [wine], "pieces": {
@@ -75,7 +76,7 @@ def env(tmp_path, monkeypatch):
         "winmetadata": piece("winmd", "WinMetadata", {"Windows.winmd": WINMD,
                                                       "Windows.Foundation.winmd": b"per-ns"},
                              pinned={"Windows.winmd": WINMD}),
-        "launcher": piece("launcher", "", {"affinity-on-linux.exe": LAUNCHER}, single=LAUNCHER),
+        "launcher": {"in": "loader", "files": {"affinity-on-linux.exe": sha(LAUNCHER)}},
         "winetricks": piece("winetricks", "", {"winetricks": WINETRICKS}, single=WINETRICKS,
                             name="winetricks"),
     }})
@@ -847,3 +848,22 @@ def test_an_affinity_started_during_a_verb_is_not_ended(env, monkeypatch):
     first_verb = next(i for i, a in enumerate(wine.argv) if a[0] == "bash")
     assert not any(a[-1] == "-k" for a in wine.argv[first_verb:])
     assert len(wine.verbs()) == 1                       # no retry either
+
+
+def test_the_launcher_comes_out_of_the_loaders_release(env):
+    """Installing the launcher alone unpacks the loader's release, once, in
+    the loader's folder of the store; the loader then needs no second copy."""
+    (env.app / "affinity-on-linux.exe").unlink()
+    assert state(env, "launcher") is State.MISSING
+    checks.fix(env.ctx, ["launcher"])
+    assert (env.app / "affinity-on-linux.exe").read_bytes() == LAUNCHER
+    kinds = sorted(d.name for d in (env.ctx.options["base"] / "Store").iterdir())
+    assert "launcher" not in kinds and "loader" in kinds
+    assert state(env, "launcher") is State.OK
+
+
+def test_an_earlier_launcher_build_is_offered_the_update(env):
+    (env.app / "affinity-on-linux.exe").write_bytes(b"MZ built with mcs, no version")
+    comp = next(c for c in checks.components() if c.key == "launcher")
+    st = comp.status(env.ctx)
+    assert st.state is State.OUTDATED and "an earlier build" in st.detail

@@ -110,3 +110,18 @@ def test_forged_paths_are_refused(world, tmp_path):
     assert (victim / "file").read_text() == "keep me"
     assert (base / "Store" / "loader" / "1.0.2").exists()
     assert (base / "Store" / "loader" / "1.0.1").exists()
+
+
+def test_a_piece_inside_the_loader_keeps_the_loaders_folder_and_retires_its_own(world):
+    """Since loader 1.2.0 the launcher unpacks in the loader's folder: that
+    folder stays pinned, and the launcher's own folder from before is spoil."""
+    base, prefixes = world
+    loader = Artifact(kind="loader", id="1.0.2", version="1.0.2", url="https://x", sha256=SHA, size=1)
+    launcher = Artifact(kind="launcher", id="1.0.2", version="1.0.2", url="https://x", sha256=SHA,
+                        size=1, within="loader")
+    cat = Catalog(wine=_catalog().wine, pieces={"loader": loader, "launcher": launcher})
+    (base / "Store" / "launcher" / "cbc4728d").mkdir(parents=True)
+    items = {(i.kind, i.path.parent.name, i.path.name)
+             for i in maintenance.shared_cleanable(prefixes, cat, base)}
+    assert ("store-piece", "launcher", "cbc4728d") in items
+    assert ("store-piece", "loader", "1.0.2") not in items

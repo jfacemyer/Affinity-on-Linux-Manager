@@ -56,7 +56,7 @@ def root(base: Path | None = None) -> Path:
 
 
 def path_for(art: Artifact, base: Path | None = None) -> Path:
-    return root(base) / art.kind / art.id
+    return root(base) / (art.within or art.kind) / art.id
 
 
 def cache_dir() -> Path:
@@ -221,7 +221,7 @@ def unpack(art: Artifact, progress: Progress | None = None, fetch=_default_fetch
             if not f.is_file() or sha256_of(f) != want:
                 raise StoreError(f"{art.file_name} unpacked without the expected {rel}.")
         (partial / MARKER).write_text(json.dumps({
-            "kind": art.kind, "id": art.id, "sha256": art.sha256,
+            "kind": art.within or art.kind, "id": art.id, "sha256": art.sha256,
             "unpacked": time.strftime("%Y-%m-%dT%H:%M:%S")}) + "\n", encoding="utf-8")
         _set_writable(partial, False)
         if dest.exists() or dest.is_symlink():

@@ -253,9 +253,49 @@ def test_every_catalog_url_names_a_fixed_file():
     import json
     import re
     data = json.loads(catalog.CATALOG.read_text(encoding="utf-8"))
-    urls = [w["url"] for w in data["wine"]] + [p["url"] for p in data["pieces"].values()]
+    urls = [w["url"] for w in data["wine"]] + [p["url"] for p in data["pieces"].values() if "url" in p]
     for url in urls:
         m = re.search(r"/raw/([^/]+)/|raw\.githubusercontent\.com/[^/]+/[^/]+/([^/]+)/", url)
         if m:
             ref = m.group(1) or m.group(2)
             assert ref not in ("main", "master", "staging", "HEAD", "experimental"), url
+
+
+# ── a piece inside another's release (decision 10) ───────────────────────────
+
+def with_loader():
+    data = good_catalog()
+    data["pieces"] = {"loader": {"id": "1.2.0", "version": "1.2.0", "url": "https://e.org/l.tar.xz",
+                                 "sha256": "b" * 64, "size": 9, "top": "aol-loader",
+                                 "files": {"aol-loader.dll": "c" * 64}},
+                      "launcher": {"in": "loader", "files": {"affinity-on-linux.exe": "d" * 64}}}
+    return data
+
+
+def test_a_piece_inside_another_shares_its_download_and_store_folder(tmp_path):
+    cat = catalog.parse(with_loader())
+    loader, launcher = cat["loader"], cat["launcher"]
+    assert launcher.within == "loader" and launcher.kind == "launcher"
+    assert (launcher.url, launcher.sha256, launcher.version, launcher.top) == \
+        (loader.url, loader.sha256, loader.version, loader.top)
+    assert launcher.files == {"affinity-on-linux.exe": "d" * 64}
+    assert store.path_for(launcher, tmp_path) == store.path_for(loader, tmp_path)
+
+
+@pytest.mark.parametrize("breakage", [
+    lambda d: d["pieces"]["launcher"].update({"in": "nothing"}),
+    lambda d: d["pieces"]["loader"].update({"in": "launcher"}),
+    lambda d: d["pieces"]["launcher"].pop("files"),
+])
+def test_a_piece_inside_another_must_name_a_real_host_and_its_files(breakage):
+    data = with_loader()
+    breakage(data)
+    with pytest.raises(catalog.CatalogError):
+        catalog.parse(data)
+
+
+def test_the_shipped_launcher_is_inside_the_shipped_loader():
+    cat = catalog.load()
+    assert cat["launcher"].within == "loader" and cat["launcher"].url == cat["loader"].url
+    assert "affinity-on-linux.exe" in cat["launcher"].files
+    assert "affinity-on-linux.exe" not in cat["loader"].files

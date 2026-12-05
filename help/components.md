@@ -84,7 +84,7 @@ The Affinity Document Title plugin. Affinity names its window only "Affinity", s
 
 ### Launcher
 
-The program the menu entry runs. It opens documents from the file manager in the running Affinity and completes the Canva sign-in.
+The program the menu entry runs. It starts Affinity with the loader, opens documents from the file manager in the running Affinity, and completes the Canva sign-in. It comes in the loader's release, so the two always have the same version; the row puts it back when an Affinity update removes it.
 
 ### OpenCL
 

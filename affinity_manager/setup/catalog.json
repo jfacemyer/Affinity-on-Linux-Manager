@@ -48,18 +48,18 @@
       "note": "Affinity's Direct3D 12, on Vulkan"
     },
     "loader": {
-      "id": "1.1.0",
-      "version": "1.1.0",
-      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.1.0/aol-loader-1.1.0.tar.xz",
-      "sha256": "34a3934cb625bcd54f3419d76479297ff5d7ca7a1ca90e4c728e77f46bed375f",
-      "size": 677736,
+      "id": "1.2.0",
+      "version": "1.2.0",
+      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.2.0/aol-loader-1.2.0.tar.xz",
+      "sha256": "5870724d76959c911e0415f5282a99443e3f7ff5cfbd7d46e6e997222fb70547",
+      "size": 687760,
       "top": "aol-loader",
       "files": {
         "aol-bootstrap.dll": "d5178431d2fe1ef28c794e4d9db6be46a968fd77526db62aaabd5e0ed38c0385",
-        "aol-loader.dll": "736bd862d91feedf65ef394d26d3590ee72abc651ebc5a9f86583f7227c2831c",
+        "aol-loader.dll": "bf77c7e427fb96cec3dc6792a388d59bc65fa0ac951ed2f85e7031ab5d37be7c",
         "0Harmony.dll": "77e6901ecc606aec66c2a972782a3779e4f50c037d2d165eb7ececdd4d8f794d",
-        "aol/plugins/aol-fixes.dll": "5448463a386980e6d649cacdfe6e22cb95e4532aa95a7eb3ddccfa6f1ab93896",
-        "aol/compat/AffinityPluginLoader.dll": "e0c341f15b02d8fe965fbccc7065910162665b84313181c90536c875a4bbfcb3"
+        "aol/plugins/aol-fixes.dll": "2e3f483c1da18b71ad68a24c3810c9239cdcbab91199b399d9d1dc7d12d64753",
+        "aol/compat/AffinityPluginLoader.dll": "0a93253675230cf88cb6317caa2e747cf936729c9d41d1a6a64606f1e25412f6"
       },
       "note": "Fixes to Affinity's own code, applied in memory"
     },
@@ -76,15 +76,11 @@
       "note": "The active document's name in the menu bar"
     },
     "launcher": {
-      "id": "cbc4728d",
-      "version": "2026-12-03",
-      "url": "https://github.com/jfacemyer/Linux-Affinity-Manager/raw/1d202a5fc0dfbf14f04c87503b3c7fcfe7e1f51d/AffinityHandler/affinity-on-linux.exe",
-      "sha256": "cbc4728d6673fcd278863eb6ccd292a236088d64ec510aa6929970f5d73ed120",
-      "size": 24064,
+      "in": "loader",
       "files": {
-        "affinity-on-linux.exe": "cbc4728d6673fcd278863eb6ccd292a236088d64ec510aa6929970f5d73ed120"
+        "affinity-on-linux.exe": "a71e425e3dcf8f8d268932adbc169fa9047a0b667861b4ec3822852daa2ba65f"
       },
-      "note": "Opens documents from the file manager and completes the Canva sign-in. Moves into the loader's release (item 10)."
+      "note": "Opens documents from the file manager and completes the Canva sign-in. Part of the loader's release since 1.2.0."
     },
     "winmetadata": {
       "id": "10.4",

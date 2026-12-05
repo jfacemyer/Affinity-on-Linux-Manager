@@ -1249,16 +1249,27 @@ class DocumentTitleCheck(Check):
         ctx.log(f"Installed Affinity Document Title {_cat(ctx)['document-title'].version}")
 
 
+LAUNCHER_EXE = "affinity-on-linux.exe"
+
+
 class LauncherCheck(Check):
+    """affinity-on-linux.exe beside Affinity.exe. Since loader 1.2.0 it comes
+    in the loader's release (decision 10), so its version is the loader's;
+    the check compares the copy with the pinned file's SHA-256, which also
+    puts back a copy an Affinity update removed."""
+
     def status(self, ctx: Context) -> Status:
         art = _cat(ctx)["launcher"]
-        exe = probe.affinity_dir(ctx.prefix) / "affinity-on-linux.exe"
+        exe = probe.affinity_dir(ctx.prefix) / LAUNCHER_EXE
         sha = _sha(exe)
         if sha is None:
             return Status(State.MISSING, "affinity-on-linux.exe is not installed, so documents "
                           "cannot be opened from the file manager")
-        if sha != art.sha256:
-            return Status(State.OUTDATED, "affinity-on-linux.exe, not the current build", available=art.version)
+        if sha != art.files.get(LAUNCHER_EXE, art.sha256):
+            have = probe._pe_product_version(exe)
+            label = (f"affinity-on-linux.exe {have}" if have and not have.startswith("0.0")
+                     else "affinity-on-linux.exe, an earlier build")
+            return Status(State.OUTDATED, label, available=art.version)
         return Status(State.OK, f"affinity-on-linux.exe ({art.version})")
 
     def install(self, ctx: Context) -> None:
@@ -1266,9 +1277,8 @@ class LauncherCheck(Check):
         if not probe.has_affinity(ctx.prefix):
             raise InstallError("Affinity is not installed, and the launcher goes beside it.")
         unpacked = _piece(ctx, "launcher")
-        _place(unpacked / "affinity-on-linux.exe",
-               probe.affinity_dir(ctx.prefix) / "affinity-on-linux.exe")
-        ctx.log("Installed affinity-on-linux.exe")
+        _place(unpacked / LAUNCHER_EXE, probe.affinity_dir(ctx.prefix) / LAUNCHER_EXE)
+        ctx.log(f"Installed affinity-on-linux.exe {_cat(ctx)['launcher'].version}")
 
 
 def _gpus(ctx: Context) -> list[gpus.Gpu]:
