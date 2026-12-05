@@ -612,8 +612,46 @@ def test_a_new_install_sizes_the_interface_from_the_desktop_scale(env):
     for key in checks.DPI_KEYS:
         assert regfile.read_values(reg, key)['"LogPixels"'].strip() == '"LogPixels"=dword:00000090'
     dpi = next(c for c in checks.components() if c.key == "dpi")
-    assert dpi.status(env.ctx).detail == "interface at 150%"
+    assert dpi.status(env.ctx).detail == "interface at 150%, as the desktop"
     assert any("150%" in line for line in env.log)
+
+
+def _dpi(env):
+    return next(c for c in checks.components() if c.key == "dpi")
+
+
+def test_a_size_unlike_the_desktops_is_advice_with_match_desktop_first(env):
+    """Decision 14: one click matches the desktop; never a problem, never in
+    Update all."""
+    from affinity_manager import regfile
+    for key in checks.DPI_KEYS:
+        regfile.set_values(env.prefix / "user.reg", key, {'"LogPixels"': '"LogPixels"=dword:00000060'})
+    env.ctx.options["desktop_scale"] = 1.5
+    st = _dpi(env).status(env.ctx)
+    assert st.state is State.OK and st.advice == "Differs"
+    assert st.detail == "interface at 100%; the desktop is at 150%"
+    choices = _dpi(env).choices(st)
+    primary = [c for c in choices if c.primary]
+    assert [c.label for c in primary] == ["Match desktop (150%)"] and primary[0].payload == 144
+    assert [c.label for c in choices if c.checked] == ["100%"]
+    assert "dpi" not in checks.fix(env.ctx, None)        # Update all leaves it alone
+
+
+def test_choosing_a_size_writes_it_and_quiets_the_advice(env):
+    env.ctx.options["desktop_scale"] = 1.5
+    notes = checks.choose(env.ctx, "dpi", "size", 120)
+    assert "125%" in notes[0]
+    st = _dpi(env).status(env.ctx)
+    assert st.detail == "interface at 125%, chosen here" and not st.advice
+    assert not any(c.primary for c in _dpi(env).choices(st))
+    checks.choose(env.ctx, "dpi", "match", 144)
+    assert _dpi(env).status(env.ctx).detail == "interface at 150%, as the desktop"
+
+
+def test_without_a_desktop_scale_it_only_reports(env):
+    st = _dpi(env).status(env.ctx)
+    assert not st.advice and st.values["desktop"] is None
+    assert not any(c.key == "match" for c in _dpi(env).choices(st))
 
 
 def test_an_odd_renderer_offers_no_button_and_update_all_passes_it(env):

@@ -4378,6 +4378,7 @@ class ManagerWindow(QMainWindow):
         self.state_panel.fix_requested.connect(self.fix_components)
         self.state_panel.start_requested.connect(self.start_and_check)
         self.state_panel.appimage_requested.connect(self.appimage_action)
+        self.state_panel.choice_requested.connect(self.choose_component)
         self.state_panel.reports = registry.manager_dir() / "startchecks"
         self.state_split = QSplitter(Qt.Orientation.Vertical)
         self.state_split.setChildrenCollapsible(False)
@@ -5898,6 +5899,41 @@ class ManagerWindow(QMainWindow):
             self._components_fixed(name, notes, done, error)
 
         self._run_task(name, what, f"Updating {name}", work, finished)
+
+    def choose_component(self, key, choice, payload):
+        """One of a state panel row's own choices (an interface size, say):
+        through the lock and off the UI thread like a fix, and only with
+        Affinity closed, since most of them write the registry."""
+        entry = self.selected_entry()
+        if not entry:
+            return
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        activity = liveness.scan(path)
+        if activity.state != liveness.QUIET:
+            QMessageBox.information(
+                self, "Close it first",
+                f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
+                "leftovers), then try again.")
+            return
+        title = next((c.title for c in setup_checks.components() if c.key == key), key)
+        options = {"base": registry.base_dir(), **StatePanel.check_options()}   # the screen: UI thread
+
+        def work(_progress):
+            ctx = setup_engine.Context(prefix=path, options=options)
+            try:
+                return setup_checks.choose(ctx, key, choice, payload)
+            except setup_engine.InstallError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+        def finished(lines, error):
+            prefixlog.write(name, f"{title}: " + (f"failed: {error}" if error else " ".join(lines or [])))
+            self.state_panel.refresh()
+            if error:
+                QMessageBox.warning(self, title, str(error))
+            else:
+                self.status.setText(" ".join(lines or []) or f"{title} changed.")
+
+        self._run_task(name, title, f"Changing {title.lower()} for {name}", work, finished)
 
     def _components_fixed(self, name, notes, done, error):
         prefixlog.write(name, "State panel: " + ("; ".join(notes) or "nothing to do")

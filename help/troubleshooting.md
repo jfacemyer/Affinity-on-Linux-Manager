@@ -33,10 +33,11 @@ on the Core fonts row, or **Check fonts**.
 
 ## The interface is too small or too large
 
-The Interface size row shows the current size. A new install sets it from
-the desktop's scale, read from the main screen when you press Install. To
-change it afterwards, for now: **Commands**, then Wine configuration,
-Graphics tab, Screen resolution.
+The Interface size row in the state panel shows the current size. A new
+install sets it from the desktop's scale, read from the main screen when you
+press Install. To change it, close Affinity, then use **Match desktop** on
+that row, or **More** (or **Change size**) to pick a size. It takes effect
+the next time Affinity starts.
 
 ## Double-clicked documents do not open, or the Canva sign-in does not come back
 

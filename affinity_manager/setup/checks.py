@@ -33,7 +33,7 @@ from pathlib import Path
 from .. import commands, liveness, probe, regfile, renderer
 from . import affinity_setup, store, winerun
 from . import catalog as catalog_mod
-from .engine import Context, InstallError, State, Status, download_note
+from .engine import Choice, Context, InstallError, State, Status, download_note
 
 # ── reading a prefix ─────────────────────────────────────────────────────────
 
@@ -150,6 +150,20 @@ class Check:
         """The panel button's word, when the state's own (Update, Install,
         Repair) would mislead."""
         return None
+
+    def choices(self, status: Status) -> list[Choice]:
+        """The component's own choices, offered on its row; worked out from
+        the status alone, so the panel can build them without reading the
+        prefix again."""
+        return []
+
+    def choices_label(self, status: Status) -> str:
+        """The word on the button whose menu holds the choices."""
+        return "Change"
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        """Carry out one of choices(); what was done, in lines."""
+        raise InstallError(f"{self.title} has no choice {key!r}.")
 
 
 SHARED = "shared"
@@ -526,14 +540,58 @@ class RendererCheck(Check):
         ctx.log("Set Wine's renderer to Vulkan")
 
 
+def _pct(dpi: int) -> int:
+    return round(dpi * 100 / 96)
+
+
 class DpiCheck(Check):
-    """Reports the interface size; never flags it. A prefix made by the old
-    installer does not record whether its size was chosen or defaulted, so
-    any "should be" here would nag people about a size they picked."""
+    """The interface size, against the desktop's (decision 14).
+
+    The window passes its primary screen's scale as the desktop_scale option.
+    A size that differs from the desktop's is advice, never a problem: a
+    prefix made by the old installer does not record whether its size was
+    chosen, and nagging about a size somebody picked is wrong. Choosing a
+    size here records that it was chosen, which quiets the advice; Match
+    desktop records that it follows the desktop again."""
+
+    SIZES = (100, 125, 150, 175, 200, 225, 250, 300)
 
     def status(self, ctx: Context) -> Status:
-        dpi = _dword(_reg(ctx.prefix, "user.reg", r"Control Panel\\Desktop").get("LogPixels")) or 96
-        return Status(State.OK, f"interface at {round(dpi * 100 / 96)}%")
+        dpi = _dword(_reg(ctx.prefix, "user.reg", DPI_KEYS[0]).get("LogPixels")) or 96
+        how = _string(_reg(ctx.prefix, "user.reg", MANAGER_KEY).get(SIZE_MARK))
+        scale = ctx.options.get("desktop_scale")
+        want = desktop_dpi(float(scale)) if isinstance(scale, (int, float)) and scale > 0 else None
+        values = {"dpi": dpi, "desktop": want, "chosen": how == "chosen"}
+        if how == "chosen":
+            return Status(State.OK, f"interface at {_pct(dpi)}%, chosen here", values=values)
+        if want is None or want == dpi:
+            return Status(State.OK, f"interface at {_pct(dpi)}%"
+                          + (", as the desktop" if want else ""), values=values)
+        return Status(State.OK, f"interface at {_pct(dpi)}%; the desktop is at {_pct(want)}%",
+                      advice="Differs", values=values)
+
+    def choices(self, status: Status) -> list[Choice]:
+        dpi, want = status.values.get("dpi"), status.values.get("desktop")
+        out = []
+        if want:
+            out.append(Choice(f"Match desktop ({_pct(want)}%)", "match", want,
+                              primary=want != dpi and not status.values.get("chosen"),
+                              tooltip="Follow the desktop's scale, read from the main screen"))
+        for pct in self.SIZES:
+            size = desktop_dpi(pct / 100)
+            out.append(Choice(f"{pct}%", "size", size, checked=size == dpi))
+        return out
+
+    def choices_label(self, status: Status) -> str:
+        return "Change size"
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        if key not in ("match", "size") or not isinstance(payload, int):
+            return super().choose(ctx, key, payload)
+        set_interface_size(ctx, payload, chosen=key == "size")
+        return [f"Interface size set to {_pct(payload)}%"
+                + (", to match the desktop" if key == "match" else "")
+                + ". It takes effect the next time Affinity starts."]
 
 
 def desktop_dpi(scale: float) -> int:
@@ -545,14 +603,30 @@ def desktop_dpi(scale: float) -> int:
 
 # Wine reads the first (win32u/font.c); the second mirrors it.
 DPI_KEYS = (r"Control Panel\\Desktop", r"Software\\Wine\\Fonts")
+# The manager's own notes inside a prefix, so they travel with clones,
+# backups and renames. SIZE_MARK: "chosen" or "desktop".
+MANAGER_KEY = r"Software\\AffinityOnLinux\\Manager"
+SIZE_MARK = "InterfaceSize"
 
 
-def set_interface_size(ctx: Context, dpi: int) -> None:
+def set_interface_size(ctx: Context, dpi: int, *, chosen: bool = False) -> None:
     """Write LogPixels with Wine stopped, so the wineserver cannot write the
-    old value back over it."""
+    old value back over it, and note whether the size was chosen or follows
+    the desktop."""
     require_quiet(ctx.prefix)
+    reg = ctx.prefix / "user.reg"
     for key in DPI_KEYS:
-        regfile.set_values(ctx.prefix / "user.reg", key, {'"LogPixels"': f'"LogPixels"=dword:{dpi:08x}'})
+        regfile.set_values(reg, key, {'"LogPixels"': f'"LogPixels"=dword:{dpi:08x}'})
+    how = "chosen" if chosen else "desktop"
+    regfile.set_values(reg, MANAGER_KEY, {f'"{SIZE_MARK}"': f'"{SIZE_MARK}"="{how}"'})
+
+
+def choose(ctx: Context, key: str, choice: str, payload: object) -> list[str]:
+    """Carry out a component's own choice (Check.choices) by its key."""
+    by_key = {c.key: c for c in components()}
+    if key not in by_key:
+        raise InstallError(f"There is no component {key!r}.")
+    return by_key[key].choose(ctx, choice, payload)
 
 
 def shadowing_winmds(folder: Path) -> list[str]:

@@ -25,6 +25,7 @@ from pathlib import Path
 from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -34,6 +35,7 @@ from PyQt6.QtWidgets import (
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from . import appimage, appimagerun, helpwindow, probe, ui
@@ -131,13 +133,14 @@ def appimage_facts(prefix) -> AppImageFacts | None:
 class CheckThread(QThread):
     done = pyqtSignal(str, list, object)  # ty: ignore[missing-argument] (the stub's quirk)
 
-    def __init__(self, prefix: Path):
+    def __init__(self, prefix: Path, options: dict | None = None):
         super().__init__()
         self.prefix = Path(prefix)
+        self.options = dict(options or {})
 
     def run(self):
         try:
-            results = survey(checks.components(), Context(prefix=self.prefix))
+            results = survey(checks.components(), Context(prefix=self.prefix, options=self.options))
         except Exception as exc:  # noqa: BLE001 -- shown in the panel
             results = [("error", str(exc))]
         try:
@@ -152,6 +155,8 @@ class StatePanel(QFrame):
     start_requested = pyqtSignal()  # ty: ignore[missing-argument] -- the stubs mark arguments required
     # "resume", "upgrade", "switch", "remove-previous" or "locate"
     appimage_requested = pyqtSignal(str)  # ty: ignore[missing-argument]
+    # (component key, choice key, payload): one of a row's own choices
+    choice_requested = pyqtSignal(str, str, object)  # ty: ignore[missing-argument]
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -243,11 +248,19 @@ class StatePanel(QFrame):
         self.check_button.setEnabled(False)
         self.update_all.setEnabled(False)
         self.start_button.setEnabled(False)
-        thread = CheckThread(self._prefix)
+        thread = CheckThread(self._prefix, self.check_options())
         thread.done.connect(self._checked)
         _running.add(thread)
         thread.finished.connect(lambda: _running.discard(thread))
         thread.start()
+
+    @staticmethod
+    def check_options() -> dict:
+        """What the checks compare against: the main screen's scale, which the
+        interface size is matched to (decision 14; mixed-scale desktops get the
+        primary screen's)."""
+        screen = QApplication.primaryScreen()
+        return {"desktop_scale": screen.devicePixelRatio() or 1.0} if screen is not None else {}
 
     def _checked(self, prefix: str, results: list, facts=None) -> None:
         if self._prefix is None or prefix != str(self._prefix):
@@ -338,10 +351,13 @@ class StatePanel(QFrame):
             heading.setFirstColumnSpanned(True)     # only takes once the item is in the tree
             for comp, st in rows:
                 glyph, word = WORDS[st.state]
+                color_key = COLOR_KEYS[st.state]
+                if st.state is State.OK and st.advice:
+                    glyph, word, color_key = "▲", st.advice, "warn"
                 detail = st.detail + (f" → {st.available}" if st.available else "")
                 item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, ""])
                 item.setData(1, Qt.ItemDataRole.UserRole, comp.title)
-                color = QColor(c[COLOR_KEYS[st.state]])
+                color = QColor(c[color_key])
                 item.setForeground(0, color)
                 item.setFont(0, bold)
                 tip = comp.summary + "\nDouble-click for more."
@@ -351,15 +367,13 @@ class StatePanel(QFrame):
                 # An optional piece that is not installed has a button, but is
                 # no problem, and Update all leaves it out.
                 optional = st.state is State.OFF
+                widgets: list[QPushButton] = []
                 if st.state in ACTIONS and not st.action:
                     problems += not optional    # no button: the detail says what to do
                 elif st.state in ACTIONS:
                     problems += not optional
                     label = comp.action_label(st) or ACTIONS[st.state]
-                    button = QPushButton(label)
-                    button.setStyleSheet("padding: 0 14px;")
-                    button.setFixedHeight(26)
-                    item.setSizeHint(3, QSize(button.sizeHint().width() + 8, 34))
+                    button = self._row_button(label, f"{label} {comp.title}")
                     if checks.fixable(comp):
                         fixable += not optional
                         button.setEnabled(not self.busy)
@@ -369,7 +383,9 @@ class StatePanel(QFrame):
                     else:
                         button.setEnabled(False)
                         button.setToolTip(NOT_YET)
-                    self.tree.setItemWidget(item, 3, button)
+                    widgets.append(button)
+                widgets += self._choice_buttons(comp, st)
+                self._place(item, widgets)
         problems += self._fill_appimage(c, bold)
         counted = [st for _, st in self._results if st.state is not State.OFF]
         ok = sum(1 for st in counted if st.state is State.OK)
@@ -385,6 +401,71 @@ class StatePanel(QFrame):
         self.start_button.setEnabled(has_affinity and not self.busy)
         self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
         self.update_all.setEnabled(fixable > 0 and not self.busy)
+
+    @staticmethod
+    def _row_button(label: str, tip: str) -> QPushButton:
+        button = QPushButton(label)
+        button.setToolTip(tip)
+        button.setStyleSheet("padding: 0 14px;")
+        button.setFixedHeight(26)
+        return button
+
+    def _place(self, item: QTreeWidgetItem, widgets: list) -> None:
+        """A row's buttons in its last column: one as it is, several side by side."""
+        if not widgets:
+            return
+        if len(widgets) == 1:
+            holder = widgets[0]
+        else:
+            holder = QWidget()
+            holder.setFixedHeight(28)       # the row's own height, or the buttons sit low and clip
+            lay = QHBoxLayout(holder)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(6)
+            lay.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+            for w in widgets:
+                lay.addWidget(w)
+        item.setSizeHint(3, QSize(holder.sizeHint().width() + 8, 34))
+        self.tree.setItemWidget(item, 3, holder)
+
+    def _choice_buttons(self, comp, st) -> list[QPushButton]:
+        """A component's own choices (Check.choices): the primary one as a
+        button of its own, one click; all of them in the menu of a button
+        beside it."""
+        choices = comp.choices(st)
+        if not choices:
+            return []
+        ask = self.choice_requested.emit
+        out = []
+        primary = next((ch for ch in choices if ch.primary and ch.enabled), None)
+        if primary is not None:
+            first = self._row_button(primary.label, primary.tooltip or primary.label)
+            first.setProperty("class", "primary")
+            first.clicked.connect(lambda _=False, k=comp.key, ch=primary: ask(k, ch.key, ch.payload))
+            out.append(first)
+        more = self._row_button("More" if primary is not None else comp.choices_label(st),
+                                f"{comp.title}: the choices")
+        menu = QMenu(more)
+        last_key = None
+        for ch in choices:
+            if last_key is not None and ch.key != last_key:
+                menu.addSeparator()
+            last_key = ch.key
+            action = menu.addAction(ch.label)
+            if action is None:
+                continue
+            action.setCheckable(ch.checked)
+            action.setChecked(ch.checked)
+            action.setEnabled(ch.enabled)
+            if ch.tooltip:
+                action.setToolTip(ch.tooltip)
+            action.triggered.connect(lambda _=False, k=comp.key, ch=ch: ask(k, ch.key, ch.payload))
+        menu.setToolTipsVisible(True)
+        more.setMenu(menu)
+        out.append(more)
+        for b in out:
+            b.setEnabled(not self.busy)
+        return out
 
     def _fill_appimage(self, c: dict, bold: QFont) -> int:
         """The AppImage row, for a prefix an AppImage made. 1 when it needs

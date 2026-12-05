@@ -48,6 +48,25 @@ class Status:
     # False when the manager cannot do this from here (the detail says what
     # to do instead): no button, and Update all passes it by.
     action: bool = True
+    # A short word for something worth a look that is not a problem ("Differs"):
+    # shown in the warning color, never counted, never part of Update all.
+    advice: str = ""
+    # Facts the component's choices are worked out from (Check.choices).
+    values: dict = field(default_factory=dict)
+
+
+@dataclass
+class Choice:
+    """One of a component's own choices, offered on its row: a size, a GPU, a
+    Wine build. The primary one is what a plain click on the row's button
+    does; the rest are in its menu."""
+    label: str
+    key: str
+    payload: object = None
+    primary: bool = False
+    checked: bool = False
+    enabled: bool = True
+    tooltip: str = ""
 
 
 @dataclass

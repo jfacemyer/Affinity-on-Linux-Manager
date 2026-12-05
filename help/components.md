@@ -34,7 +34,9 @@ How Wine draws: Vulkan (the default the manager sets) or OpenGL. Affinity's draw
 
 ### Interface size
 
-How large Affinity draws its interface, as Windows DPI (96 is 100%). A new install sets it from the desktop's scale (150% scaling gives 144, which is 150%). Shown here. To change it later, for now: **Commands**, then Wine configuration, Graphics tab, Screen resolution.
+How large Affinity draws its interface, as Windows DPI (96 is 100%). A new install sets it from the desktop's scale (150% scaling gives 144, which is 150%), read from the main screen; with screens at different scales, the main one counts.
+
+When the size differs from the desktop's, the row says **Differs**, which is a suggestion rather than a problem: **Match desktop** sets it to the desktop's in one click. **More**, or **Change size** when it already matches, picks a size by hand from 100% to 300%; a size picked by hand is remembered as chosen, and the row stops suggesting the desktop's. Affinity has to be closed to change it, and the new size shows the next time it starts.
 
 ### WinRT metadata
 
