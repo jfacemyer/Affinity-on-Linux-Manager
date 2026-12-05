@@ -36,6 +36,7 @@ def test_a_differing_size_is_advice_with_one_click_to_match(tmp_path):
     assert row.text(0) == "▲ Differs"
     assert [b.text() for b in buttons] == ["Match desktop (150%)", "More"]
     assert "to update or repair" not in panel.summary.text()   # advice is not a problem
+    assert panel.summary.text() == "1 of 1 OK · a suggestion for Interface size"
     buttons[0].click()
     sizes = [a.text() for a in buttons[1].menu().actions() if a.text()]
     assert sizes[0] == "Match desktop (150%)" and "125%" in sizes and "300%" in sizes

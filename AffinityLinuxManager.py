@@ -61,6 +61,7 @@ from PyQt6.QtWidgets import (
 
 from affinity_manager import (
     __version__,
+    affinityupdate,
     appimage,
     appimagerun,
     backups,
@@ -109,6 +110,18 @@ class UpdateCheckThread(QThread):
         latest = selfupdate.fetch_latest()
         if selfupdate.worth_offering(latest):
             self.found.emit(latest)
+
+
+class AffinityReleaseThread(QThread):
+    """The daily Affinity release check (decision 16), off the UI thread.
+    Offline is silence: affinityupdate.check returns None for it."""
+
+    found = pyqtSignal(object)  # ty: ignore[missing-argument]
+
+    def run(self):
+        found = affinityupdate.check_if_due()
+        if found:
+            self.found.emit(found)
 
 
 class ProbeThread(QThread):
@@ -3729,6 +3742,12 @@ class ManagerWindow(QMainWindow):
         self._update_thread = None
         if selfupdate.current() is not None:
             QTimer.singleShot(0, self._start_update_check)
+        QTimer.singleShot(0, self._check_affinity_release)
+        # A window left open for days still asks once a day.
+        self._release_timer = QTimer(self)
+        self._release_timer.setInterval(60 * 60 * 1000)
+        self._release_timer.timeout.connect(self._check_affinity_release)
+        self._release_timer.start()
         QTimer.singleShot(0, self._offer_menu_entry)
         self._lock_timer.timeout.connect(self._restart_if_free)
 
@@ -3752,6 +3771,16 @@ class ManagerWindow(QMainWindow):
             QMessageBox.warning(self, "Menu entry", str(e))
             return
         self.status.setText("Added Affinity on Linux Manager to the application menu.")
+
+    def _check_affinity_release(self):
+        if not affinityupdate.due():
+            return
+        running = getattr(self, "_release_thread", None)
+        if running is not None and running.isRunning():
+            return
+        self._release_thread = AffinityReleaseThread()
+        self._release_thread.found.connect(lambda _found: self.state_panel.refresh())
+        self._release_thread.start()
 
     def _start_update_check(self):
         self._update_thread = UpdateCheckThread()
@@ -5943,6 +5972,9 @@ class ManagerWindow(QMainWindow):
         if key == "wine":
             self.change_wine(entry, choice, payload)
             return
+        if key == "affinity":
+            self.update_affinity(entry, choice, payload)
+            return
         title = next((c.title for c in setup_checks.components() if c.key == key), key)
         options = {"base": registry.base_dir(), **StatePanel.check_options()}   # the screen: UI thread
 
@@ -6053,6 +6085,129 @@ class ManagerWindow(QMainWindow):
             QMessageBox.information(self, "Change Wine", f"{name}: {text}")
 
         self._run_task(name, "Change Wine", f"Changing {name} to {what}", work, finished, noted=True)
+
+    def update_affinity(self, entry, choice, payload):
+        """Update Affinity (decision 16): in place after an automatic backup,
+        on a copy, or Undo update."""
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        version = probe.affinity_version(path) or "the version it has"
+        if choice == "undo":
+            if QMessageBox.question(
+                    self, "Undo update",
+                    f"Put back Affinity {payload} in {name}, with the settings it had before "
+                    "the update?\n\nThe Affinity there now is renamed, not deleted, and the "
+                    "current settings are snapshotted first.") != QMessageBox.StandardButton.Yes:
+                return
+            self._undo_affinity_update(name, path)
+            return
+        if choice == "update-copy":
+            self._update_affinity_copy(entry, payload, version)
+            return
+        if choice != "update":
+            return
+        where = backups.default_location()
+        box = message_box(
+            self, QMessageBox.Icon.Question, "Update Affinity",
+            f"Update {name} from Affinity {version} to {payload}?\n\n"
+            f"First Affinity and its settings are backed up (a few GB) to {where}. Then "
+            "Serif's setup window opens: click Install in it, and Close when it is done. "
+            "Afterwards everything is checked again, and anything the update undid is set up "
+            f"again.\n\nUndo update puts {version} back from that backup.")
+        go = box.addButton("Update", QMessageBox.ButtonRole.AcceptRole)
+        copy = box.addButton("Update a copy instead", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(go)
+        box.exec()
+        if box.clickedButton() is go:
+            self._update_affinity_in(name, path, backup=True)
+        elif box.clickedButton() is copy:
+            self._update_affinity_copy(entry, payload, version)
+
+    def _update_affinity_copy(self, entry, target, version):
+        name = entry["name"]
+        self.clone_selected(
+            entry, suggested_name=f"{name} {target}"[:64],
+            purpose=f"Once it is made, Affinity in the copy is updated to <b>{target}</b>; "
+                    f"<b>{name}</b> keeps {version}.",
+            then=lambda new_name, new_path: self._update_affinity_in(
+                new_name, Path(new_path), backup=False, copy_of=name))
+
+    def _update_affinity_in(self, name, path, *, backup, copy_of=None):
+        activity = liveness.scan(path)
+        if activity.state != liveness.QUIET:
+            QMessageBox.information(
+                self, "Close it first",
+                f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
+                "leftovers), then try again.")
+            return
+        asker = Asker(self)
+        options = {"base": registry.base_dir(), "name": name,
+                   "affinity_latest": affinityupdate.latest(),
+                   "backup_location": str(backups.default_location()),
+                   **StatePanel.check_options()}
+
+        def work(_progress, note):
+            def say(line):
+                prefixlog.write(name, line)
+                note(line)
+            ctx = setup_engine.Context(prefix=path, log=say, note=note, ask=asker.ask,
+                                       options=options)
+            try:
+                return setup_checks.update_affinity(ctx, backup=backup)
+            except setup_engine.InstallError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+        def finished(lines, error):
+            asker.deleteLater()
+            self.refresh()
+            self._select_name(name)
+            self.state_panel.refresh()
+            if error:
+                QMessageBox.warning(self, "Update Affinity", f"{name}: {error}")
+                return
+            self.status.setText(f"{name}: {(lines or ['Affinity updated.'])[0]}")
+            QMessageBox.information(self, "Update Affinity", f"{name}: " + "\n\n".join(lines or []))
+            if copy_of:
+                self._offer_default(name, copy_of)
+
+        self._run_task(name, "Update Affinity", f"Updating Affinity in {name}", work, finished,
+                       noted=True)
+
+    def _offer_default(self, name, instead_of):
+        """After a copy was updated: make it the Default, on his say."""
+        entry = self.reg.by_name(name)
+        if not entry:
+            return
+        try:
+            plan = defaultentry.plan(name, entry["path"])
+        except FileNotFoundError:
+            return
+        if QMessageBox.question(
+                self, f"Make {name} the Default?",
+                f"{name} has the updated Affinity; {instead_of} is as it was.\n\n{plan.summary}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            self._apply_default(plan)
+
+    def _undo_affinity_update(self, name, path):
+        activity = liveness.scan(path)
+        if activity.state != liveness.QUIET:
+            QMessageBox.information(
+                self, "Close it first",
+                f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
+                "leftovers), then try again.")
+            return
+
+        def finished(lines, error):
+            self.state_panel.refresh()
+            if error:
+                QMessageBox.warning(self, "Undo update", f"{name}: {error}")
+                return
+            self.status.setText((lines or ["Update undone."])[0])
+            QMessageBox.information(self, "Undo update", "\n\n".join(lines or []))
+
+        self._run_task(name, "Undo update", f"Putting back the Affinity {name} had before",
+                       lambda progress: affinityupdate.undo(name, path, progress=progress), finished)
 
     def _components_fixed(self, name, notes, done, error):
         prefixlog.write(name, "State panel: " + ("; ".join(notes) or "nothing to do")

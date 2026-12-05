@@ -1,5 +1,8 @@
-"""Change Wine from the main window (decision 17): a newer revision in place,
-another version on a copy by default, in place only after a second yes."""
+"""A state panel row's choices, from the main window.
+
+Change Wine (decision 17): a newer revision in place, another version on a
+copy by default, in place only after a second yes. Update Affinity (decision
+16): in place after a backup, or on a copy; Undo update asks first."""
 import os
 import sys
 import types
@@ -82,3 +85,50 @@ def test_undo_asks_then_points_back(win, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: YES))
     app.ManagerWindow.change_wine(win, ENTRY, "undo", {"to": "11.22-r3"})
     assert win.calls == [("change", "Work", None, None)]
+
+
+# ── Update Affinity from the window (decision 16) ───────────────────────────
+
+@pytest.fixture
+def upd(monkeypatch):
+    calls = []
+    w = types.SimpleNamespace(calls=calls)
+    w._update_affinity_in = lambda name, path, backup, copy_of=None: calls.append(
+        ("update", name, backup, copy_of))
+    w._undo_affinity_update = lambda name, path: calls.append(("undo", name))
+    w.clone_selected = lambda entry, **kw: calls.append(("clone", entry["name"], kw))
+    w._update_affinity_copy = lambda entry, target, version: app.ManagerWindow._update_affinity_copy(
+        w, entry, target, version)
+    monkeypatch.setattr(app.probe, "affinity_version", lambda _p: "3.3.3.5004")
+    monkeypatch.setattr(app.backups, "default_location", lambda: Path("/backups"))
+    return w
+
+
+def test_update_backs_up_and_runs_in_place(upd, monkeypatch):
+    pick(monkeypatch, "Update")
+    app.ManagerWindow.update_affinity(upd, ENTRY, "update", "3.3.4.5100")
+    assert upd.calls == [("update", "Work", True, None)]
+
+
+def test_update_a_copy_instead_clones_then_updates_the_copy_without_a_backup(upd, monkeypatch):
+    pick(monkeypatch, "Update a copy instead")
+    app.ManagerWindow.update_affinity(upd, ENTRY, "update", "3.3.4.5100")
+    (kind, name, kw), = upd.calls
+    assert (kind, name, kw["suggested_name"]) == ("clone", "Work", "Work 3.3.4.5100")
+    kw["then"]("Work 3.3.4.5100", "/nowhere/copy")
+    assert upd.calls[-1] == ("update", "Work 3.3.4.5100", False, "Work")
+
+
+def test_the_menus_update_a_copy_goes_straight_to_the_clone(upd, monkeypatch):
+    monkeypatch.setattr(app, "message_box", lambda *a: pytest.fail("asked"))
+    app.ManagerWindow.update_affinity(upd, ENTRY, "update-copy", "3.3.4.5100")
+    assert upd.calls[0][0] == "clone"
+
+
+def test_undo_update_asks_first(upd, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: CANCEL))
+    app.ManagerWindow.update_affinity(upd, ENTRY, "undo", "3.3.3.5004")
+    assert upd.calls == []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: YES))
+    app.ManagerWindow.update_affinity(upd, ENTRY, "undo", "3.3.3.5004")
+    assert upd.calls == [("undo", "Work")]

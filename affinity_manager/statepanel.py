@@ -38,9 +38,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import appimage, appimagerun, helpwindow, probe, ui
+from . import affinityupdate, appimage, appimagerun, helpwindow, probe, ui
 from .setup import checks
-from .setup.engine import Context, State, survey
+from .setup.engine import Context, State, Status, survey
 
 WORDS = {State.OK: ("●", "OK"), State.OUTDATED: ("▲", "Update"), State.MISSING: ("○", "Missing"),
          State.BROKEN: ("✕", "Needs repair"), State.UNKNOWN: ("?", "Unknown"),
@@ -137,6 +137,8 @@ class CheckThread(QThread):
         super().__init__()
         self.prefix = Path(prefix)
         self.options = dict(options or {})
+        self.changed_from: str | None = None
+        self.version: str | None = None
 
     def run(self):
         try:
@@ -147,6 +149,12 @@ class CheckThread(QThread):
             facts = appimage_facts(self.prefix)
         except Exception:  # noqa: BLE001 -- the row is left out, the rest still shows
             facts = None
+        # A version unlike the one seen last: Affinity's own updater (or
+        # anything else) changed it. Said once, in the summary.
+        for comp, st in results:
+            if getattr(comp, "key", None) == "affinity" and isinstance(st, Status):
+                self.version = st.values.get("version")
+                self.changed_from = affinityupdate.seen(self.prefix, self.version)
         self.done.emit(str(self.prefix), results, facts)
 
 
@@ -249,6 +257,7 @@ class StatePanel(QFrame):
         self.update_all.setEnabled(False)
         self.start_button.setEnabled(False)
         thread = CheckThread(self._prefix, self.check_options())
+        thread.done.connect(lambda *a, t=thread: self._note_change(t))
         thread.done.connect(self._checked)
         _running.add(thread)
         thread.finished.connect(lambda: _running.discard(thread))
@@ -258,9 +267,18 @@ class StatePanel(QFrame):
     def check_options() -> dict:
         """What the checks compare against: the main screen's scale, which the
         interface size is matched to (decision 14; mixed-scale desktops get the
-        primary screen's)."""
+        primary screen's), and the Affinity release the daily check found
+        (decision 16)."""
+        out: dict = {"affinity_latest": affinityupdate.latest()}
         screen = QApplication.primaryScreen()
-        return {"desktop_scale": screen.devicePixelRatio() or 1.0} if screen is not None else {}
+        if screen is not None:
+            out["desktop_scale"] = screen.devicePixelRatio() or 1.0
+        return out
+
+    def _note_change(self, thread) -> None:
+        before = getattr(thread, "changed_from", None)
+        self._changed: str | None = (f"Affinity changed from {before} to {thread.version} since the last "
+                         "check, so everything was checked again") if before else None
 
     def _checked(self, prefix: str, results: list, facts=None) -> None:
         if self._prefix is None or prefix != str(self._prefix):
@@ -393,9 +411,16 @@ class StatePanel(QFrame):
         parts = [f"{ok} of {total} OK"]
         if problems:
             parts.append(f"{problems} to update or repair")
+        advice = [comp.title for comp, st in self._results if st.state is State.OK and st.advice]
+        if advice:
+            parts.append(f"a suggestion for {advice[0]}" if len(advice) == 1
+                         else f"{len(advice)} suggestions")
         last = self.last_start_check()
         if last:
             parts.append(last)
+        changed = getattr(self, "_changed", None)
+        if changed:
+            parts.append(changed)
         self.summary.setText(" · ".join(parts))
         has_affinity = any(comp.key == "affinity" and st.state is State.OK for comp, st in self._results)
         self.start_button.setEnabled(has_affinity and not self.busy)

@@ -226,3 +226,35 @@ def install(ctx: Context) -> None:
     if downloaded:
         keep(installer, version)
     ctx.log(f"Affinity {version} installed" if version else "Affinity installed")
+
+
+UPDATE_MSI_QUESTION = (
+    "Affinity's setup ended, but Affinity is still {old}. The setup window crashes on some "
+    "Wine builds before it changes anything.\n\n"
+    "The setup file holds the MSI package that window installs, and the manager can install "
+    "it over the Affinity that is there. It needs about 700 MB of temporary space in the "
+    "prefix.\n\nUpdate Affinity this way? If you closed the setup yourself, choose No.")
+
+
+def update(ctx: Context) -> tuple[str | None, str | None]:
+    """Serif's setup over the Affinity that is there (decision 16): the same
+    window as an install, the MSI package only when it ends with the version
+    unchanged and he says so. (old version, new version)."""
+    old = probe.affinity_version(ctx.prefix)
+    installer, downloaded = choose_installer(ctx)
+    ctx.log("Affinity's setup window is open: click Install (or Update), then Close when it "
+            "says it is done")
+    ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
+             "says it is done.")
+    try:
+        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+    finally:
+        ctx.note("")
+    new = probe.affinity_version(ctx.prefix)
+    if new == old and ctx.ask("Update Affinity from its MSI package?",
+                              UPDATE_MSI_QUESTION.format(old=old or "the version it was")):
+        install_from_msi(ctx, installer)
+        new = probe.affinity_version(ctx.prefix)
+    if downloaded:
+        keep(installer, new if new != old else None)
+    return old, new

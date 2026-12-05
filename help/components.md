@@ -50,6 +50,14 @@ Windows Runtime descriptions that let a running Affinity receive a double-clicke
 
 Affinity itself. Installing it opens Serif's own setup window once: click **Install**, then **Close**. If that window crashes before installing anything, the manager can install the package inside it directly, after asking.
 
+Once a day the manager asks Serif's download server which release it is serving (a few small reads, not the whole installer); offline, it says nothing. When a newer Affinity is out, this row says **Update**. That is a suggestion, not a problem, and Update all leaves it out, because an update is a backup, a large download and a click in Serif's setup window.
+
+- **Update to …** first backs up Affinity and its settings (the Affinity + settings level of a backup, a few GB) to your backup location, then opens Serif's setup over the installed Affinity, then checks everything again and sets up whatever the update undid. If the backup cannot be made, nothing is updated.
+- **Update a copy instead** clones the prefix and updates the clone; the prefix you work in stays as it is. When it is done, the manager asks whether to make the copy the Default.
+- **Undo update** puts back the Affinity and settings from the backup taken before the last update. The Affinity it replaces is renamed, not deleted. That backup is kept until the next update replaces it, or until you delete it in **Backup / Snapshot…**.
+
+Affinity's own updater works too. The next time the manager checks the prefix it notices the new version, says so above the list, and checks everything again.
+
 ### WebView2
 
 Microsoft's WebView2 draws Affinity's Help window. Affinity works without it, but Help stays empty.

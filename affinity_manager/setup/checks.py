@@ -30,7 +30,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import commands, liveness, probe, regfile, renderer
+from .. import affinityupdate, commands, liveness, probe, regfile, renderer
 from . import affinity_setup, store, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
@@ -763,7 +763,7 @@ def desktop_dpi(scale: float) -> int:
 DPI_KEYS = (r"Control Panel\\Desktop", r"Software\\Wine\\Fonts")
 # The manager's own notes inside a prefix, so they travel with clones,
 # backups and renames. SIZE_MARK: "chosen" or "desktop".
-MANAGER_KEY = r"Software\\AffinityOnLinux\\Manager"
+MANAGER_KEY = affinityupdate.MANAGER_KEY
 SIZE_MARK = "InterfaceSize"
 
 
@@ -832,15 +832,111 @@ class WinMetadataCheck(Check):
 
 
 class AffinityCheck(Check):
+    """Affinity itself, and Update Affinity (decision 16): the release the
+    daily check found (the affinity_latest option), Update, Update a copy
+    instead, and Undo update. An update available is advice, not a problem,
+    and Update all leaves it out: it is a backup, a 650 MB download and
+    Serif's setup window, which wants a click."""
+
     def status(self, ctx: Context) -> Status:
         if not probe.has_affinity(ctx.prefix):
             return Status(State.MISSING, "Affinity is not installed")
         version = probe.affinity_version(ctx.prefix)
-        return Status(State.OK, f"Affinity {version}" if version else "Affinity (version unknown)")
+        found = ctx.options.get("affinity_latest")
+        latest = found.get("version") if isinstance(found, dict) else None
+        rec = affinityupdate.record(ctx.prefix)
+        values = {"version": version, "latest": latest,
+                  "undo": (rec.from_version or "the version before")
+                  if rec is not None and rec.usable else None}
+        detail = f"Affinity {version}" if version else "Affinity (version unknown)"
+        if affinityupdate.newer(latest, version):
+            when = found.get("published") if isinstance(found, dict) else ""
+            return Status(State.OK, f"{detail}; {latest} is out" + (f" ({when})" if when else ""),
+                          advice="Update", values=values)
+        return Status(State.OK, detail, values=values)
+
+    def choices(self, status: Status) -> list[Choice]:
+        v = status.values
+        out = []
+        if affinityupdate.newer(v.get("latest"), v.get("version")):
+            out.append(Choice(f"Update to {v['latest']}", "update", v["latest"], primary=True,
+                              tooltip="Back up Affinity and its settings, then run Serif's setup "
+                                      "over it, then check everything again"))
+            out.append(Choice("Update a copy instead", "update-copy", v["latest"],
+                              tooltip="Clone this prefix and update the clone; this one stays "
+                                      "as it is"))
+        if v.get("undo"):
+            out.append(Choice(f"Undo update (back to {v['undo']})", "undo", v["undo"],
+                              tooltip="Put back the Affinity and settings backed up before the "
+                                      "last update"))
+        return out
+
+    def choices_label(self, status: Status) -> str:
+        return "Undo update"        # the only choice there is without an update out
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        if key == "update":
+            return update_affinity(ctx)
+        if key == "update-copy":
+            return update_affinity(ctx, backup=False)
+        if key == "undo":
+            name = str(ctx.options.get("name") or ctx.prefix.name)
+            try:
+                return affinityupdate.undo(name, ctx.prefix)
+            except (affinityupdate.backups.BackupError, OSError) as exc:
+                raise InstallError(str(exc)) from exc
+        return super().choose(ctx, key, payload)
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
         affinity_setup.install(ctx)
+
+
+def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
+    """Update Affinity in place (decision 16): the automatic Program-level
+    backup (unless this prefix is itself the copy being updated), Serif's
+    setup over Affinity, then whatever the checks find the update undid. The
+    backup is recorded for Undo update; the one from the update before is
+    deleted."""
+    require_quiet(ctx.prefix)
+    name = str(ctx.options.get("name") or ctx.prefix.name)
+    before = probe.affinity_version(ctx.prefix)
+    found = ctx.options.get("affinity_latest")
+    target = (found.get("version") if isinstance(found, dict) else None) or "the current release"
+    made = None
+    if backup:
+        ctx.log("Backing up Affinity and its settings before the update (Program level)")
+        location = ctx.options.get("backup_location")
+        try:
+            made = affinityupdate.back_up(
+                name, ctx.prefix, target,
+                location=Path(location) if isinstance(location, (str, Path)) else None,
+                progress=lambda pct: ctx.note(f"Backing up before the update: {pct}%"))
+        except (affinityupdate.backups.BackupError, OSError) as exc:
+            raise InstallError(f"The backup before the update could not be made, so Affinity "
+                               f"was not updated: {exc}") from exc
+        finally:
+            ctx.note("")
+        ctx.log(f"Backed up to {made.path}")
+    old, new = affinity_setup.update(ctx)
+    if new == old:
+        if made is not None:
+            try:
+                affinityupdate.backups.remove(made)
+            except (affinityupdate.backups.BackupError, OSError):
+                pass
+        raise InstallError(f"Affinity is still {old or before}: the setup ended without "
+                           "updating it.")
+    out = [f"Affinity updated from {old} to {new}."]
+    affinityupdate.seen(ctx.prefix, new)        # the manager's own change: no "it changed" note
+    redone = fix(ctx, None, include_updates=False)
+    if redone:
+        out.append("Set up again after the update: "
+                   + ", ".join(c.title for c, _before, _after in redone))
+    if made is not None:
+        out += affinityupdate.replace_record(ctx.prefix, made, old or "", new or "")
+        out.append(f"Undo update puts {old} back, from {made.path.name}.")
+    return out
 
 
 WEBVIEW2_APPDEFAULTS = r"Software\\Wine\\AppDefaults\\msedgewebview2.exe"

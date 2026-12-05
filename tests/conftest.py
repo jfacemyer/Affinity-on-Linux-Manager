@@ -27,6 +27,16 @@ def no_document_definitions(monkeypatch):
     return real
 
 
+@pytest.fixture(autouse=True)
+def no_real_affinity_release_files(tmp_path, monkeypatch):
+    """The daily release answer and the versions seen are the manager's own
+    files; a panel refresh in a test reads and writes them. Never the real
+    ones."""
+    from affinity_manager import affinityupdate
+    monkeypatch.setattr(affinityupdate, "_cache", lambda: tmp_path / affinityupdate.CACHE_NAME)
+    monkeypatch.setattr(affinityupdate, "_seen_path", lambda: tmp_path / affinityupdate.SEEN_NAME)
+
+
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
