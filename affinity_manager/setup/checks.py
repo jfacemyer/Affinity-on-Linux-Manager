@@ -702,13 +702,17 @@ class LoaderCheck(Check):
             have = probe._pe_product_version(app / "aol-loader.dll")
             label = f"loader {have}" if have else "a different loader version"
             return Status(State.OUTDATED, label, available=art.version)
+        kept = sorted((app / APL_KEPT_PLUGINS).glob("*.dll"))
+        if kept:
+            return Status(State.OK, f"loader {art.version}; {len(kept)} plugin(s) made for "
+                          f"AffinityPluginLoader kept in {APL_KEPT_PLUGINS.as_posix()}, not loaded")
         return Status(State.OK, f"loader {art.version}")
 
     def install(self, ctx: Context) -> None:
         """Every file of the pinned loader into Affinity's folder, then the
-        old loader retired exactly as the installer does it: its settings
-        carried to the new names, its files removed, and an old WineFix
-        d2d1.dll renamed aside."""
+        old loader retired (retire_apl: its settings carried to the new
+        names, its own files removed, plugins someone added for it kept),
+        and an old WineFix d2d1.dll renamed aside."""
         require_quiet(ctx.prefix)
         if not probe.has_affinity(ctx.prefix):
             raise InstallError("Affinity is not installed, and the loader goes beside it.")
@@ -720,25 +724,93 @@ class LoaderCheck(Check):
                 _place(f, app / f.relative_to(unpacked))
                 count += 1
         ctx.log(f"Installed {count} files of loader {_cat(ctx)['loader'].version}")
-        apl = app / "apl"
-        for old, new in APL_SETTINGS.items():
-            src, dest = apl / "config" / old, app / "aol" / "config" / new
-            if src.is_file() and not dest.exists():
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dest)
-                ctx.log(f"Kept your settings from {old} as aol/config/{new}")
-        removed = [n for n in APL_FILES if (app / n).is_file()]
-        for n in removed:
-            (app / n).unlink()
-        if apl.is_dir():
-            shutil.rmtree(apl)
-            removed.append("apl/")
-        if removed:
-            ctx.log("Removed AffinityPluginLoader, which this loader replaces: " + ", ".join(removed))
+        retire_apl(app, ctx.log)
         beside = app / "d2d1.dll"
         if beside.is_file():
-            beside.replace(beside.with_name("d2d1.dll.winefix-old"))
-            ctx.log("An old WineFix d2d1.dll was shadowing Wine's; renamed to d2d1.dll.winefix-old")
+            aside = _free_name(beside.with_name("d2d1.dll.winefix-old"))
+            beside.replace(aside)
+            ctx.log(f"An old WineFix d2d1.dll was shadowing Wine's; renamed to {aside.name}")
+
+
+APL_KEPT_PLUGINS = Path("aol") / "apl-plugins"
+APL_KEPT_CONFIG = Path("aol") / "apl-config"
+
+
+def _free_name(path: Path) -> Path:
+    """path, or path.2, path.3 ... whichever does not exist yet."""
+    n, candidate = 2, path
+    while candidate.exists() or candidate.is_symlink():
+        candidate = path.with_name(f"{path.name}.{n}")
+        n += 1
+    return candidate
+
+
+def _is_winefix(path: Path) -> bool:
+    return path.name.lower().split(".", 1)[0] == "winefix"
+
+
+def retire_apl(app: Path, log: Callable[[str], None]) -> None:
+    """Retire AffinityPluginLoader without losing anything the user added.
+
+    Its own files go (AffinityHook.exe and the rest, WineFix, which the
+    loader's fixes replace, and its logs); its two settings files carry to
+    the loader's names. Plugins someone installed for it are moved, never
+    deleted, to aol/apl-plugins, and their settings to aol/apl-config: the
+    loader does not scan those folders, so nothing made for the old loader
+    loads into the new one by accident. Anything else left in apl/ keeps
+    the folder, renamed apl.old."""
+    apl = app / "apl"
+    for old, new in APL_SETTINGS.items():
+        src, dest = apl / "config" / old, app / "aol" / "config" / new
+        if src.is_file() and not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            log(f"Kept your settings from {old} as aol/config/{new}")
+    removed = [n for n in APL_FILES if (app / n).is_file()]
+    for n in removed:
+        (app / n).unlink()
+    if not apl.is_dir():
+        if removed:
+            log("Removed AffinityPluginLoader, which this loader replaces: " + ", ".join(removed))
+        return
+    kept: list[str] = []
+    plugins = apl / "plugins"
+    if plugins.is_dir():
+        for item in sorted(plugins.iterdir()):
+            if _is_winefix(item) and item.is_file():
+                item.unlink()
+                if "WineFix" not in removed:
+                    removed.append("WineFix")
+                continue
+            dest = _free_name(app / APL_KEPT_PLUGINS / item.name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            item.replace(dest)
+            kept.append(item.name)
+        plugins.rmdir()
+    config = apl / "config"
+    if config.is_dir():
+        for item in sorted(config.iterdir()):
+            if item.name in APL_SETTINGS and item.is_file():
+                item.unlink()
+                continue
+            dest = _free_name(app / APL_KEPT_CONFIG / item.name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            item.replace(dest)
+        config.rmdir()
+    if (apl / "logs").is_dir():
+        shutil.rmtree(apl / "logs")
+    if any(apl.iterdir()):
+        aside = _free_name(app / "apl.old")
+        apl.replace(aside)
+        log(f"Left files in apl/ that are not AffinityPluginLoader's own; the folder is kept as {aside.name}")
+    else:
+        apl.rmdir()
+    removed.append("apl/")
+    log("Removed AffinityPluginLoader, which this loader replaces: " + ", ".join(removed))
+    if kept:
+        log(f"Kept {len(kept)} plugin file(s) made for AffinityPluginLoader in "
+            f"{APL_KEPT_PLUGINS.as_posix()}: " + ", ".join(kept) + ". The Affinity on Linux "
+            "loader does not load them.")
 
 
 class LauncherCheck(Check):

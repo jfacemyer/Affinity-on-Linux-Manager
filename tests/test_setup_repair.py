@@ -113,6 +113,46 @@ def test_an_older_loader_is_updated_and_apl_retired(env):
     assert (env.app / "LICENSE-aol-loader.txt").exists()
 
 
+def test_plugins_added_for_apl_are_kept_and_winefix_goes(env):
+    apl = env.app / "apl"
+    (env.app / "AffinityPluginLoader.dll").write_bytes(b"MZ")
+    (apl / "plugins").mkdir(parents=True)
+    (apl / "plugins" / "WineFix.dll").write_bytes(b"winefix")
+    (apl / "plugins" / "WineDpi.dll").write_bytes(b"third party")
+    (apl / "plugins" / "deps").mkdir()
+    (apl / "plugins" / "deps" / "Helper.dll").write_bytes(b"dep")
+    (apl / "config").mkdir()
+    (apl / "config" / "apl.toml").write_text("a = 1\n")
+    (apl / "config" / "wine-dpi.toml").write_text("dpi = 144\n")
+    (apl / "logs").mkdir()
+    (apl / "logs" / "apl.latest.log").write_text("log")
+    (env.app / "d2d1.dll").write_bytes(b"winefix d2d1")
+    (env.app / "d2d1.dll.winefix-old").write_bytes(b"an earlier one")
+    checks.fix(env.ctx, ["loader"])
+    kept = env.app / "aol" / "apl-plugins"
+    assert (kept / "WineDpi.dll").read_bytes() == b"third party"
+    assert (kept / "deps" / "Helper.dll").read_bytes() == b"dep"
+    assert not (kept / "WineFix.dll").exists()
+    assert (env.app / "aol" / "apl-config" / "wine-dpi.toml").read_text() == "dpi = 144\n"
+    assert (env.app / "aol" / "config" / "aol.toml").read_text() == "a = 1\n"
+    assert not apl.exists() and not (env.app / "AffinityPluginLoader.dll").exists()
+    assert (env.app / "d2d1.dll.winefix-old").read_bytes() == b"an earlier one"
+    assert (env.app / "d2d1.dll.winefix-old.2").read_bytes() == b"winefix d2d1"
+    assert any("WineDpi.dll" in line and "apl-plugins" in line for line in env.log)
+    loader = next(c for c in checks.components() if c.key == "loader")
+    assert "1 plugin(s) made for AffinityPluginLoader kept" in loader.status(env.ctx).detail
+
+
+def test_unknown_files_in_apl_keep_the_folder_as_apl_old(env):
+    apl = env.app / "apl"
+    apl.mkdir()
+    (apl / "notes.txt").write_text("mine")
+    (env.app / "AffinityHook.exe").write_bytes(b"MZ")
+    checks.fix(env.ctx, ["loader"])
+    assert (env.app / "apl.old" / "notes.txt").read_text() == "mine"
+    assert not apl.exists()
+
+
 def test_placed_files_are_writable(env):
     (env.app / "aol-loader.dll").write_bytes(b"1.0.1")
     checks.fix(env.ctx, ["loader"])
