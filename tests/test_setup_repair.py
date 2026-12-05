@@ -554,3 +554,13 @@ def test_a_new_install_sizes_the_interface_from_the_desktop_scale(env):
     dpi = next(c for c in checks.components() if c.key == "dpi")
     assert dpi.status(env.ctx).detail == "interface at 150%"
     assert any("150%" in line for line in env.log)
+
+
+def test_an_odd_renderer_offers_no_button_and_update_all_passes_it(env):
+    reg = env.prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"renderer"="vulkan"', '"renderer"="gdi"'))
+    st = next(c for c in checks.components() if c.key == "renderer").status(env.ctx)
+    assert st.state is State.BROKEN and not st.action and "Configure" in st.detail
+    checks.fix(env.ctx, None)                                  # passes it, does not fail
+    with pytest.raises(checks.InstallError, match="Configure"):
+        checks.fix(env.ctx, ["renderer"])

@@ -505,7 +505,8 @@ class RendererCheck(Check):
             return Status(State.OK, "Vulkan")
         if value.lower() == "gl":
             return Status(State.OK, "OpenGL (chosen)")
-        return Status(State.BROKEN, f"renderer {value!r}, which Affinity's drawing cannot use")
+        return Status(State.BROKEN, f"renderer {value!r}, which Affinity's drawing cannot use; "
+                      "change it in Configure", action=False)
 
     def install(self, ctx: Context) -> None:
         """Only a missing setting is put in: "gl" is someone's choice, and a

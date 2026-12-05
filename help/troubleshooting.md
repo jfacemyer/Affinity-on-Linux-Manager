@@ -19,7 +19,8 @@ Run Start and check:
 - **Vulkan: Problem, lavapipe**. Vulkan is running in software, so your
   distribution's Vulkan driver for the GPU is missing. Install it (Mesa's
   Vulkan driver for Intel or AMD, or NVIDIA's driver), then check again.
-- **Wine renderer** not Vulkan: use **Install** on that row.
+- **Wine renderer** not set: use **Install** on that row. A renderer you
+  chose (OpenGL) is kept; to change it, use **Configure**.
 
 ## The Help window is empty
 
