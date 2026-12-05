@@ -108,3 +108,35 @@ def test_remove_is_offered_after_a_failure(flow, monkeypatch):
     flow.w.install_prefix("Managed", {}, set())
     flow.wait()
     assert ("remove",) in flow.calls and not any(c[0] == "default" for c in flow.calls)
+
+
+def test_the_choices_outlive_a_failure_and_update_all_carries_on_with_them(flow, monkeypatch, tmp_path):
+    from affinity_manager import registry
+    own = tmp_path / "Affinity-x64-3.2.3.exe"
+    runs = []
+
+    def install_new(ctx, skip, on_step):
+        runs.append((dict(ctx.options), set(skip)))
+        if len(runs) == 1:
+            raise flow.app.setup_engine.InstallError("the download stopped")
+        return []
+    monkeypatch.setattr(flow.app.setup_checks, "install_new", install_new)
+    flow.answers.append("Close")
+    flow.w.install_prefix("Managed", {"wine_build": "11.21-r6", "affinity_installer": own,
+                                      "desktop_scale": 1.5}, {"webview2"})
+    flow.wait("Install not finished")
+    # A later session: a fresh registry read from disk.
+    reg = registry.Registry(flow.w.reg.path)
+    options, skip = registry.install_pending(reg.by_name("Managed"))
+    assert options == {"wine_build": "11.21-r6", "affinity_installer": own, "desktop_scale": 1.5}
+    assert skip == {"webview2"}
+
+    # Update all on that prefix carries the install on, not a plain fix.
+    flow.w.reg = reg
+    flow.w.selected_entry = lambda: reg.by_name("Managed")
+    flow.w.fix_components = types.MethodType(flow.app.ManagerWindow.fix_components, flow.w)
+    flow.answers.append("Close")
+    flow.w.fix_components(None)
+    flow.wait("Affinity is installed")
+    assert runs[1][0]["affinity_installer"] == own and runs[1][1] == {"webview2"}
+    assert "install_pending" not in registry.Registry(flow.w.reg.path).by_name("Managed")

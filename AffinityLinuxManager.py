@@ -5243,6 +5243,9 @@ class ManagerWindow(QMainWindow):
         if entry is None:
             return
         path = Path(entry["path"]).expanduser()
+        # Kept on the entry until the install finishes: Update all, even in a
+        # later session, carries on with these choices (fix_components).
+        self.reg.set_install_pending(name, options, skip)
         notes: list[str] = []
         total = len([c for c in setup_checks.components() if c.key not in skip])
         self._install_progress = {"done": 0, "total": total}
@@ -5303,6 +5306,8 @@ class ManagerWindow(QMainWindow):
                 self._select_name(name)
                 self.delete_selected()
             return
+        with contextlib.suppress(KeyError):     # renamed or forgotten meanwhile
+            self.reg.set_install_pending(name, None)
         self._default_if_none(name)
         self._maybe_offer_carry()            # settings go in before Affinity first starts
         box = message_box(self, QMessageBox.Icon.Information, "Affinity is installed",
@@ -6128,13 +6133,20 @@ class ManagerWindow(QMainWindow):
                 f"{activity.summary()}\n\nClose Affinity in {name} (and end any "
                 "leftovers), then try again.")
             return
+        pending = registry.install_pending(entry)
+        if pending is not None and keys is None:
+            # A new prefix's install that stopped: Update all carries it on,
+            # with the choices it was started with and its last steps.
+            self.install_prefix(name, *pending)
+            return
         notes: list[str] = []
 
         asker = Asker(self)
+        chosen = pending[0] if pending is not None else {}
 
         def work(progress):
             ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
-                                       options={"base": registry.base_dir()})
+                                       options={"base": registry.base_dir(), **chosen})
             try:
                 return setup_checks.fix(ctx, keys)
             except setup_engine.InstallError as exc:

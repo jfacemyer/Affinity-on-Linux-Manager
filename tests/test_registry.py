@@ -469,3 +469,17 @@ def test_state_survives_a_corrupt_registry_via_the_backup(tmp_path):
     assert recovered.recovered_from_backup
     assert recovered.by_name("Working")["state"] == "working"
     assert recovered.recover()[0]["state"] == "incomplete"
+
+
+def test_install_choices_are_kept_as_plain_values_and_forgotten_on_request(tmp_path):
+    reg = registry.Registry(tmp_path / "prefixes.json")
+    reg.entries = [{"name": "A", "path": str(tmp_path / "A")}]
+    reg.save()
+    reg.set_install_pending("A", {"wine_build": "11.22-r3", "affinity_installer": tmp_path / "x.exe",
+                                  "catalog": object(), "fetch": print}, {"webview2"})
+    raw = json.loads((tmp_path / "prefixes.json").read_text())
+    assert raw["prefixes"][0]["install_pending"] == {
+        "options": {"wine_build": "11.22-r3", "affinity_installer": str(tmp_path / "x.exe")},
+        "skip": ["webview2"]}
+    reg.set_install_pending("A", None)
+    assert registry.install_pending(reg.by_name("A")) is None

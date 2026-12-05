@@ -133,6 +133,21 @@ def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+# The install choices worth keeping across sessions (set_install_pending).
+INSTALL_OPTIONS = ("wine_build", "affinity_installer", "desktop_scale")
+
+
+def install_pending(entry: dict) -> tuple[dict, set[str]] | None:
+    """(options, skip) of an install that has not finished, or None."""
+    pending = entry.get("install_pending")
+    if not isinstance(pending, dict):
+        return None
+    options = {k: v for k, v in (pending.get("options") or {}).items() if k in INSTALL_OPTIONS}
+    if isinstance(options.get("affinity_installer"), str):
+        options["affinity_installer"] = Path(options["affinity_installer"])
+    return options, {str(k) for k in pending.get("skip") or ()}
+
+
 class Registry:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else registry_path()
@@ -310,6 +325,24 @@ class Registry:
             entry["carry_from"] = str(source)
         else:
             entry.pop("carry_from", None)
+        self.save()
+        return entry
+
+    def set_install_pending(self, name: str, options: dict | None, skip=()) -> dict:
+        """Remember (or, with None, forget) the choices a new prefix's install
+        was started with: the Wine build, the user's own Affinity installer,
+        the desktop scale, and what to leave out. Kept until the install
+        finishes, so carrying on after a failure, even in a later session,
+        installs what was asked for rather than the defaults."""
+        entry = self.by_name(name)
+        if not entry:
+            raise KeyError(name)
+        if options is None:
+            entry.pop("install_pending", None)
+        else:
+            kept = {k: (str(v) if isinstance(v, Path) else v) for k, v in options.items()
+                    if k in INSTALL_OPTIONS and isinstance(v, (str, int, float, Path))}
+            entry["install_pending"] = {"options": kept, "skip": sorted(skip)}
         self.save()
         return entry
 
