@@ -245,3 +245,17 @@ def test_a_later_link_cannot_lead_an_earlier_one_out(env):
     with pytest.raises(store.StoreError, match="outside"):
         store.unpack(art, fetch=env.fetch, base=env.base)
     assert not list(env.base.rglob("evil"))
+
+
+def test_every_catalog_url_names_a_fixed_file():
+    """A pinned SHA-256 behind a moving URL fails every install the day the
+    file changes: no branch names in the shipped catalog."""
+    import json
+    import re
+    data = json.loads(catalog.CATALOG.read_text(encoding="utf-8"))
+    urls = [w["url"] for w in data["wine"]] + [p["url"] for p in data["pieces"].values()]
+    for url in urls:
+        m = re.search(r"/raw/([^/]+)/|raw\.githubusercontent\.com/[^/]+/[^/]+/([^/]+)/", url)
+        if m:
+            ref = m.group(1) or m.group(2)
+            assert ref not in ("main", "master", "staging", "HEAD", "experimental"), url

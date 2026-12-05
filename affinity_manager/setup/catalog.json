@@ -65,7 +65,7 @@
     "launcher": {
       "id": "cbc4728d",
       "version": "2026-12-03",
-      "url": "https://github.com/jfacemyer/Linux-Affinity-Manager/raw/main/AffinityHandler/affinity-on-linux.exe",
+      "url": "https://github.com/jfacemyer/Linux-Affinity-Manager/raw/1d202a5fc0dfbf14f04c87503b3c7fcfe7e1f51d/AffinityHandler/affinity-on-linux.exe",
       "sha256": "cbc4728d6673fcd278863eb6ccd292a236088d64ec510aa6929970f5d73ed120",
       "size": 24064,
       "files": {
