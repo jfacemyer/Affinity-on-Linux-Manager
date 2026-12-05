@@ -54,6 +54,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -94,6 +95,8 @@ from affinity_manager import (
     uistate,
     maintenance,
 )
+from affinity_manager.setup import affinity_setup
+from affinity_manager.setup import catalog as setup_catalog
 from affinity_manager.setup import checks as setup_checks
 from affinity_manager.setup import engine as setup_engine
 from affinity_manager.statepanel import StatePanel
@@ -1790,26 +1793,6 @@ class NewPrefixDialog(SizedDialog):
         self.path_note.hide()
         form.addRow("", self.path_note)
 
-        # Says Affinity, and says what it is not: the manager also chooses
-        # Wine builds, and "a specific build" alone read as one of those.
-        self.pin = QCheckBox("Install an older version of Affinity, from an "
-                             "installer you kept, instead of the current release")
-        self.pin.toggled.connect(self._pin_toggled)
-        form.addRow("", self.pin)
-
-        prow = QHBoxLayout()
-        self.installer_file = QLineEdit()
-        self.installer_file.setEnabled(False)
-        self.installer_file.setPlaceholderText("Affinity-x64-<version>.exe")
-        self.pick = QPushButton("Choose\u2026")
-        self.pick.setEnabled(False)
-        self.pick.clicked.connect(self._pick_installer)
-        prow.addWidget(self.installer_file, 1)
-        prow.addWidget(self.pick)
-        pholder = QWidget()
-        pholder.setLayout(prow)
-        form.addRow("Affinity installer", pholder)
-
         # Which Affinity this will actually be. "The current release" alone
         # does not say which one, and the download URL never changes.
         self.will_install = QLabel("Affinity: checking the current release…")
@@ -1817,11 +1800,56 @@ class NewPrefixDialog(SizedDialog):
         self.will_install.setTextFormat(Qt.TextFormat.RichText)
         form.addRow("Will install", self.will_install)
 
-        # Asked here, done later: settings can only go in once Setup has had
-        # Wine create the prefix (drive letters need its dosdevices), and
-        # before Affinity first runs there. So this is remembered, and the copy
-        # dialog opens with it chosen when this prefix's Setup finishes.
+        # Simple install asks only for a name. Options holds what is costly to
+        # change afterwards (step 5, A1); the rest is in the state panel.
+        self.more = QToolButton()
+        self.more.setText("Options")
+        self.more.setCheckable(True)
+        self.more.setArrowType(Qt.ArrowType.RightArrow)
+        self.more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.more.setToolTip("The Wine build, which Affinity to install, the Help window, "
+                             "and settings from another prefix.")
+        self.more.toggled.connect(self._more_toggled)
+        form.addRow("", self.more)
+
+        self.options_box = QWidget()
+        opts = QFormLayout(self.options_box)
+        opts.setContentsMargins(0, 0, 0, 0)
+        self.wine = QComboBox()
+        self.wine.setToolTip("The Wine build this prefix runs on. The recommended one is the "
+                             "one tested most; the previous one is there to go back to.")
+        try:
+            cat = setup_catalog.load()
+            builds = sorted(cat.wine, key=lambda w: (not w.recommended, w.id))
+        except (OSError, ValueError):
+            builds = []
+        for w in builds:
+            self.wine.addItem(f"Wine {w.id}" + (" (recommended)" if w.recommended else ""), w.id)
+        opts.addRow("Wine", self.wine)
+
+        self.installer = QComboBox()
+        self.installer.setToolTip("Affinity's download site only offers the current release; "
+                                  "an older Affinity needs an installer you kept.")
+        self.installer.addItem("The current release, downloaded", None)
+        for version, file in affinity_setup.kept():
+            self.installer.addItem(f"Affinity {version}, from the kept installer", str(file))
+        self.installer.addItem("An installer file of your own…", "pick")
+        self.installer.activated.connect(self._installer_chosen)
+        opts.addRow("Affinity", self.installer)
+
+        self.help_window = QCheckBox("Set up Affinity's Help window (WebView2, about 190 MB)")
+        self.help_window.setChecked(True)
+        self.help_window.setToolTip("Without it Affinity works, but its Help window stays empty. "
+                                    "It can be added later from the state panel.")
+        opts.addRow("Help", self.help_window)
+
+        # Asked here, done later: settings can only go in once Wine has made
+        # the prefix (drive letters need its dosdevices), and before Affinity
+        # first runs there. So this is remembered, and the copy dialog opens
+        # with it chosen when the install has finished.
         self.carry = QComboBox()
+        self.carry.setToolTip("Preferences, workspaces, shortcuts, recent files and drive "
+                              "letters from another prefix. You see what will be copied first.")
         self.carry.addItem("Start with Affinity's stock settings", None)
         for found in prefsseed.sources(_settings_source_dirs(reg)):
             self.carry.addItem(
@@ -1829,27 +1857,21 @@ class NewPrefixDialog(SizedDialog):
                     found.prefix.name, found.version,
                     time.strftime("%Y-%m-%d", time.localtime(found.modified))),
                 found.prefix)
-        form.addRow("Settings", self.carry)
-        self.carry_note = QLabel(
-            "Preferences, workspaces, shortcuts, recent files and drive letters. "
-            "They are copied when Configure has finished, before Affinity first "
-            "starts here; you see what will be copied before it is.")
-        self.carry_note.setWordWrap(True)
-        self.carry_note.setObjectName("descriptionLabel")
-        form.addRow("", self.carry_note)
         if self.carry.count() == 1:
             self.carry.setEnabled(False)
-            self.carry_note.setText("No other managed prefix has settings to copy yet.")
+            self.carry.setToolTip("No other managed prefix has settings to copy yet.")
+        opts.addRow("Settings", self.carry)
+        self.options_box.hide()
+        form.addRow("", self.options_box)
+
         self.current_release = None
         self.release_problem = ""
-        self.installer_file.textChanged.connect(lambda *_: self._show_version())
+        self.own_installer: str | None = None
 
         self.note = QLabel(
-            "This is Affinity's own installer (Affinity-x64-<version>.exe), "
-            "not Wine — the Wine build is chosen in Configure. Affinity's "
-            "download site only ever offers the current release, so to "
-            "install an older Affinity, point this at an installer you kept."
-        )
+            "Takes about ten minutes, most of it .NET. Affinity's own setup window "
+            "opens once along the way: click Install in it, then Close when it says "
+            "it is done.")
         self.note.setObjectName("descriptionLabel")
         self.note.setWordWrap(True)
 
@@ -1859,7 +1881,8 @@ class NewPrefixDialog(SizedDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         self.ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        self.ok.setText("Create and install")
+        self.ok.setText("Install")
+        self.ok.setToolTip("Make the prefix and install everything into it.")
         self.ok.setObjectName("okButton")
 
         layout = QVBoxLayout(self)
@@ -1876,8 +1899,44 @@ class NewPrefixDialog(SizedDialog):
         thread.start()
 
     def carry_from(self):
-        """The prefix whose settings to offer once Setup has finished, or None."""
+        """The prefix whose settings to offer once the install has finished."""
         return self.carry.currentData()
+
+    def install_options(self) -> tuple[dict, set[str]]:
+        """(Context options, components to leave out) for checks.install_new."""
+        options: dict = {}
+        if self.wine.count() and self.wine.currentIndex() > 0:
+            options["wine_build"] = self.wine.currentData()
+        chosen = self.chosen_installer()
+        if chosen:
+            options["affinity_installer"] = Path(chosen).expanduser()
+        return options, (set() if self.help_window.isChecked() else {"webview2"})
+
+    def chosen_installer(self) -> str | None:
+        data = self.installer.currentData()
+        return self.own_installer if data == "pick" else data
+
+    def _more_toggled(self, on):
+        self.more.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
+        self.options_box.setVisible(on)
+        layout = self.layout()
+        if self.isVisible() and layout is not None:
+            layout.activate()
+            self.resize(self.width(), max(self.height(), self.sizeHint().height()))
+
+    def _installer_chosen(self, _index):
+        if self.installer.currentData() == "pick":
+            chosen, _ = QFileDialog.getOpenFileName(
+                self, "Affinity installer",
+                uistate.start_dir("affinity-installer", Path.home()),
+                "Installers (*.exe);;All files (*)")
+            if chosen:
+                uistate.remember_dir("affinity-installer", chosen)
+                self.own_installer = chosen
+                self.installer.setItemText(self.installer.currentIndex(), chosen)
+            elif not self.own_installer:
+                self.installer.setCurrentIndex(0)
+        self._show_version()
 
     def _release_known(self, result, error):
         self.current_release = result
@@ -1885,30 +1944,23 @@ class NewPrefixDialog(SizedDialog):
         self._show_version()
 
     def _show_version(self):
-        if self.pin.isChecked():
-            chosen = self.installer_file.text().strip()
-            if not chosen:
-                self.will_install.setText("Choose the Affinity installer to use.")
-                return
+        chosen = self.chosen_installer()
+        if chosen:
             try:
                 kept = release.of_file(chosen)
             except release.Unknown as exc:
-                self.will_install.setText(
-                    f"<b>Unknown version</b> — {html.escape(str(exc))}.")
+                self.will_install.setText(f"<b>Unknown version</b> — {html.escape(str(exc))}.")
                 return
-            self.will_install.setText(
-                f"<b>{html.escape(str(kept))}</b>, from the installer you chose.")
+            self.will_install.setText(f"<b>{html.escape(str(kept))}</b>, from the installer chosen.")
             return
         r = self.current_release
         if r is not None:
             when = f", published {r.published}" if r.published else ""
-            self.will_install.setText(
-                f"<b>{html.escape(str(r))}</b> — the current release{when}, "
-                "downloaded in Configure.")
+            self.will_install.setText(f"<b>{html.escape(str(r))}</b> — the current release{when}.")
         elif self.release_problem:
             self.will_install.setText(
-                "The current release, downloaded in Configure. Which version "
-                f"that is could not be checked: {html.escape(self.release_problem)}.")
+                "The current release. Which version that is could not be checked: "
+                f"{html.escape(self.release_problem)}.")
         else:
             self.will_install.setText("Affinity: checking the current release…")
 
@@ -1961,26 +2013,10 @@ class NewPrefixDialog(SizedDialog):
             return f"That is {len(text)} characters; the limit is 64."
         return "This name is not usable."
 
-    def _pin_toggled(self, on):
-        self.installer_file.setEnabled(on)
-        self.pick.setEnabled(on)
-        self._show_version()
-
-    def _pick_installer(self):
-        chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            "Affinity installer",
-            uistate.start_dir("affinity-installer", Path.home()),
-            "Installers (*.exe);;All files (*)",
-        )
-        if chosen:
-            uistate.remember_dir("affinity-installer", chosen)
-            self.installer_file.setText(chosen)
-
     def _accept(self):
         name = self.name.text().strip()
         path = registry.path_for(name)
-        pinned = self.installer_file.text().strip() if self.pin.isChecked() else None
+        pinned = self.chosen_installer()
 
         if pinned and not Path(pinned).expanduser().is_file():
             QMessageBox.warning(self, "Installer not found", f"{pinned} does not exist.")
@@ -2015,7 +2051,7 @@ class NewPrefixDialog(SizedDialog):
                 )
 
         try:
-            self.result_entry = self.reg.add(name, path, installer_file=pinned)
+            self.result_entry = self.reg.add(name, path)
         except (registry.InvalidName, registry.DuplicateName, registry.PathInUse) as e:
             QMessageBox.warning(self, "Cannot add this prefix", str(e))
             return
@@ -2518,6 +2554,22 @@ class TaskThread(QThread):
         self.done.emit(result, "")
 
 
+def message_box(parent, icon, title, text) -> QMessageBox:
+    """A message box to add buttons to before exec()."""
+    box = QMessageBox(parent)
+    box.setIcon(icon)
+    box.setWindowTitle(title)
+    box.setText(text)
+    return box
+
+
+class StepSignal(QObject):
+    """Install steps reported from the worker thread: (key, title, "start" |
+    "done"), delivered on the UI thread."""
+
+    step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument]  -- the stubs mark arguments required
+
+
 class Asker(QObject):
     """A yes/no asked from a TaskThread and answered on the UI thread: the
     worker blocks until the user answers. Made on the UI thread; never call
@@ -2525,7 +2577,7 @@ class Asker(QObject):
 
     asked = pyqtSignal(str, str, object)
 
-    def __init__(self, parent):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.asked.connect(self._show, Qt.ConnectionType.BlockingQueuedConnection)
 
@@ -5103,6 +5155,9 @@ class ManagerWindow(QMainWindow):
     # ── actions ──────────────────────────────────────────────────────────────
 
     def new_prefix(self):
+        """New prefix: name it (and, under Options, choose the Wine build, the
+        Affinity installer, the Help window and a settings source), then the
+        manager installs everything into it with its own steps (step 5)."""
         dialog = NewPrefixDialog(self, self.reg)
         if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.result_entry:
             return
@@ -5111,22 +5166,83 @@ class ManagerWindow(QMainWindow):
         if carry is not None:
             self.reg.set_carry(entry["name"], carry)
             prefixlog.write(entry["name"], f"Settings copy chosen at creation: from {carry}")
+        options, skip = dialog.install_options()
         self.refresh()
-        # Settings are NOT copied here any more. This used to offer the copy
-        # before Setup, into a prefix Wine had never run in -- fine for the
-        # settings, and fatal for drive letters: Wine creates C: and Z: only
-        # when it creates dosdevices itself, so a W: put there first leaves a
-        # prefix with no C: drive. The copy is its own action now, after Setup
-        # and before Affinity is first launched.
-        self.show_setup(entry)
-        if carry is not None:
-            self.status.setText(
-                f"The settings from {Path(carry).name} will be offered when "
-                "Configure has finished.")
+        self._select_name(entry["name"])
+        self.install_prefix(entry["name"], options, skip)
+
+    def _select_name(self, name):
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if item is not None:
+                item.setSelected(item.data(0, Qt.ItemDataRole.UserRole) == name)
+
+    def install_prefix(self, name, options, skip):
+        """Run (or resume) a new prefix's install: every step in order, each
+        row of the state panel turning OK as it finishes. Stops at the first
+        failure and keeps the prefix; Retry carries on from there."""
+        entry = self.reg.by_name(name)
+        if entry is None:
+            return
+        path = Path(entry["path"]).expanduser()
+        notes: list[str] = []
+        asker, steps = Asker(), StepSignal()
+        self._install_signals = (asker, steps)      # alive while the worker uses them
+        steps.step.connect(lambda key, title, what: self._install_step(name, key, title, what))
+
+        def work(progress):
+            ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
+                                       options={"base": registry.base_dir(), **options})
+            try:
+                return setup_checks.install_new(
+                    ctx, skip=skip, on_step=lambda c, what: steps.step.emit(c.key, c.title, what))
+            except setup_engine.InstallError as exc:
+                raise RuntimeError(str(exc)) from exc
+
+        self._run_task(name, "Install", f"Installing into {name}", work,
+                       lambda done, error: self._installed(name, options, skip, notes, error))
+
+    def _install_step(self, name, key, title, what):
+        if what == "start":
+            self._show_step(0, f"Installing into {name}: {title}…")
+            if key == "affinity":
+                self.state_panel.set_banner(
+                    "Affinity's setup window is open: click Install in it, then Close "
+                    "when it says it is done.")
         else:
-            self.status.setText(
-                f"When Configure has finished, select {entry['name']} and use "
-                "'Copy settings…' before launching Affinity in it.")
+            self.state_panel.set_banner("")
+            self.state_panel.refresh()
+
+    def _installed(self, name, options, skip, notes, error):
+        self.state_panel.set_banner("")
+        prefixlog.write(name, "Install: " + ("; ".join(notes) or "nothing to do")
+                        + (f"; stopped: {error}" if error else "; finished"))
+        self.state_panel.refresh()
+        if error:
+            box = message_box(self, QMessageBox.Icon.Warning, "Install not finished",
+                              f"{error}\n\nThe prefix is kept. Retry carries on where it "
+                              "stopped; the steps already done are not done again.")
+            retry = box.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
+            remove = box.addButton("Remove this prefix…", QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.exec()
+            if box.clickedButton() is retry:
+                self.install_prefix(name, options, skip)
+            elif box.clickedButton() is remove:
+                self._select_name(name)
+                self.delete_selected()
+            return
+        self._default_if_none(name)
+        self._maybe_offer_carry()            # settings go in before Affinity first starts
+        box = message_box(self, QMessageBox.Icon.Information, "Affinity is installed",
+                          f"{name} is ready. Start and check starts Affinity there and "
+                          "reports what it really uses (GPU, Vulkan, the loader).")
+        start = box.addButton("Start and check", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is start:
+            self._select_name(name)
+            self.start_and_check()
 
     def setup_settled(self, name):
         self._default_if_none(name)

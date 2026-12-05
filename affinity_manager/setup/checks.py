@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -201,6 +202,12 @@ class WineCheck(Check):
         link = store.wine_link(ctx.prefix)
         rec = cat.recommended_wine()
         if link is None or not (link.resolve() / "bin" / "wine").is_file():
+            chosen = ctx.options.get("wine_build")       # the detailed install's choice
+            if isinstance(chosen, str):
+                build = cat.wine_by_id(chosen)
+                if build is None:
+                    raise InstallError(f"Wine {chosen} is not in this manager's list.")
+                return build
             return rec
         target = link.resolve()
         build_id = store.linked_build(ctx.prefix, _base(ctx))
@@ -791,15 +798,22 @@ def fixable(component: Check) -> bool:
     return type(component).install is not Check.install
 
 
-def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = True):
+StepListener = Callable[[Check, str], None]
+
+
+def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = True,
+        skip: Collection[str] = (), on_step: StepListener | None = None):
     """Install, repair or update the chosen components (all that can, if
     keys is None), in order, checking each again afterwards. Unlike
     engine.run, an OUTDATED component is updated: the user asked for it.
 
+    skip names components to leave out (the detailed install's WebView2
+    switch); on_step(component, "start" | "done") is told around each one.
+
     Returns [(component, before, after)]. Stops at the first failure with
     InstallError, after anything before it was done."""
     every = components()
-    wanted = [c for c in every if (keys is None or c.key in keys)]
+    wanted = [c for c in every if (keys is None or c.key in keys) and c.key not in skip]
     by_key = {c.key: c for c in every}
     done = []
     for comp in wanted:
@@ -813,10 +827,32 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
             if keys is None:
                 continue
             raise InstallError(f"Setting up {comp.title} from the manager is not built yet.")
+        if on_step:
+            on_step(comp, "start")
         comp.install(ctx)
         after = comp.status(ctx)
         done.append((comp, before, after))
+        if on_step:
+            on_step(comp, "done")
         if after.state.needs_install or (include_updates and after.state is State.OUTDATED):
             raise InstallError(f"{comp.title} still reports {after.state.value} after the change"
                                + (f": {after.detail}" if after.detail else ""))
+    return done
+
+
+def install_new(ctx: Context, *, skip: Collection[str] = (),
+                on_step: StepListener | None = None):
+    """A new prefix, from nothing to Affinity ready to start: every component
+    the manager can set up, in order. Updates are not part of it (a new
+    prefix gets the current pieces anyway). Run again after a failure, it
+    carries on where it stopped: each step checks itself first."""
+    try:
+        ctx.prefix.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise InstallError(f"Could not make the folder {ctx.prefix}: {exc}") from exc
+    done = fix(ctx, None, include_updates=False, skip=skip, on_step=on_step)
+    by_key = {c.key: c for c in components()}
+    st = by_key["affinity"].status(ctx)
+    if st.state is not State.OK:
+        raise InstallError(f"Affinity is not installed yet ({st.detail}).")
     return done

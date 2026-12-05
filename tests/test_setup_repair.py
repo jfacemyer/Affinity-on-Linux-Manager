@@ -424,3 +424,37 @@ def test_windows_11_is_written_as_winecfg_writes_it(env):
         assert values['"UBR"'] == '"UBR"=dword:0000024c'
     control = regfile.read_values(sysreg, checks.WIN11_CONTROL_KEY)
     assert control['"CSDVersion"'].rstrip("\n") == '"CSDVersion"=dword:00000000'
+
+
+def test_a_new_install_takes_the_chosen_wine_build(wine_env):
+    env = wine_env
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    env.ctx.options["wine_build"] = "11.22-r2"
+    steps = []
+    checks.install_new(env.ctx, on_step=lambda c, what: steps.append((c.key, what)))
+    assert (env.prefix / "Affinity-on-Linux-Wine").resolve() == (env.store_wine / "11.22-r2").resolve()
+    assert steps == [("wine", "start"), ("wine", "done")]
+
+
+def test_a_wine_build_not_listed_is_refused(wine_env):
+    (wine_env.prefix / "Affinity-on-Linux-Wine").unlink()
+    wine_env.ctx.options["wine_build"] = "9.0-r1"
+    with pytest.raises(InstallError, match="not in this manager's list"):
+        checks.install_new(wine_env.ctx)
+
+
+def test_a_new_install_leaves_out_what_was_switched_off(env):
+    user = env.prefix / "user.reg"
+    user.write_text(user.read_text().replace('"Version"="win7"', ''))
+    assert state(env, "webview2") is State.BROKEN
+    env.ctx.options["run"] = FakeWine()
+    assert checks.install_new(env.ctx, skip={"webview2"}) == []
+    assert state(env, "webview2") is State.BROKEN
+
+
+def test_a_new_install_without_affinity_is_not_finished(env):
+    (env.prefix / "drive_c/Program Files/Affinity/Affinity/Affinity.exe").unlink()
+    env.ctx.options["run"] = FakeWine()
+    env.ctx.options["affinity_installer"] = env.prefix / "missing-setup.exe"
+    with pytest.raises(InstallError):
+        checks.install_new(env.ctx)

@@ -96,6 +96,15 @@ class StatePanel(QFrame):
             head.addWidget(b)
         lay.addLayout(head)
 
+        self.banner = QLabel("")
+        self.banner.setObjectName("cautionText")
+        self.banner.setWordWrap(True)
+        bold = QFont(self.banner.font())
+        bold.setBold(True)
+        self.banner.setFont(bold)
+        self.banner.hide()
+        lay.addWidget(self.banner)
+
         self.summary = QLabel("")
         self.summary.setObjectName("descriptionLabel")
         self.summary.setWordWrap(True)
@@ -157,6 +166,12 @@ class StatePanel(QFrame):
             return
         self._results = results
         self._fill()
+
+    def set_banner(self, text: str) -> None:
+        """A line that must not be missed, such as Serif's setup window
+        waiting for a click; empty hides it."""
+        self.banner.setText(text)
+        self.banner.setVisible(bool(text))
 
     def last_start_check(self) -> str:
         """"Last started and checked 2026-12-04 18:02: all OK", from the newest

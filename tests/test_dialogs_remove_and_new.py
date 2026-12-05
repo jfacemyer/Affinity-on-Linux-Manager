@@ -139,14 +139,28 @@ def test_a_kept_installer_shows_its_own_version(new_dialog, tmp_path):
     from test_release import installer
     kept = tmp_path / "Affinity-x64-3.2.3.exe"
     kept.write_bytes(installer((3, 2, 3, 4646)))
-    new_dialog.pin.setChecked(True)
-    new_dialog.installer_file.setText(str(kept))
+    new_dialog.installer.insertItem(1, "Affinity 3.2.3, from the kept installer", str(kept))
+    new_dialog.installer.setCurrentIndex(1)
+    new_dialog._show_version()
     assert "Affinity 3.2.3.4646" in new_dialog.will_install.text()
+    options, skip = new_dialog.install_options()
+    assert options["affinity_installer"] == kept and skip == set()
 
 
-def test_it_is_clear_the_installer_is_affinity_not_wine(new_dialog):
-    assert "Affinity" in new_dialog.pin.text()
-    assert "not Wine" in new_dialog.note.text()
+def test_simple_install_asks_only_for_a_name(new_dialog):
+    assert new_dialog.options_box.isHidden()
+    assert new_dialog.install_options() == ({}, set())
+    assert "click Install" in new_dialog.note.text()
+
+
+def test_the_options_choose_wine_and_leave_out_the_help_window(new_dialog):
+    if new_dialog.wine.count() < 2:
+        pytest.skip("only one Wine build listed")
+    new_dialog.wine.setCurrentIndex(1)
+    new_dialog.help_window.setChecked(False)
+    options, skip = new_dialog.install_options()
+    assert options["wine_build"] == new_dialog.wine.itemData(1) and skip == {"webview2"}
+    assert "(recommended)" in new_dialog.wine.itemText(0)
 
 
 # ── Remove, several at once ──────────────────────────────────────────────────
