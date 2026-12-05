@@ -39,7 +39,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     options: dict[str, object] = {}
     if args.base:
-        options["base"] = args.base.expanduser()
+        options["base"] = args.base.expanduser().resolve()
     if args.installer:
         options["affinity_installer"] = args.installer.expanduser()
 

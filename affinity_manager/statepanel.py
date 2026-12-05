@@ -46,7 +46,7 @@ _running: set[QThread] = set()
 
 
 class CheckThread(QThread):
-    done = pyqtSignal(str, list)  # ty: ignore[missing-argument]  (the stub's quirk)
+    done = pyqtSignal(str, list)  # ty: ignore[missing-argument] (the stub's quirk)
 
     def __init__(self, prefix: Path):
         super().__init__()
@@ -61,8 +61,8 @@ class CheckThread(QThread):
 
 
 class StatePanel(QFrame):
-    fix_requested = pyqtSignal(object)  # ty: ignore[missing-argument]  -- a list of keys, or None for all
-    start_requested = pyqtSignal()  # ty: ignore[missing-argument]  -- the stubs mark arguments required
+    fix_requested = pyqtSignal(object)  # ty: ignore[missing-argument] -- a list of keys, or None for all
+    start_requested = pyqtSignal()  # ty: ignore[missing-argument] -- the stubs mark arguments required
 
     def __init__(self, parent=None):
         super().__init__(parent)

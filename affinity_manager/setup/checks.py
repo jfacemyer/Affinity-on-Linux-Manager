@@ -291,8 +291,11 @@ WINEBOOT_TIMEOUT = 600
 def wine_env(prefix: Path) -> dict[str, str]:
     env = dict(os.environ)
     env.update(WINEPREFIX=str(prefix), WINEDEBUG="-all",
-               # No host menu entries or file types from Wine's own menu builder.
-               WINEDLLOVERRIDES="winemenubuilder.exe=d")
+               # No host menu entries or file types from Wine's own menu builder,
+               # and no Mono or Gecko download dialog: on a system without
+               # wine-mono it waits, unseen, until wineboot's timeout. .NET 4.8
+               # replaces Mono anyway, as the old installer's overrides knew.
+               WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=;mshtml=")
     return env
 
 
@@ -631,12 +634,15 @@ class WebView2Check(Check):
                                    f"see {winerun.LOG_NAME} in the prefix folder.")
         regfile.set_values(ctx.prefix / "user.reg", WEBVIEW2_APPDEFAULTS,
                            {'"Version"': '"Version"="win7"'})
-        services = r"System\\CurrentControlSet\\Services"
+        ctx.log("WebView2 set to run as Windows 7")
+        # In system.reg the services are under ControlSet001: CurrentControlSet
+        # is only a link there (regedit follows it; a file edit cannot).
+        services = r"System\\ControlSet001\\Services"
         for name in ("edgeupdate", "edgeupdatem"):
             key = f"{services}\\\\{name}"
-            if regfile.read_values(ctx.prefix / "system.reg", key):
-                regfile.set_values(ctx.prefix / "system.reg", key, {'"Start"': '"Start"=dword:00000004'})
-        ctx.log("WebView2 set to run as Windows 7, Edge Update off")
+            if regfile.read_values(ctx.prefix / "system.reg", key) and regfile.set_values(
+                    ctx.prefix / "system.reg", key, {'"Start"': '"Start"=dword:00000004'}):
+                ctx.log(f"Edge Update's {name} service set not to start")
 
 
 def _overrides(prefix: Path) -> dict[str, str]:

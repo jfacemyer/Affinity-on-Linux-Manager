@@ -64,6 +64,8 @@ def temp_dir(prefix: Path) -> Path:
     for other in list(windows.iterdir()):
         if other.name.lower() != "temp" or other.name == "temp" or not other.is_dir():
             continue
+        if other.samefile(temp):        # a case-insensitive filesystem: one folder
+            continue
         for item in list(other.iterdir()):
             if not (temp / item.name).exists():
                 shutil.move(str(item), str(temp / item.name))

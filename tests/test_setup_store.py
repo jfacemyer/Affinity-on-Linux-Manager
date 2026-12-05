@@ -225,3 +225,23 @@ def test_the_marker_names_the_download(env):
     dest = store.unpack(art, fetch=env.fetch, base=env.base)
     marker = json.loads((dest / store.MARKER).read_text())
     assert marker["sha256"] == art.sha256 and marker["id"] == "11.22-r3"
+
+
+def test_a_later_link_cannot_lead_an_earlier_one_out(env):
+    """a -> b/.. passes while b does not exist; b -> . then makes a point
+    above the folder, and a/evil would land outside it."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:xz") as tar:
+        for name, target in (("w/a", "b/.."), ("w/b", ".")):
+            info = tarfile.TarInfo(name)
+            info.type, info.linkname = tarfile.SYMTYPE, target
+            tar.addfile(info)
+        info = tarfile.TarInfo("w/a/evil")
+        info.size = 1
+        tar.addfile(info, io.BytesIO(b"x"))
+    data = buf.getvalue()
+    art = artifact("wine", "chain", data, top="w")
+    env.served[art.url] = data
+    with pytest.raises(store.StoreError, match="outside"):
+        store.unpack(art, fetch=env.fetch, base=env.base)
+    assert not list(env.base.rglob("evil"))

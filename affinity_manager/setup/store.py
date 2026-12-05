@@ -158,6 +158,10 @@ def extract(archive: Path, dest: Path, top: str = "") -> None:
             if rel is None:
                 continue
             target = dest / rel
+            # A link made earlier in the archive could lead a later entry out
+            # of dest: check where this one really lands before writing it.
+            if not target.parent.resolve().is_relative_to(real):
+                raise StoreError(f"the archive leads outside its folder: {member.name}")
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             elif member.isfile():

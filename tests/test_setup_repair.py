@@ -447,6 +447,19 @@ def test_an_own_copy_of_a_listed_build_is_offered_for_sharing(wine_env, tmp_path
     assert comp.status(env.ctx).state is State.OK
 
 
+def test_edge_update_is_switched_off_where_wine_keeps_the_services(env):
+    reg = env.prefix / "system.reg"
+    reg.write_text(reg.read_text() + "\n[System\\\\ControlSet001\\\\Services\\\\edgeupdate] 1\n"
+                   '"Start"=dword:00000002\n"Type"=dword:00000010\n')
+    (env.prefix / "user.reg").write_text((env.prefix / "user.reg").read_text().replace('"Version"="win7"\n', ""))
+    env.ctx.options["run"] = FakeWine()
+    checks.fix(env.ctx, ["webview2"])
+    from affinity_manager import regfile
+    values = regfile.read_values(reg, r"System\\ControlSet001\\Services\\edgeupdate")
+    assert values['"Start"'].strip() == '"Start"=dword:00000004'
+    assert any("edgeupdate service" in line for line in env.log)
+
+
 def test_webview2_without_its_windows_7_setting_is_repaired_without_wine(env):
     reg = env.prefix / "user.reg"
     reg.write_text(reg.read_text().replace('"Version"="win7"\n', ""))

@@ -1136,7 +1136,7 @@ class CarrySettingsDialog(SizedDialog):
             elif clash:
                 notes.append("already %s here; left alone" % clash)
             box = QCheckBox("%s → %s%s" % (d.label, d.target,
-                            ("   (" + ", ".join(notes) + ")") if notes else ""))
+                            (" (" + ", ".join(notes) + ")") if notes else ""))
             box.setChecked(ready and clash is None)
             box.setEnabled(ready and clash is None)
             box.setProperty("letter", d)
@@ -2587,7 +2587,7 @@ class StepSignal(QObject):
     """Install steps reported from the worker thread: (key, title, "start" |
     "done"), delivered on the UI thread."""
 
-    step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument]  -- the stubs mark arguments required
+    step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
 
 
 class Asker(QObject):
