@@ -1,0 +1,34 @@
+"""Opening a web link or a folder in the user's own programs.
+
+xdg-open first, Qt's QDesktopServices only when there is no xdg-open. With a
+session bus, Qt hands links to the desktop portal, which registers the
+application by its desktop file name and refuses one with no installed menu
+entry; on Plasma (xdg-desktop-portal 1.22, 2026-12-05) the manager's link to
+GitHub Sponsors then opened nothing at all. xdg-open is what the desktop's own
+"open with the default program" runs, and it needs no menu entry.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from PyQt6.QtCore import QProcess, QUrl
+from PyQt6.QtGui import QDesktopServices
+
+
+def open_url(url: str | QUrl) -> bool:
+    """Open a link (or a file:// URL) with the desktop's default program.
+    True when something was started; whether it shows is up to the desktop."""
+    text = url.toString() if isinstance(url, QUrl) else str(url)
+    tool = shutil.which("xdg-open")
+    if tool:
+        started, _pid = QProcess.startDetached(tool, [text])
+        if started:
+            return True
+    return QDesktopServices.openUrl(url if isinstance(url, QUrl) else QUrl(text))
+
+
+def open_folder(path: str | Path) -> bool:
+    """Show a folder in the file manager."""
+    return open_url(QUrl.fromLocalFile(str(Path(path).expanduser())))

@@ -28,8 +28,8 @@ def test_the_window_names_the_projects(qapp):
 
 def test_its_button_opens_the_page(qapp, monkeypatch):
     opened = []
-    monkeypatch.setattr(app.QDesktopServices, "openUrl",
-                        lambda url: opened.append(url.toString()) or True)
+    monkeypatch.setattr(app.opener, "open_url",
+                        lambda url: opened.append(str(url)) or True)
     d = app.SponsorDialog()
     d.sponsor.click()
     assert opened == [app.SPONSOR_URL]
@@ -38,7 +38,7 @@ def test_its_button_opens_the_page(qapp, monkeypatch):
 
 def test_no_browser_shows_the_address(qapp, monkeypatch):
     told = []
-    monkeypatch.setattr(app.QDesktopServices, "openUrl", lambda url: False)
+    monkeypatch.setattr(app.opener, "open_url", lambda url: False)
     monkeypatch.setattr(app.QMessageBox, "information",
                         lambda parent, title, text: told.append(text))
     app.SponsorDialog().open_page()

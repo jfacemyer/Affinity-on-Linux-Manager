@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from PyQt6.QtCore import QTimer, QUrl
-from PyQt6.QtGui import QColor, QDesktopServices, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from . import ui
+from . import opener, ui
 
 HELP_DIR = Path(__file__).resolve().parent.parent / "help"
 PAGES = [
@@ -130,7 +130,7 @@ class HelpWindow(QDialog):
 
     def _follow(self, url: QUrl) -> None:
         if url.scheme() in ("http", "https", "mailto"):
-            QDesktopServices.openUrl(url)
+            opener.open_url(url)
             return
         name = Path(url.path()).name or self.current
         self.show_page(name, url.fragment())

@@ -79,3 +79,21 @@ def test_from_the_menu_it_asks_only_the_first_time(env, monkeypatch):
     assert selfentry.should_offer()
     selfentry.mark_offered()
     assert not selfentry.should_offer()
+
+
+def test_the_icon_comes_and_goes_with_the_entry(env, tmp_path):
+    icon = tmp_path / "data/icons/hicolor/scalable/apps/affinity-on-linux-manager.svg"
+    assert not icon.exists()
+    text = selfentry.write().read_text()
+    assert icon.read_bytes() == selfentry.ICON_SOURCE.read_bytes()
+    assert "Icon=affinity-on-linux-manager" in text.splitlines()
+    assert "StartupWMClass=Affinity on Linux Manager" in text.splitlines()
+    assert selfentry.remove()
+    assert not icon.exists()
+
+
+def test_the_desktop_identity_matches_the_entry():
+    """The task bar joins a window to its menu entry and icon by this name."""
+    assert selfentry.FILE_NAME == f"{selfentry.APP_ID}.desktop"
+    assert selfentry.ICON_SOURCE.is_file()
+    assert selfentry.ICON_SOURCE.stem == selfentry.APP_ID

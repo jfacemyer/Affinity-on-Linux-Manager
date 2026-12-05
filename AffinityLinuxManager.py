@@ -27,8 +27,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QDesktopServices, QKeySequence, QShortcut
+from PyQt6.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -77,6 +77,7 @@ from affinity_manager import (
     renaming,
     snapshots,
     startcheck,
+    opener,
     oplock,
     prefixlog,
     prefixstate,
@@ -334,7 +335,7 @@ class SponsorDialog(SizedDialog):
         layout.addLayout(row)
 
     def open_page(self):
-        if not QDesktopServices.openUrl(QUrl(SPONSOR_URL)):
+        if not opener.open_url(SPONSOR_URL):
             QMessageBox.information(
                 self, "Sponsor",
                 f"Couldn't open a browser. The sponsor page is:\n{SPONSOR_URL}")
@@ -2502,8 +2503,7 @@ class FindDialog(SizedDialog):
     def _open_selected(self):
         """Show the prefix in the file manager.
 
-        QDesktopServices rather than xdg-open: it is the same mechanism without
-        a subprocess, and it honours the desktop's own file manager."""
+        Through opener: xdg-open, the desktop's own file manager."""
         rows = self.tree.selectedItems()
         if not rows:
             return
@@ -2514,7 +2514,7 @@ class FindDialog(SizedDialog):
                                 f"{path} no longer exists.")
             self._search()
             return
-        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        if not opener.open_folder(path):
             QMessageBox.warning(
                 self, "Could not open it",
                 f"The desktop refused to open {path}. It is still there; open "
@@ -3182,7 +3182,7 @@ class BackupsDialog(SizedDialog):
     def _open(self):
         b = self.selected()
         if b:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(b.path)))
+            opener.open_folder(b.path)
 
     def _delete(self):
         b = self.selected()
@@ -3817,7 +3817,7 @@ class ManagerWindow(QMainWindow):
         box.addButton(QMessageBox.StandardButton.Close)
         box.exec()
         if page is not None and box.clickedButton() is page:
-            QDesktopServices.openUrl(QUrl(release.url))
+            opener.open_url(release.url)
 
     def _update_later(self):
         """Asked again at the next start."""
@@ -6173,8 +6173,14 @@ def main():
     # "python3", the interpreter's name, and the task bar matches that to any
     # menu entry claiming python3 -- Vorta's does -- and shows that program's
     # name and icon.
-    app.setApplicationName("Affinity Linux Manager")
-    app.setDesktopFileName("AffinityLinuxManager")
+    # The same name as the menu entry (selfentry.FILE_NAME), so the task bar
+    # finds its icon there; on X11 Qt also writes it into
+    # _KDE_NET_WM_DESKTOP_FILE and _GTK_APPLICATION_ID.
+    app.setApplicationName(selfentry.APP_NAME)
+    app.setDesktopFileName(selfentry.APP_ID)
+    # Carried by the window itself, for task bars that do not go through a
+    # menu entry: X11, and Wayland compositors with the toplevel-icon protocol.
+    app.setWindowIcon(QIcon(str(selfentry.ICON_SOURCE)))
     # Before any dialog: a question that pops up while the user is typing
     # elsewhere must not be answered by the next keystroke.
     keyguard.install(app)

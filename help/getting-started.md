@@ -15,10 +15,13 @@ it.
 5. When it finishes, press **Start and check** to start Affinity and see
    that it uses your GPU.
 
-**Options** in the New prefix window lets you choose the Wine build, an
-older Affinity from an installer you kept, whether to set up the Help
-window and the document's name in the menu bar, and settings to copy from
-another prefix. You can leave them alone.
+Under **Options** the New prefix window shows what the install will do,
+and lets you change it: the Wine build, an older Affinity from an installer
+you kept, whether to set up the Help window and the document's name in the
+menu bar, and whose settings to start with. Settings are copied from the
+Default prefix, or with no Default from the prefix you used Affinity in
+last; choose **Start with Affinity's stock settings** for a clean start.
+You can leave them all alone.
 
 ## Every day
 
