@@ -307,6 +307,20 @@ def add_menu_entry(prefix_name: str, path) -> Path:
                               comment=f"Affinity in the {prefix_name} prefix")
 
 
+def refresh_entries(prefix_name: str, path) -> list[str]:
+    """Rewrite the entries that launch this prefix, after something its
+    launch command carries changed (the renderer, the GPU): its own menu
+    entry if it has one, and the Default's if it is the Default."""
+    notes = []
+    if has_menu_entry(prefix_name):
+        add_menu_entry(prefix_name, path)
+        notes.append(f"Its menu entry ({menu_name(prefix_name)}) was rewritten to match.")
+    if current() == prefix_name:
+        apply(plan(prefix_name, path), definitions=list)
+        notes.append("The Default's menu entry was rewritten to match.")
+    return notes
+
+
 def remove_menu_entry(prefix_name: str) -> bool:
     command = commands.Command("Menu", MENU_LABEL, "", ["true"])
     return desktopentry.remove(prefix_name, command)

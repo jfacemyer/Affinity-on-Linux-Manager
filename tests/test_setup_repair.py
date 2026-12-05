@@ -658,10 +658,31 @@ def test_an_odd_renderer_offers_no_button_and_update_all_passes_it(env):
     reg = env.prefix / "user.reg"
     reg.write_text(reg.read_text().replace('"renderer"="vulkan"', '"renderer"="gdi"'))
     st = next(c for c in checks.components() if c.key == "renderer").status(env.ctx)
-    assert st.state is State.BROKEN and not st.action and "Configure" in st.detail
+    assert st.state is State.BROKEN and not st.action and "Change renderer" in st.detail
     checks.fix(env.ctx, None)                                  # passes it, does not fail
-    with pytest.raises(checks.InstallError, match="Configure"):
+    with pytest.raises(checks.InstallError, match="Change renderer"):
         checks.fix(env.ctx, ["renderer"])
+
+
+def _renderer():
+    return next(c for c in checks.components() if c.key == "renderer")
+
+
+def test_the_renderer_is_chosen_from_vulkan_or_opengl(env):
+    """Decision 13: Vulkan or OpenGL; GDI is not offered, and an odd value is
+    put right by choosing one."""
+    reg = env.prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"renderer"="vulkan"', '"renderer"="gdi"'))
+    st = _renderer().status(env.ctx)
+    assert [(c.label, c.checked) for c in _renderer().choices(st)] == [
+        ("Vulkan (recommended)", False), ("OpenGL", False)]
+    notes = checks.choose(env.ctx, "renderer", "renderer", "gl")
+    assert notes[0].startswith("Wine's renderer is now OpenGL.")
+    st = _renderer().status(env.ctx)
+    assert st.detail == "OpenGL (chosen)"
+    assert [c.label for c in _renderer().choices(st) if c.checked] == ["OpenGL"]
+    with pytest.raises(InstallError):
+        checks.choose(env.ctx, "renderer", "renderer", "gdi")
 
 
 def test_a_build_in_a_store_under_another_base_counts_as_shared(wine_env, tmp_path):

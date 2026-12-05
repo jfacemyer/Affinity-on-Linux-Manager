@@ -30,7 +30,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import affinityupdate, commands, liveness, probe, regfile, renderer
+from .. import affinityupdate, commands, gpus, liveness, probe, regfile, renderer
 from . import affinity_setup, store, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
@@ -673,24 +673,50 @@ class WindowsVersionCheck(Check):
 
 
 class RendererCheck(Check):
+    """Wine's renderer: Vulkan, which the manager sets, or OpenGL by choice
+    (decision 13). GDI and anything else is not offered: Affinity's drawing
+    cannot use it."""
+
+    CHOICES = (("vulkan", "Vulkan (recommended)"), ("gl", "OpenGL"))
+
     def status(self, ctx: Context) -> Status:
         value = renderer.renderer_setting(ctx.prefix)
+        values = {"value": (value or "").lower()}
         if value is None:
-            return Status(State.MISSING, "Wine's renderer is not set, so it draws with OpenGL")
+            return Status(State.MISSING, "Wine's renderer is not set, so it draws with OpenGL",
+                          values=values)
         if value.lower() == "vulkan":
-            return Status(State.OK, "Vulkan")
+            return Status(State.OK, "Vulkan", values=values)
         if value.lower() == "gl":
-            return Status(State.OK, "OpenGL (chosen)")
+            return Status(State.OK, "OpenGL (chosen)", values=values)
         return Status(State.BROKEN, f"renderer {value!r}, which Affinity's drawing cannot use; "
-                      "change it in Configure", action=False)
+                      "choose Vulkan or OpenGL with Change renderer", action=False, values=values)
+
+    def choices(self, status: Status) -> list[Choice]:
+        now = status.values.get("value")
+        return [Choice(label, "renderer", value, checked=now == value) for value, label in self.CHOICES]
+
+    def choices_label(self, status: Status) -> str:
+        return "Change renderer"
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        if key != "renderer" or payload not in dict(self.CHOICES):
+            return super().choose(ctx, key, payload)
+        require_quiet(ctx.prefix)
+        reg = ctx.prefix / "user.reg"
+        if not reg.is_file():
+            raise InstallError("The prefix has no user.reg yet; set up Wine first.")
+        regfile.set_values(reg, renderer.KEY, {f'"{renderer.VALUE}"': f'"{renderer.VALUE}"="{payload}"'})
+        name = dict(self.CHOICES)[str(payload)].split(" (")[0]
+        return [f"Wine's renderer is now {name}. It takes effect the next time Affinity starts."]
 
     def install(self, ctx: Context) -> None:
         """Only a missing setting is put in: "gl" is someone's choice, and a
-        value Affinity cannot use is for Configure to change, with the user."""
+        value Affinity cannot use is for Change renderer, with the user."""
         require_quiet(ctx.prefix)
         if renderer.renderer_setting(ctx.prefix) is not None:
             raise InstallError("The renderer is set to something unexpected; "
-                               "change it in Configure rather than here.")
+                               "choose one with Change renderer rather than here.")
         reg = ctx.prefix / "user.reg"
         if not reg.is_file():
             raise InstallError("The prefix has no user.reg yet; set up Wine first.")
@@ -1245,6 +1271,78 @@ class LauncherCheck(Check):
         ctx.log("Installed affinity-on-linux.exe")
 
 
+def _gpus(ctx: Context) -> list[gpus.Gpu]:
+    given = ctx.options.get("gpus")
+    if isinstance(given, list):
+        return given
+    return gpus.listing()
+
+
+class GpuCheck(Check):
+    """The GPU Affinity runs on (decision 13): the system default unless one
+    is chosen here. A hybrid laptop running Affinity on its integrated GPU
+    gets a suggestion (advice), never a switch."""
+
+    def status(self, ctx: Context) -> Status:
+        found = _gpus(ctx)
+        key = gpus.chosen(ctx.prefix)
+        values = {"gpus": found, "chosen": key}
+        if not found:
+            return Status(State.UNKNOWN, "the kernel lists no GPU", values=values)
+        first = gpus.default(found)
+        if key is not None:
+            picked = gpus.find(key, found)
+            if picked is None:
+                return Status(State.OK, f"the GPU chosen here ({key}) is not in this computer "
+                              f"now, so Affinity runs on the default, {first.name if first else '?'}",
+                              advice="Gone", values=values)
+            return Status(State.OK, f"{picked.name}, chosen here", values=values)
+        faster = gpus.suggestion(found)
+        if faster is not None and first is not None:
+            values["suggest"] = faster.key
+            return Status(State.OK, f"{first.name}, the system default; {faster.name} is "
+                          "probably faster", advice="Faster GPU", values=values)
+        more = f" (one of {len(found)})" if len(found) > 1 else ""
+        return Status(State.OK, f"{first.name if first else '?'}, the system default{more}",
+                      values=values)
+
+    def choices(self, status: Status) -> list[Choice]:
+        found: list[gpus.Gpu] = status.values.get("gpus") or []
+        key = status.values.get("chosen")
+        if len(found) < 2 and key is None:
+            return []
+        picked = gpus.find(key, found)
+        first = gpus.default(found)
+        out = []
+        suggest = status.values.get("suggest")
+        if suggest:
+            faster = gpus.find(suggest, found)
+            if faster is not None:
+                out.append(Choice(f"Use {faster.name}", "gpu", faster.key, primary=True,
+                                  tooltip="Run Affinity on this GPU from the next start"))
+        if key is not None and picked is None:
+            out.append(Choice("Use the system default", "gpu", None, primary=True))
+        out.append(Choice(f"System default ({first.name if first else '?'})", "gpu", None,
+                          checked=key is None))
+        out += [Choice(g.label, "gpu", g.key, checked=picked == g) for g in found]
+        return out
+
+    def choices_label(self, status: Status) -> str:
+        return "Change GPU"
+
+    def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
+        if key != "gpu":
+            return super().choose(ctx, key, payload)
+        if payload is None:
+            gpus.choose(ctx.prefix, None)
+            return ["Affinity runs on the system's default GPU from its next start."]
+        picked = gpus.find(str(payload), _gpus(ctx))
+        if picked is None:
+            raise InstallError(f"The GPU {payload} is not in this computer now.")
+        gpus.choose(ctx.prefix, picked)
+        return [f"Affinity runs on {picked.name} from its next start."]
+
+
 class OpenClCheck(Check):
     VENDORS = Path("/etc/OpenCL/vendors")
 
@@ -1262,7 +1360,10 @@ class OpenClCheck(Check):
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
         icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
         if not icds:
-            return Status(State.OK, "off: no OpenCL driver is installed on this system")
+            found = _gpus(ctx)
+            gpu = gpus.find(gpus.chosen(ctx.prefix), found) or gpus.default(found)
+            return Status(State.OK, "off: no OpenCL driver is installed on this system; "
+                          + gpus.opencl_advice(gpu))
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
 
 
@@ -1290,6 +1391,7 @@ def components() -> list[Check]:
                             requires=("wine",), group=W),
         RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.",
                       requires=("wine",), group=W),
+        GpuCheck("gpu", "GPU", "The graphics card Affinity runs on.", group=W),
         DpiCheck("dpi", "Interface size", "How large Affinity draws its interface.", group=W),
         WinMetadataCheck("winmetadata", "WinRT metadata",
                          "What lets a running Affinity receive documents and the Canva sign-in.",

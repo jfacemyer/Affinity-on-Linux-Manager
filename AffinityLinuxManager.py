@@ -5981,9 +5981,15 @@ class ManagerWindow(QMainWindow):
         def work(_progress):
             ctx = setup_engine.Context(prefix=path, options=options)
             try:
-                return setup_checks.choose(ctx, key, choice, payload)
+                notes = setup_checks.choose(ctx, key, choice, payload)
             except setup_engine.InstallError as exc:
                 raise RuntimeError(str(exc)) from exc
+            if key in ("renderer", "gpu"):      # carried by the launch command (decision 13)
+                try:
+                    notes += defaultentry.refresh_entries(name, path)
+                except (OSError, FileNotFoundError) as exc:
+                    notes.append(f"Its menu entries could not be rewritten: {exc}")
+            return notes
 
         def finished(lines, error):
             prefixlog.write(name, f"{title}: " + (f"failed: {error}" if error else " ".join(lines or [])))

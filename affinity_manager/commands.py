@@ -140,6 +140,8 @@ def launch_env(prefix, build: str, **kwargs) -> dict:
             value = f"{env[key]};{value}"
         env[key] = value
     env.update(user_env(prefix))
+    from . import gpus
+    env.update(gpus.launch_env(prefix))         # the GPU chosen for it, if any (decision 13)
     return env
 
 

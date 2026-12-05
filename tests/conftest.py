@@ -28,6 +28,24 @@ def no_document_definitions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_store_cache_or_network(tmp_path, monkeypatch):
+    """No test may reach the real base folder (its shared Wine store), the
+    real download cache, or the network. A test once ran Update all on a bare
+    prefix: it unpacked Wine into the real store from the cached download and
+    started winetricks. With these, such a test fails at its first download
+    instead."""
+    import urllib.request
+
+    from affinity_manager import registry
+    monkeypatch.setenv(registry.ENV_BASE_DIR, str(tmp_path / "base-dir"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+
+    def refuse(*_a, **_k):
+        raise OSError("a test tried to reach the network")
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+
+
+@pytest.fixture(autouse=True)
 def no_real_affinity_release_files(tmp_path, monkeypatch):
     """The daily release answer and the versions seen are the manager's own
     files; a panel refresh in a test reads and writes them. Never the real

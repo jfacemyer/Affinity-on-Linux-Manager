@@ -32,7 +32,13 @@ The Windows version Wine reports. Affinity is tested on Windows 11, and the mana
 
 ### Wine renderer
 
-How Wine draws: Vulkan (the default the manager sets) or OpenGL. Affinity's drawing needs one of these two.
+How Wine draws: Vulkan (the default the manager sets) or OpenGL. Affinity's drawing needs one of these two. **Change renderer** switches between them with Affinity closed; it takes effect at the next start, and the prefix's menu entries are rewritten to match. Try OpenGL only if Affinity draws badly on Vulkan with your driver.
+
+### GPU
+
+The graphics card Affinity runs on: the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
+
+On a laptop whose screen runs on the integrated GPU while a separate, faster one sits idle, the row says **Faster GPU** and offers it with one click. That is only a suggestion: the manager never switches GPUs by itself.
 
 ### Interface size
 
@@ -82,7 +88,7 @@ The program the menu entry runs. It opens documents from the file manager in the
 
 ### OpenCL
 
-GPU compute for some of Affinity's filters. On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch.
+GPU compute for some of Affinity's filters. On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch. The row shows on or off and why; when it is off because no OpenCL driver is installed, it names the driver for the GPU Affinity runs on (Intel's compute runtime, ROCm or Mesa's rusticl for AMD, NVIDIA's own).
 
 ## AppImage
 
