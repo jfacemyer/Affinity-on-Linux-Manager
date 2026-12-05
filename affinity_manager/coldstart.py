@@ -72,7 +72,7 @@ def look(reg=None, *, search=True) -> Situation:
     # a hand-edited file should not produce an offer to adopt what is held.
     installs = [i for i in installs if not i.get("managed_as")]
     # And it has to have Affinity in it. discover now reports every Wine
-    # prefix, which is right for "Find installations" -- the user went looking,
+    # prefix, which is right for "Find prefixes" -- the user went looking,
     # and an interrupted install is exactly what they need to see. It is wrong
     # here: this is an unasked-for modal on somebody's first run, and offering
     # to MOVE ~/.wine while calling it "an Affinity install" is both untrue and

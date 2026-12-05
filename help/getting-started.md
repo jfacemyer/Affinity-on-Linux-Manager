@@ -32,8 +32,8 @@ another prefix. You can leave them alone.
 
 - **Clone…** makes a second prefix to try a new Wine build or Affinity
   release in, so the one you work in stays as it is.
-- **Back up…** keeps a copy you never launch, to restore if something goes
-  wrong.
+- **Back up this prefix…** keeps a copy you never launch, to restore if
+  something goes wrong. **Backups…**, under it, restores one.
 
 Something not right? See [Troubleshooting](troubleshooting.md). What each
 part of a prefix is: [Components](components.md).

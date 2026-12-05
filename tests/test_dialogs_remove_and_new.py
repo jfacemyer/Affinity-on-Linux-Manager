@@ -39,7 +39,7 @@ def new_dialog(tmp_path, monkeypatch):
     d.reject()
 
 
-def test_new_prefix_starts_with_stock_settings_unless_asked(new_dialog):
+def test_with_nothing_to_copy_a_new_prefix_starts_with_stock_settings(new_dialog):
     assert new_dialog.carry_from() is None
     assert not new_dialog.carry.isEnabled()
 
@@ -59,9 +59,73 @@ def test_new_prefix_offers_the_settings_of_other_prefixes(tmp_path, monkeypatch)
     d = app.NewPrefixDialog(None, reg)
     try:
         assert d.carry.isEnabled() and d.carry.count() == 2
+        assert d.carry_from() == old                 # copied unless told otherwise
+        assert d.carry.currentText().endswith("(used most recently)")
+        d.carry.setCurrentIndex(0)
         assert d.carry_from() is None
-        d.carry.setCurrentIndex(1)
-        assert d.carry_from() == old
+    finally:
+        d.reject()
+
+
+def _prefix_with_settings(root, name, used=None):
+    prefix = root / name
+    base = prefix / "drive_c/users/someone/AppData/Roaming/Affinity/Affinity/3.0"
+    (base / "Settings").mkdir(parents=True)
+    (base / "Settings" / "preferences.dat").write_bytes(b"x")
+    if used is not None:
+        (base / "Log.txt").write_text("log")
+        os.utime(base / "Log.txt", (used, used))
+    return prefix
+
+
+@pytest.fixture
+def two_prefixes(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path / "meta")
+    monkeypatch.setattr(registry, "base_dir", lambda: tmp_path / "base")
+    monkeypatch.setattr(release, "current",
+                        lambda *a, **k: release.Release("3.3.0.4850", "2026-09-15"))
+    reg = registry.Registry(tmp_path / "prefixes.json")
+    work = _prefix_with_settings(tmp_path, "Work", used=1_700_000_000)
+    recent = _prefix_with_settings(tmp_path, "Recent", used=1_800_000_000)
+    reg.add("Work", str(work))
+    reg.add("Recent", str(recent))
+    return reg, work, recent
+
+
+def test_a_new_prefix_copies_the_defaults_settings(two_prefixes, monkeypatch):
+    from affinity_manager import defaultentry
+    reg, work, _recent = two_prefixes
+    monkeypatch.setattr(defaultentry, "current", lambda: "Work")
+    d = app.NewPrefixDialog(None, reg)
+    try:
+        assert d.carry_from() == work
+        assert d.carry.currentText().endswith("(the Default)")
+    finally:
+        d.reject()
+
+
+def test_without_a_default_it_copies_the_prefix_used_most_recently(two_prefixes, monkeypatch):
+    from affinity_manager import defaultentry
+    reg, _work, recent = two_prefixes
+    monkeypatch.setattr(defaultentry, "current", lambda: None)
+    d = app.NewPrefixDialog(None, reg)
+    try:
+        assert d.carry_from() == recent
+    finally:
+        d.reject()
+
+
+def test_a_default_with_no_settings_falls_back_to_the_most_recent(two_prefixes, monkeypatch, tmp_path):
+    from affinity_manager import defaultentry
+    reg, _work, recent = two_prefixes
+    empty = tmp_path / "Empty"
+    (empty / "drive_c").mkdir(parents=True)
+    reg.add("Empty", str(empty))
+    monkeypatch.setattr(defaultentry, "current", lambda: "Empty")
+    d = app.NewPrefixDialog(None, reg)
+    try:
+        assert d.carry_from() == recent
     finally:
         d.reject()
 
@@ -147,8 +211,8 @@ def test_a_kept_installer_shows_its_own_version(new_dialog, tmp_path):
     assert options["affinity_installer"] == kept and skip == set()
 
 
-def test_simple_install_asks_only_for_a_name(new_dialog):
-    assert new_dialog.options_box.isHidden()
+def test_the_options_are_always_shown_and_ask_nothing_by_default(new_dialog):
+    assert not new_dialog.options_box.isHidden()
     options, skip = new_dialog.install_options()
     assert set(options) == {"desktop_scale"} and skip == set()    # no choices, only the screen's scale
     assert options["desktop_scale"] > 0

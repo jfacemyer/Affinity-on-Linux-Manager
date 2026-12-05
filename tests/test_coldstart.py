@@ -784,3 +784,62 @@ def test_a_settings_folder_knows_which_prefix_it_is_in(tmp_path):
     loose = tmp_path / "backup-disk" / "Settings"
     loose.mkdir(parents=True)
     assert prefsseed.prefix_of(loose) is None
+
+
+def _ran(prefix, when, app="Affinity/3.0"):
+    log = prefix / "drive_c/users/someone/AppData/Roaming/Affinity" / app / "Log.txt"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("log")
+    os.utime(log, (when, when))
+
+
+def test_last_used_is_affinitys_own_log_and_never_is_none(tmp_path):
+    from affinity_manager import probe
+    prefix = make_prefix(tmp_path / "P")
+    assert probe.last_used(prefix) is None
+    _ran(prefix, 1_700_000_000, "Photo/2.0")
+    _ran(prefix, 1_800_000_000)
+    assert probe.last_used(prefix) == 1_800_000_000
+
+
+def test_the_search_lists_the_most_recently_used_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(discover, "search_roots", lambda: [tmp_path])
+    monkeypatch.setattr(discover, "remembered_paths", lambda: [])
+    monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path / "meta")
+    (tmp_path / "meta").mkdir()
+    old, new = make_prefix(tmp_path / "Old"), make_prefix(tmp_path / "New")
+    make_prefix(tmp_path / "Never")
+    _ran(old, 1_700_000_000)
+    _ran(new, 1_800_000_000)
+    found = discover.find_installations()
+    assert [Path(r["path"]).name for r in found][:2] == ["New", "Old"]
+    assert found[0]["last_used"] == 1_800_000_000
+    assert found[-1]["last_used"] is None
+
+
+def test_find_shows_last_used_as_a_date_or_never():
+    import importlib
+    app = importlib.import_module("AffinityLinuxManager")
+    assert app.FindDialog._when(None) == "never"
+    assert len(app.FindDialog._when(1_800_000_000)) == len("2027-01-15")
+    assert app.FindDialog.COLUMNS[app.FindDialog.SIZE] == "Size"
+    assert app.FindDialog.COLUMNS[app.FindDialog.LAST_USED] == "Last used"
+
+
+def test_sizes_are_reported_one_prefix_at_a_time_and_stop_between(tmp_path):
+    import importlib
+    app = importlib.import_module("AffinityLinuxManager")
+    a, b = tmp_path / "a", tmp_path / "b"
+    for p, n in ((a, 10), (b, 20)):
+        p.mkdir()
+        (p / "f").write_bytes(b"x" * n)
+    got = []
+    thread = app.SizesThread([str(a), str(b)])
+    thread.measured.connect(lambda path, size: got.append((path, size)))
+    thread.run()                                   # in this thread, synchronously
+    assert got == [(str(a), 10), (str(b), 20)]
+    stopped = app.SizesThread([str(a), str(b)])
+    stopped.stop()
+    stopped.measured.connect(lambda path, size: got.append("late"))
+    stopped.run()
+    assert "late" not in got

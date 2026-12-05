@@ -53,7 +53,6 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QRadioButton,
-    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -158,6 +157,33 @@ class ProbeThread(QThread):
                         "size": 0, "unreadable": str(exc)}
             rows.append((entry, info))
         self.done.emit(rows)
+
+
+class SizesThread(QThread):
+    """Prefix sizes, one at a time, each reported as soon as it is known.
+
+    stop() is honored between prefixes: one walk cannot be interrupted, but a
+    dialog that closes does not wait for the rest."""
+
+    measured = pyqtSignal(str, object)
+
+    def __init__(self, paths):
+        super().__init__()
+        self.paths = list(paths)
+        self._stopped = False
+
+    def stop(self, *_args):
+        self._stopped = True
+
+    def run(self):
+        for path in self.paths:
+            if self._stopped:
+                return
+            try:
+                size = probe.disk_usage(path)
+            except Exception:  # noqa: BLE001, S112 -- a thread's run: nothing may escape; the row keeps "…"
+                continue
+            self.measured.emit(path, size)
 
 
 class CloneThread(QThread):
@@ -824,7 +850,7 @@ class FirstRunDialog(SizedDialog):
               + (" to the one you pick" if several else " to it")
               + "; you can also do nothing now and decide later."
               + ("<br>The rest stay where they are and are offered again under "
-                 "<i>Find installations</i>." if several else ""))
+                 "<i>Find prefixes</i>." if several else ""))
         blurb.setWordWrap(True)
         layout.addWidget(blurb)
 
@@ -930,6 +956,26 @@ def _settings_source_dirs(reg):
     if default.is_dir() and reg.by_path(default) is None:
         dirs.append(str(default))
     return dirs
+
+
+def default_settings_source(reg, offered) -> tuple[int, str]:
+    """Which of the offered settings (prefsseed.sources, never empty) a new
+    prefix copies unless told otherwise, and why: the Default prefix's, or
+    with no Default, those of the prefix Affinity ran in most recently."""
+    def same(a, b) -> bool:
+        try:
+            return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
+        except OSError:
+            return False
+
+    entry = reg.by_name(defaultentry.current() or "")
+    if entry is not None:
+        for i, found in enumerate(offered):
+            if same(found.prefix, entry["path"]):
+                return i, "the Default"
+    used = [(probe.last_used(found.prefix) or 0, found.modified, -i)
+            for i, found in enumerate(offered)]
+    return -max(used)[2], "used most recently"
 
 
 class CarrySettingsDialog(SizedDialog):
@@ -1810,17 +1856,12 @@ class NewPrefixDialog(SizedDialog):
         self.will_install.setTextFormat(Qt.TextFormat.RichText)
         form.addRow("Will install", self.will_install)
 
-        # Simple install asks only for a name. Options holds what is costly to
-        # change afterwards (step 5, A1); the rest is in the state panel.
-        self.more = QToolButton()
-        self.more.setText("Options")
-        self.more.setCheckable(True)
-        self.more.setArrowType(Qt.ArrowType.RightArrow)
-        self.more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.more.setToolTip("The Wine build, which Affinity to install, the Help window, "
-                             "and settings from another prefix.")
-        self.more.toggled.connect(self._more_toggled)
-        form.addRow("", self.more)
+        # Options holds what is costly to change afterwards; the rest is in
+        # the state panel. Always shown: it hides nothing worth hiding, and it
+        # says what an install will do before Install is pressed.
+        options_heading = QLabel("Options")
+        options_heading.setObjectName("sectionTitle")
+        form.addRow(options_heading)
 
         self.options_box = QWidget()
         opts = QFormLayout(self.options_box)
@@ -1867,7 +1908,8 @@ class NewPrefixDialog(SizedDialog):
         self.carry.setToolTip("Preferences, workspaces, shortcuts, recent files and drive "
                               "letters from another prefix. You see what will be copied first.")
         self.carry.addItem("Start with Affinity's stock settings", None)
-        for found in prefsseed.sources(_settings_source_dirs(reg)):
+        offered = prefsseed.sources(_settings_source_dirs(reg))
+        for found in offered:
             self.carry.addItem(
                 "Copy from %s — %s, last changed %s" % (
                     found.prefix.name, found.version,
@@ -1876,9 +1918,12 @@ class NewPrefixDialog(SizedDialog):
         if self.carry.count() == 1:
             self.carry.setEnabled(False)
             self.carry.setToolTip("No other managed prefix has settings to copy yet.")
+        else:
+            index, why = default_settings_source(reg, offered)
+            self.carry.setItemText(index + 1, f"{self.carry.itemText(index + 1)} ({why})")
+            self.carry.setCurrentIndex(index + 1)
         opts.addRow("Settings", self.carry)
-        self.options_box.hide()
-        form.addRow("", self.options_box)
+        form.addRow(self.options_box)
 
         self.current_release = None
         self.release_problem = ""
@@ -1938,14 +1983,6 @@ class NewPrefixDialog(SizedDialog):
     def chosen_installer(self) -> str | None:
         data = self.installer.currentData()
         return self.own_installer if data == "pick" else data
-
-    def _more_toggled(self, on):
-        self.more.setArrowType(Qt.ArrowType.DownArrow if on else Qt.ArrowType.RightArrow)
-        self.options_box.setVisible(on)
-        layout = self.layout()
-        if self.isVisible() and layout is not None:
-            layout.activate()
-            self.resize(self.width(), max(self.height(), self.sizeHint().height()))
 
     def _installer_chosen(self, _index):
         if self.installer.currentData() == "pick":
@@ -2257,7 +2294,9 @@ class CommandsDialog(SizedDialog):
 
 
 class FindDialog(SizedDialog):
-    FIT_MIN_WIDTH = 940
+    FIT_MIN_WIDTH = 1100
+    COLUMNS = ("", "Name to use", "Affinity", "Wine", "Size", "Last used", "Path")
+    SIZE, LAST_USED = 4, 5
 
     """Wine prefixes on this machine, and what to do with them.
 
@@ -2276,13 +2315,13 @@ class FindDialog(SizedDialog):
         super().__init__(parent)
         self.reg = reg
         self.manager = parent
-        self.setWindowTitle("Find existing installations")
+        self.setWindowTitle("Find prefixes")
         self.setModal(True)
         ui.apply(self)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(5)
-        self.tree.setHeaderLabels(["", "Name to use", "Affinity", "Wine", "Path"])
+        self.tree.setColumnCount(len(self.COLUMNS))
+        self.tree.setHeaderLabels(list(self.COLUMNS))
         self.tree.setRootIsDecorated(False)
         self.tree.setColumnWidth(0, 34)
         self.tree.setColumnWidth(1, 220)
@@ -2315,10 +2354,15 @@ class FindDialog(SizedDialog):
         self.adopt_button.setEnabled(False)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
+        self.folder_button = QPushButton("Adopt a folder…")
+        self.folder_button.setToolTip(
+            "Manage a prefix the search did not find: choose its folder")
+        self.folder_button.clicked.connect(self._adopt_folder)
 
         row = QHBoxLayout()
         row.addWidget(self.move_box)
         row.addStretch(1)
+        row.addWidget(self.folder_button)
         row.addWidget(self.open_button)
         row.addWidget(self.adopt_button)
         row.addWidget(close)
@@ -2335,6 +2379,41 @@ class FindDialog(SizedDialog):
         # application had simply stopped, with the window that explains what
         # is happening still unbuilt.
         self.status.setText("Searching…")
+
+    @staticmethod
+    def _when(stamp) -> str:
+        return time.strftime("%Y-%m-%d", time.localtime(stamp)) if stamp else "never"
+
+    def _adopt_folder(self):
+        """For a prefix the search cannot see: a folder deeper than it looks,
+        a disk mounted somewhere unusual."""
+        if self.manager.adopt(parent=self):
+            self._search()
+
+    def _measure(self):
+        """Sizes after the list is on screen: a prefix is gigabytes across
+        tens of thousands of files, and measuring before showing anything
+        kept the dialog blank for as long as the slowest disk took."""
+        paths = [item["path"] for item in self.found]
+        if not paths:
+            return
+        previous = getattr(self, "_sizer", None)
+        if previous is not None:
+            previous.stop()
+        thread = self._sizer = SizesThread(paths)
+        thread.measured.connect(self._measured)
+        # Kept by the window, not the dialog: closing the dialog stops the
+        # thread at the next prefix, and Qt must not destroy it while it runs.
+        keep = self.manager.__dict__.setdefault("_size_threads", [])
+        keep[:] = [t for t in keep if t.isRunning()] + [thread]
+        self.finished.connect(thread.stop)
+        thread.start()
+
+    def _measured(self, path, size):
+        for i in range(self.tree.topLevelItemCount()):
+            row = self.tree.topLevelItem(i)
+            if row is not None and row.data(0, Qt.ItemDataRole.UserRole)["path"] == path:
+                row.setText(self.SIZE, probe.human_size(size))
 
     @staticmethod
     def _what_it_is(item) -> str:
@@ -2372,6 +2451,8 @@ class FindDialog(SizedDialog):
                     managed or item["suggested_name"],
                     self._what_it_is(item),
                     item["wine"] or "—",
+                    "…",
+                    self._when(item.get("last_used")),
                     item["path"],
                 ]
             )
@@ -2381,7 +2462,7 @@ class FindDialog(SizedDialog):
                 # of selection with it -- so "Open folder" went dead on exactly
                 # the prefixes somebody is most likely to want to look inside.
                 row.setFlags(row.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
-                row.setText(1, f"{managed}  (already managed)")
+                row.setText(1, f"{managed} (already managed)")
                 dim = QBrush(QColor("#8a8496"))
                 for column in range(self.tree.columnCount()):
                     row.setForeground(column, dim)
@@ -2399,6 +2480,7 @@ class FindDialog(SizedDialog):
             row.setData(0, Qt.ItemDataRole.UserRole, item)
             self.tree.addTopLevelItem(row)
         self.adopt_button.setEnabled(new > 0)
+        self._measure()
         note = ""
         if incomplete:
             note = (f" {incomplete} of them has no Affinity installed yet — an "
@@ -2529,6 +2611,7 @@ COPY_KINDS = (
 
 COPY_CAPTIONS = {
     "backup": "Frozen copy of everything, kept where you choose. For undoing an install.",
+    "backups": "Restore, verify or delete backups, including those of prefixes since deleted.",
     "clone": "A second prefix to launch and experiment in.",
     "snapshot": "Just the settings. Megabytes, not gigabytes.",
 }
@@ -3808,13 +3891,13 @@ class ManagerWindow(QMainWindow):
         if situation.state == coldstart.FRESH:
             # Also recorded. Nothing was found, and walking the machine again
             # on every start in case something appears is not a trade worth
-            # making -- "Find installations" is one click and is what somebody
+            # making -- "Find prefixes" is one click and is what somebody
             # who has just installed Affinity elsewhere would reach for.
             coldstart.mark_asked()
             self.status.setText(
                 "No Affinity installation found. 'New prefix' creates one under "
-                f"{situation.base}; 'Adopt existing' takes over one this search "
-                "did not reach.")
+                f"{situation.base}; 'Find prefixes' searches again, and its "
+                "'Adopt a folder' takes over one the search did not reach.")
             return
         if situation.state != coldstart.ADOPTABLE:
             return
@@ -3830,7 +3913,7 @@ class ManagerWindow(QMainWindow):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             self.status.setText(
                 f"{len(situation.installs)} installation(s) found and left alone. "
-                "'Find installations' offers them again.")
+                "'Find prefixes' offers them again.")
             return
         name = dialog.chosen_name()
         install = dialog.install
@@ -4208,11 +4291,8 @@ class ManagerWindow(QMainWindow):
             "New prefix", self.new_prefix,
             "Create a prefix under the base directory and install into it", primary=True)
         self.find_button = self._action(
-            "Find installations", self.find_installations,
+            "Find prefixes", self.find_installations,
             "Search this machine for Affinity installations already present")
-        self.adopt_button = self._action(
-            "Adopt existing", self.adopt,
-            "Manage an install already on disk, wherever it is")
         self.install_appimage_button = self._action(
             "Install from AppImage…", self.install_from_appimage,
             "A new prefix copied out of an Affinity AppImage: a finished install, "
@@ -4257,7 +4337,7 @@ class ManagerWindow(QMainWindow):
             "A second prefix you can launch and experiment in. Not a backup: "
             "using it changes it")
         self.backup_button = self._action(
-            "Back up…", self.backup_selected,
+            "Back up this prefix…", self.backup_selected,
             "A copy kept wherever you choose and never launched: the whole prefix "
             "and its desktop files, Affinity and your settings, or only your settings")
         self.backups_button = self._action(
@@ -4289,12 +4369,12 @@ class ManagerWindow(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.addWidget(self._button_card(
             "Prefixes", [self.new_button, self.install_appimage_button,
-                         self.find_button, self.adopt_button, self.backups_button]))
+                         self.find_button]))
         left_layout.addWidget(self._button_card(
             "Selected prefix",
-            [self.launch_button, self.appimage_button,
-             self.copy_settings_button, self.commands_button,
-             self.default_button, self.menu_button]))
+            [self.launch_button, self.menu_button, self.default_button,
+             self.protect_button, self.copy_settings_button,
+             self.commands_button, self.appimage_button]))
         # The three kinds of copy together, each with a line saying what it is
         # for. They all "copy a prefix", and choosing the wrong one is found out
         # at the worst moment. Above the maintenance card rather than below it:
@@ -4303,12 +4383,13 @@ class ManagerWindow(QMainWindow):
         left_layout.addWidget(self._captioned_card(
             "Copies of this prefix",
             [(self.backup_button, COPY_CAPTIONS["backup"]),
+             (self.backups_button, COPY_CAPTIONS["backups"]),
              (self.clone_button, COPY_CAPTIONS["clone"]),
              (self.snapshots_button, COPY_CAPTIONS["snapshot"])]))
         left_layout.addWidget(self._button_card(
             "Maintenance",
             [self.clean_button, self.fonts_button, self.rename_button,
-             self.protect_button, self.forget_button, self.delete_button]))
+             self.forget_button, self.delete_button]))
         left_layout.addWidget(self._button_card("View", [self.refresh_button, self.help_button]))
         left_layout.addStretch(1)
 
@@ -4458,7 +4539,7 @@ class ManagerWindow(QMainWindow):
     # which animates rather than sitting still, so "working" and "wedged" do
     # not look the same.
 
-    BUSY_BUTTONS = ("new_button", "find_button", "adopt_button", "launch_button",
+    BUSY_BUTTONS = ("new_button", "find_button", "launch_button",
                     "install_appimage_button", "appimage_button",
                     "commands_button", "clone_button",
                     "default_button", "menu_button",
@@ -4767,7 +4848,7 @@ class ManagerWindow(QMainWindow):
 
     def refresh(self):
         self.base_label.setText(
-            f"Base directory: {registry.base_dir()}   "
+            f"Base directory: {registry.base_dir()} "
             f"(metadata in {registry.MANAGER_SUBDIR}/)"
         )
         self.reg.load()
@@ -4784,7 +4865,7 @@ class ManagerWindow(QMainWindow):
         if not self.reg.entries:
             self.status.setText(
                 "Nothing managed yet. 'New prefix' creates one under the base "
-                "directory and installs into it; 'Adopt existing' takes over an "
+                "directory and installs into it; 'Find prefixes' takes over an "
                 "install you already have, wherever it is, such as ~/.AffinityLinux."
             )
             self._selection_changed()
@@ -5131,17 +5212,19 @@ class ManagerWindow(QMainWindow):
                 self._carry_open = False
             return
 
-    def adopt(self):
+    def adopt(self, parent=None) -> bool:
+        """Manage a folder chosen by hand. True when one was added."""
+        parent = parent or self
         chosen = QFileDialog.getExistingDirectory(
-            self, "Existing Affinity prefix",
+            parent, "Existing Affinity prefix",
             uistate.start_dir("adopt-prefix", Path.home())
         )
         if not chosen:
-            return
+            return False
         uistate.remember_dir("adopt-prefix", chosen)
         if not probe.is_prefix(chosen):
             reply = QMessageBox.question(
-                self,
+                parent,
                 "Not a Wine prefix",
                 f"{chosen} has no drive_c/dosdevices, so it does not look like a "
                 "Wine prefix.\n\nManage it anyway?",
@@ -5149,17 +5232,18 @@ class ManagerWindow(QMainWindow):
                 QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
-                return
+                return False
         suggested = Path(chosen).name.lstrip(".") or "Affinity"
-        name, ok = _ask_name(self, suggested)
+        name, ok = _ask_name(parent, suggested)
         if not ok:
-            return
+            return False
         try:
             self.reg.add(name, chosen)
         except (registry.InvalidName, registry.DuplicateName, registry.PathInUse) as e:
-            QMessageBox.warning(self, "Cannot adopt this prefix", str(e))
-            return
+            QMessageBox.warning(parent, "Cannot adopt this prefix", str(e))
+            return False
         self.refresh()
+        return True
 
     def launch_selected(self):
         entry = self.selected_entry()

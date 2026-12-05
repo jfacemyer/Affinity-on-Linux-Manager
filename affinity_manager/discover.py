@@ -99,7 +99,8 @@ def _scan(root: Path, depth: int, seen: set[str], out: list[Path]) -> None:
 
 
 def find_installations(extra_roots=None) -> list[dict]:
-    """Every Wine prefix found, described, newest-modified first.
+    """Every Wine prefix found, described: the most recently used first, then
+    the ones Affinity never ran in, newest-modified first.
 
     Already-managed prefixes are included and flagged rather than hidden: it is
     useful to see that a search turned up nothing new. So are prefixes with no
@@ -139,11 +140,12 @@ def find_installations(extra_roots=None) -> list[dict]:
                 "wine": info["wine"],
                 "running": info["running"],
                 "mtime": mtime,
+                "last_used": probe.last_used(path),
                 "suggested_name": suggest_name_for(path),
                 "appimage": (inst.kind if inst else None),
             }
         )
-    results.sort(key=lambda r: r["mtime"], reverse=True)
+    results.sort(key=lambda r: (r["last_used"] or 0, r["mtime"]), reverse=True)
     return results
 
 

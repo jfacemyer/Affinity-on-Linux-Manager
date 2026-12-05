@@ -195,6 +195,21 @@ def disk_usage(prefix) -> int:
     return total
 
 
+def last_used(prefix) -> float | None:
+    """When Affinity last ran in this prefix, as a timestamp, or None if it
+    never has. Affinity rewrites its Log.txt on every run (3.x and the 2.x
+    apps alike), so its date is the run, not a setting somebody changed:
+    user.reg also moves whenever the manager edits the registry."""
+    users = Path(prefix).expanduser() / "drive_c" / "users"
+    times = []
+    for log in users.glob("*/AppData/Roaming/Affinity/*/*/Log.txt"):
+        try:
+            times.append(log.stat().st_mtime)
+        except OSError:
+            continue
+    return max(times) if times else None
+
+
 def human_size(num: int) -> str:
     step = 1024.0
     for unit in ("B", "K", "M", "G", "T"):

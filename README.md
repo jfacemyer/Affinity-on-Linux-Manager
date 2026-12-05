@@ -62,9 +62,11 @@ the launcher. Each row of the state panel turns OK as its step finishes. An
 install that stops keeps the prefix, and **Retry** carries on from the step that
 failed. When it finishes, the new prefix becomes the Default if there is none.
 
-**Adopt existing** takes over prefixes already on the machine, such as an
-installer's `~/.AffinityLinux`, wherever they are. It can move them into the
-manager's folder and fix the launchers that named the old place.
+**Find prefixes** takes over prefixes already on the machine, such as an
+installer's `~/.AffinityLinux`, wherever they are, with each one's size and the
+day Affinity last ran in it. It can move them into the manager's folder and fix
+the launchers that named the old place. **Adopt a folder** in the same window
+takes over one the search did not reach.
 
 ### The Default
 
