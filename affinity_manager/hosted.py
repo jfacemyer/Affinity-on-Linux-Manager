@@ -65,7 +65,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import aol, oplock, prefixlog, prefixstate
+from . import aol, oplock, prefixlog, prefixstate, probe
 
 
 def never_escapes(method):
@@ -176,6 +176,13 @@ def hosted_class():
             # The constructor's minimum is half the screen. Right for a window,
             # wrong for a page: it would set the floor for the whole manager.
             self.setMinimumSize(0, 0)
+
+        def get_wine_dir(self):
+            """Whichever Wine link the prefix has. The installer knows only
+            ElementalWarriorWine; a prefix the manager made links
+            Affinity-on-Linux-Wine, and Configure found no Wine there."""
+            link = probe.wine_link(Path(self.directory).expanduser())
+            return link if link is not None else super().get_wine_dir()
 
         def manages_host_entries(self):
             """The manager keeps the Default entry and the per-prefix ones

@@ -531,19 +531,23 @@ class DpiCheck(Check):
         return Status(State.OK, f"interface at {round(dpi * 100 / 96)}%")
 
 
-def recommended_dpi(width_px: int, height_px: int, scale: float) -> int:
-    """LogPixels for a new install: the larger of a resolution rule and the
-    desktop's scale factor, on Wine's 12-dpi steps. The old installer's rule,
-    kept because it is what every existing install was given (a 4K screen at
-    150% gets 192, i.e. 200%)."""
-    if width_px >= 3840 or height_px >= 2160:
-        by_resolution = 192
-    elif width_px >= 2560 or height_px >= 1440:
-        by_resolution = 144
-    else:
-        by_resolution = 96
-    by_scale = max(96, min(480, round(96 * scale / 12) * 12))
-    return max(by_resolution, by_scale)
+def desktop_dpi(scale: float) -> int:
+    """LogPixels for a desktop scale (decision 14): 96 x the scale, on Wine's
+    12-dpi steps, 96 to 480. No resolution table: a 4K screen at 150% is
+    144 (150%), not the old installer's 192."""
+    return max(96, min(480, round(96 * scale / 12) * 12))
+
+
+# Wine reads the first (win32u/font.c); the second mirrors it.
+DPI_KEYS = (r"Control Panel\\Desktop", r"Software\\Wine\\Fonts")
+
+
+def set_interface_size(ctx: Context, dpi: int) -> None:
+    """Write LogPixels with Wine stopped, so the wineserver cannot write the
+    old value back over it."""
+    require_quiet(ctx.prefix)
+    for key in DPI_KEYS:
+        regfile.set_values(ctx.prefix / "user.reg", key, {'"LogPixels"': f'"LogPixels"=dword:{dpi:08x}'})
 
 
 def shadowing_winmds(folder: Path) -> list[str]:
@@ -969,4 +973,11 @@ def install_new(ctx: Context, *, skip: Collection[str] = (),
     st = by_key["affinity"].status(ctx)
     if st.state is not State.OK:
         raise InstallError(f"Affinity is not installed yet ({st.detail}).")
+    # The interface size follows the desktop's scale (the window passes its
+    # primary screen's), as the old installer's one-click setup did.
+    scale = ctx.options.get("desktop_scale")
+    if isinstance(scale, (int, float)) and scale > 0:
+        dpi = desktop_dpi(float(scale))
+        set_interface_size(ctx, dpi)
+        ctx.log(f"Interface size set to {round(dpi * 100 / 96)}%, to match the desktop's scale")
     return done

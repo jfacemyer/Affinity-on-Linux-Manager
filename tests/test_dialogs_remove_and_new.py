@@ -149,7 +149,9 @@ def test_a_kept_installer_shows_its_own_version(new_dialog, tmp_path):
 
 def test_simple_install_asks_only_for_a_name(new_dialog):
     assert new_dialog.options_box.isHidden()
-    assert new_dialog.install_options() == ({}, set())
+    options, skip = new_dialog.install_options()
+    assert set(options) == {"desktop_scale"} and skip == set()    # no choices, only the screen's scale
+    assert options["desktop_scale"] > 0
     assert "click Install" in new_dialog.note.text()
 
 

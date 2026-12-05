@@ -80,6 +80,9 @@ class FakeInstaller(QMainWindow):
     def _save_install_location(self, directory):
         raise AssertionError("the hosted installer must not persist this")
 
+    def get_wine_dir(self):
+        return Path(self.directory) / "ElementalWarriorWine"     # the installer's, hardcoded
+
 
 @pytest.fixture
 def hosting(qapp, tmp_path, monkeypatch):
@@ -550,3 +553,12 @@ def test_no_offer_when_the_prefix_is_the_default_already(hosting, qapp, monkeypa
 def test_the_offer_says_when_there_is_no_default():
     text = hosted.default_offer_text("Scratch", None)
     assert "No prefix is the Default yet" in text and '"Scratch"' in text
+
+
+def test_configure_finds_the_wine_link_of_a_prefix_the_manager_made(hosting, tmp_path):
+    page = page_for(hosting)
+    assert page.installer.get_wine_dir() == hosting.prefix / "ElementalWarriorWine"
+    build = tmp_path / "Store" / "wine" / "11.22-r3"
+    build.mkdir(parents=True)
+    (hosting.prefix / "Affinity-on-Linux-Wine").symlink_to(build)
+    assert page.installer.get_wine_dir() == hosting.prefix / "Affinity-on-Linux-Wine"

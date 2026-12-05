@@ -32,8 +32,9 @@ on the Core fonts row, or **Check fonts**.
 
 ## The interface is too small or too large
 
-The Interface size row shows the current size. It is set in **Configure**
-for now.
+The Interface size row shows the current size. A new install sets it from
+the desktop's scale, read from the main screen when you press Install. To
+change it afterwards, use **Configure** for now.
 
 ## Double-clicked documents do not open, or the Canva sign-in does not come back
 

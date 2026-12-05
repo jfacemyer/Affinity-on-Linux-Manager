@@ -1924,6 +1924,10 @@ class NewPrefixDialog(SizedDialog):
         chosen = self.chosen_installer()
         if chosen:
             options["affinity_installer"] = Path(chosen).expanduser()
+        # The primary screen's scale sets the interface size (decision 14).
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            options["desktop_scale"] = screen.devicePixelRatio() or 1.0
         return options, (set() if self.help_window.isChecked() else {"webview2"})
 
     def chosen_installer(self) -> str | None:

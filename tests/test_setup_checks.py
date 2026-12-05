@@ -249,12 +249,11 @@ def test_one_failing_check_does_not_hide_the_rest(prefix, monkeypatch):
     assert result["affinity"][0] is State.OK
 
 
-@pytest.mark.parametrize("w, h, scale, dpi", [
-    (3840, 2160, 1.5, 192), (2560, 1440, 1.0, 144), (1920, 1080, 1.0, 96),
-    (1920, 1080, 1.25, 120), (1366, 768, 2.0, 192),
+@pytest.mark.parametrize("scale, dpi", [
+    (1.0, 96), (1.25, 120), (1.5, 144), (1.75, 168), (2.0, 192), (0.8, 96), (6.0, 480), (1.1, 108),
 ])
-def test_recommended_dpi_matches_the_old_installer(w, h, scale, dpi):
-    assert checks.recommended_dpi(w, h, scale) == dpi
+def test_the_interface_size_is_96_times_the_desktop_scale(scale, dpi):
+    assert checks.desktop_dpi(scale) == dpi
 
 
 def test_wine_mono_and_wines_own_cpp_runtime_are_not_mistaken_for_microsofts(prefix):

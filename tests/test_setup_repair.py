@@ -542,3 +542,15 @@ def test_update_all_passes_a_row_it_cannot_fix_and_does_the_rest(wine_env, tmp_p
     done = checks.fix(env.ctx)
     assert [c.key for c, _, _ in done] == ["loader"]
     assert link.resolve() == own.resolve()
+
+
+def test_a_new_install_sizes_the_interface_from_the_desktop_scale(env):
+    from affinity_manager import regfile
+    env.ctx.options["desktop_scale"] = 1.5
+    checks.install_new(env.ctx)
+    reg = env.prefix / "user.reg"
+    for key in checks.DPI_KEYS:
+        assert regfile.read_values(reg, key)['"LogPixels"'].strip() == '"LogPixels"=dword:00000090'
+    dpi = next(c for c in checks.components() if c.key == "dpi")
+    assert dpi.status(env.ctx).detail == "interface at 150%"
+    assert any("150%" in line for line in env.log)
