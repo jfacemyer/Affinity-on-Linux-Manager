@@ -1301,8 +1301,14 @@ class RemovalDialog(SizedDialog):
                 group = None
             rows = []
             for item in plan.items:
-                key = (item.kind, str(item.path) if item.path else item.label,
-                       item.value)
+                # Only a file or a handler can be claimed twice. An item with
+                # neither -- the row in prefixes.json -- is this prefix's own:
+                # keyed by its label it matched the first prefix's, and the
+                # second prefix stayed listed after its folder was deleted.
+                if item.path is None and not item.value:
+                    key = (item.kind, plan.name, item.label)
+                else:
+                    key = (item.kind, str(item.path) if item.path else "", item.value)
                 if key in seen:
                     continue
                 seen.add(key)

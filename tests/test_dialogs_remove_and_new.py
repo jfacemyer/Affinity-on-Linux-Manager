@@ -275,6 +275,19 @@ def test_a_file_two_prefixes_claim_is_listed_once(quiet):
     assert len(rows) == 1
 
 
+def test_each_prefix_keeps_its_own_row_in_the_list(quiet):
+    """Two prefixes removed together both leave the list. The row in
+    prefixes.json has no path and the same label for every prefix, and was
+    taken for a shared file: the second prefix stayed listed."""
+    a, b = plan("a"), plan("b")
+    for p in (a, b):
+        p.items.append(removal.Item("registry", "The row in prefixes.json",
+                                    "Removes it from the list", None, 0))
+    d = app.RemovalDialog(None, [a, b])
+    chosen = dict((p.name, {i.kind for i in its}) for p, its in d.chosen_by_plan())
+    assert "registry" in chosen["a"] and "registry" in chosen["b"]
+
+
 def test_remove_needs_the_tick(quiet):
     d = app.RemovalDialog(None, [plan("a"), plan("b")])
     assert not d.ok.isEnabled()
