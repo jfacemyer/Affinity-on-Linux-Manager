@@ -2,10 +2,26 @@
   "schema": 1,
   "wine": [
     {
+      "id": "11.22-r4",
+      "version": "11.22",
+      "revision": 4,
+      "recommended": true,
+      "opencl": "works",
+      "url": "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/11.22-r4/ElementalWarrior-wine-11.22.tar.xz",
+      "sha256": "9fb2dd34af92243be35b55ff787ef08ebd28ab8e151da2ff1428e55924077c03",
+      "size": 111892108,
+      "top": "ElementalWarrior-wine-11.22",
+      "note": "Wine 11.22 with the full Affinity patch set",
+      "fingerprint": {
+        "lib/wine/x86_64-unix/ntdll.so": "7d972fa37ffef72edd7717aed4aaedce7dffe6fcef4a450a433f186ca12a5302",
+        "lib/wine/x86_64-unix/win32u.so": "f05f17bd33f6a4e8ff3e38d6643f87645ec654d4c24e0c2d2afbb07e93d150bb"
+      }
+    },
+    {
       "id": "11.22-r3",
       "version": "11.22",
       "revision": 3,
-      "recommended": true,
+      "recommended": false,
       "opencl": "works",
       "url": "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/11.22-r3/ElementalWarrior-wine-11.22.tar.xz",
       "sha256": "b7fdbcb00e90e420a6f725ef5e60da0d1d829f2d747dfc2431789960a102082f",
