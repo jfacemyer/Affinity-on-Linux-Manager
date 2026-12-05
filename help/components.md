@@ -62,7 +62,7 @@ The Affinity on Linux loader applies fixes to Affinity's own code as it starts. 
 
 ### Document title
 
-The Affinity Document Title plugin. Affinity names its window only "Affinity", so the active document's name shows only on its tab; this shows it in the menu bar as well, between the menus and the window buttons. It is optional: a new prefix gets it unless you leave it out under Options, and the panel's Install button adds it later. Turn it off in Affinity's Preferences. Up to version 1.0.2 the loader's own fixes showed the title, so on a prefix where they did, the manager installs it with the loader update to keep it.
+The Affinity Document Title plugin. Affinity names its window only "Affinity", so the active document's name shows only on its tab; this shows it in the menu bar as well, between the menus and the window buttons. It is optional: a new prefix gets it unless you leave it out under Options, and the panel's Install button adds it later. If it cannot be downloaded during an install, the install carries on without it. Turn it off in Affinity's Preferences. Up to version 1.0.2 the loader's own fixes showed the title, so on a prefix where they did, the manager installs it with the loader update to keep it.
 
 ### Launcher
 

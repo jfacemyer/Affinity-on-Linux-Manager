@@ -997,7 +997,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     keys is None), in order, checking each again afterwards. Unlike
     engine.run, an OUTDATED component is updated: the user asked for it.
     An optional one that is not installed (OFF) is installed when named in
-    keys, or with include_optional; Update all leaves it out.
+    keys, or with include_optional; Update all leaves it out. With
+    include_optional, an optional one that fails is logged and skipped.
 
     skip names components to leave out (the detailed install's WebView2
     switch); on_step(component, "start" | "done") is told around each one.
@@ -1026,11 +1027,28 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
             raise InstallError(f"Setting up {comp.title} from the manager is not built yet.")
         if on_step:
             on_step(comp, "start")
-        comp.install(ctx)
+        # An optional piece that fails on the way through an install is said
+        # in the log and left out; the install carries on. Asked for by
+        # name (its own Install button), it fails like anything else.
+        optional = before.state is State.OFF and keys is None
+        try:
+            comp.install(ctx)
+        except InstallError as exc:
+            if not optional:
+                raise
+            ctx.log(f"{comp.title} was not installed: {exc}. It is optional: the install carries "
+                    "on without it, and its Install button adds it later.")
+            if on_step:
+                on_step(comp, "done")
+            continue
         after = comp.status(ctx)
         done.append((comp, before, after))
         if on_step:
             on_step(comp, "done")
+        if optional and after.state is State.OFF:
+            ctx.log(f"{comp.title} still reports that it is not installed. It is optional: the "
+                    "install carries on without it.")
+            continue
         if (after.state.needs_install or after.state is State.OFF
                 or (include_updates and after.state is State.OUTDATED)):
             raise InstallError(f"{comp.title} still reports {after.state.value} after the change"

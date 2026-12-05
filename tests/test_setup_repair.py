@@ -172,6 +172,26 @@ def test_the_optional_title_is_left_out_of_update_all_but_installs_when_asked(en
     assert (env.app / "aol/plugins/LICENSE-aol-document-title.txt").exists()
 
 
+def test_a_title_that_cannot_be_downloaded_does_not_stop_a_new_install(env):
+    title = env.app / "aol/plugins/aol-document-title.dll"
+    title.unlink()
+    (env.app / "affinity-on-linux.exe").unlink()        # the step after it must still run
+    fetch = env.ctx.options["fetch"]
+
+    def failing(url, dest, progress, total):
+        if "title" in url:
+            raise OSError("404 Not Found")
+        fetch(url, dest, progress, total)
+
+    env.ctx.options["fetch"] = failing
+    checks.install_new(env.ctx)
+    assert not title.exists() and (env.app / "affinity-on-linux.exe").exists()
+    assert state(env, "document-title") is State.OFF
+    assert any("Document title was not installed" in line and "optional" in line for line in env.log)
+    with pytest.raises(InstallError):
+        checks.fix(env.ctx, ["document-title"])     # asked for by name, it fails as usual
+
+
 def test_a_new_prefix_gets_the_title_unless_it_is_left_out(env):
     title = env.app / "aol/plugins/aol-document-title.dll"
     title.unlink()
