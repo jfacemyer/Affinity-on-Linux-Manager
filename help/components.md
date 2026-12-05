@@ -1,0 +1,69 @@
+# Components
+
+Every row of the state panel, in the order it is installed.
+
+## Wine and Windows
+
+### Wine
+
+The Wine build this prefix runs on. Builds live once in the manager's shared store, and each prefix links to one, so three prefixes on the same build hold one copy. A newer revision of the same Wine is an in-place **Update**. A different Wine version is a Clone, so the prefix you work in stays as it is to go back to.
+
+### .NET Framework 4.8
+
+Affinity 3 is a .NET Framework 4.8 application. The manager installs Microsoft's own .NET with winetricks; Wine's built-in Mono does not count. It is the longest step, about five minutes.
+
+### Visual C++ runtime
+
+Microsoft's Visual C++ runtime, used by Affinity's native code.
+
+### MSXML
+
+Microsoft's XML libraries (MSXML 3 and 6), which Affinity installs have always included.
+
+### Core fonts
+
+Tahoma, Arial and the other fonts Affinity's interface uses. Without them, or without their registrations, bold text falls back to narrow fonts.
+
+### Windows version
+
+The Windows version Wine reports. Affinity is tested on Windows 11, and the manager writes Windows 11 into the prefix. Installing .NET leaves the prefix on Windows 7; the manager puts Windows 11 back.
+
+### Wine renderer
+
+How Wine draws: Vulkan (the default the manager sets) or OpenGL. Affinity's drawing needs one of these two.
+
+### Interface size
+
+How large Affinity draws its interface, as Windows DPI (96 is 100%). Shown here; changed in Configure for now.
+
+### WinRT metadata
+
+Windows Runtime descriptions that let a running Affinity receive a double-clicked document and the Canva sign-in.
+
+## Affinity
+
+### Affinity
+
+Affinity itself. Installing it opens Serif's own setup window once: click **Install**, then **Close**. If that window crashes before installing anything, the manager can install the package inside it directly, after asking.
+
+### WebView2
+
+Microsoft's WebView2 draws Affinity's Help window. Affinity works without it, but Help stays empty.
+
+## Affinity on Linux add-ons
+
+### vkd3d-proton
+
+vkd3d-proton runs Affinity's Direct3D 12 drawing on Vulkan, on your GPU. Its files sit next to Affinity.exe; Repair puts them back, for example after an Affinity update.
+
+### Affinity on Linux loader
+
+The Affinity on Linux loader applies fixes to Affinity's own code as it starts. Nothing in Affinity's files is changed.
+
+### Launcher
+
+The program the menu entry runs. It opens documents from the file manager in the running Affinity and completes the Canva sign-in.
+
+### OpenCL
+
+GPU compute for some of Affinity's filters. On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch.

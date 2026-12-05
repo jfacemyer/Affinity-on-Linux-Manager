@@ -1,0 +1,38 @@
+# Getting started
+
+The manager keeps your Affinity installs. Each one lives in its own Wine
+*prefix*: a folder holding a complete Windows environment with Affinity in
+it.
+
+## Install Affinity
+
+1. Press **New prefix**.
+2. Keep the suggested name or type your own, then press **Install**.
+3. Wait about ten minutes; most of it is .NET. The state panel shows each
+   step turning OK.
+4. Affinity's own setup window opens once. Click **Install** in it, then
+   **Close** when it says it is done.
+5. When it finishes, press **Start and check** to start Affinity and see
+   that it uses your GPU.
+
+**Options** in the New prefix window lets you choose the Wine build, an
+older Affinity from an installer you kept, whether to set up the Help
+window, and settings to copy from another prefix. You can leave them alone.
+
+## Every day
+
+- **Launch** starts Affinity in the selected prefix.
+- **Make Default** decides which prefix the menu's Affinity entry, a
+  double-clicked document and the Canva sign-in use.
+- The **state panel** under the list shows what is in the selected prefix
+  and what needs doing. See [The state panel](state-panel.md).
+
+## Before trying something new
+
+- **Clone…** makes a second prefix to try a new Wine build or Affinity
+  release in, so the one you work in stays as it is.
+- **Back up…** keeps a copy you never launch, to restore if something goes
+  wrong.
+
+Something not right? See [Troubleshooting](troubleshooting.md). What each
+part of a prefix is: [Components](components.md).

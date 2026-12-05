@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from . import ui
+from . import helpwindow, ui
 from .setup import checks
 from .setup.engine import Context, State, survey
 
@@ -125,6 +125,7 @@ class StatePanel(QFrame):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setStretchLastSection(False)
+        self.tree.itemDoubleClicked.connect(self._more_about)
         lay.addWidget(self.tree, 1)
         self.hide()
 
@@ -166,6 +167,11 @@ class StatePanel(QFrame):
             return
         self._results = results
         self._fill()
+
+    def _more_about(self, item, _column) -> None:
+        title = item.data(1, Qt.ItemDataRole.UserRole)
+        if title:
+            helpwindow.show(self.window(), "components.md", helpwindow.slug(title))
 
     def set_banner(self, text: str) -> None:
         """A line that must not be missed, such as Serif's setup window
@@ -219,10 +225,11 @@ class StatePanel(QFrame):
                 glyph, word = WORDS[st.state]
                 detail = st.detail + (f"  →  {st.available}" if st.available else "")
                 item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, ""])
+                item.setData(1, Qt.ItemDataRole.UserRole, comp.title)
                 color = QColor(c[COLOR_KEYS[st.state]])
                 item.setForeground(0, color)
                 item.setFont(0, bold)
-                tip = comp.summary
+                tip = comp.summary + "\nDouble-click for more."
                 item.setToolTip(1, tip)
                 item.setToolTip(2, detail)
                 self.tree.addTopLevelItem(item)

@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QDesktopServices
+from PyQt6.QtGui import QBrush, QColor, QDesktopServices, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -71,6 +71,7 @@ from affinity_manager import (
     commands as commands_mod,
     defaultentry,
     desktopentry,
+    helpwindow,
     discover,
     hosted,
     installer,
@@ -862,13 +863,16 @@ class FirstRunDialog(SizedDialog):
 
         row = QHBoxLayout()
         later = QPushButton("Decide later")
+        later.setToolTip("Leave the install as it is and ask again next time.")
         later.clicked.connect(self.reject)
         row.addWidget(later)
         row.addStretch(1)
         in_place = QPushButton("Manage in place")
+        in_place.setToolTip("Manage the install where it is now. Nothing is moved.")
         in_place.clicked.connect(lambda: self._choose(self.IN_PLACE))
         row.addWidget(in_place)
         move = QPushButton("Move, then manage")
+        move.setToolTip("Move the install into the base directory, then manage it there.")
         move.clicked.connect(lambda: self._choose(self.MOVE))
         row.addWidget(move)
         layout.addLayout(row)
@@ -1415,12 +1419,17 @@ class SnapshotsDialog(SizedDialog):
 
         row = QHBoxLayout()
         take = QPushButton("Take a snapshot…")
+        take.setToolTip(
+            "Save this prefix's preferences, shortcuts and recent files as they are now.")
         take.clicked.connect(self._take)
         row.addWidget(take)
         row.addStretch(1)
         self.restore_button = QPushButton("Restore…")
+        self.restore_button.setToolTip(
+            "Put the selected snapshot's settings back, into this prefix or another.")
         self.restore_button.clicked.connect(self._restore)
         self.delete_button = QPushButton("Delete")
+        self.delete_button.setToolTip("Delete the selected snapshot. The prefix is not touched.")
         self.delete_button.clicked.connect(self._delete)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
@@ -1730,6 +1739,7 @@ class CollisionDialog(SizedDialog):
         rename_old.clicked.connect(lambda: self._pick(self.RENAME_OLD))
 
         rename_new = QPushButton("Choose a different name")
+        rename_new.setToolTip("Go back and give the new prefix another name.")
         rename_new.setObjectName("okButton")
         rename_new.clicked.connect(lambda: self._pick(self.RENAME_NEW))
 
@@ -2090,13 +2100,17 @@ class CommandsDialog(SizedDialog):
         self.command_line.setReadOnly(True)
 
         self.copy_button = QPushButton("Copy")
+        self.copy_button.setToolTip("Copy the command line, to run it in a terminal.")
         self.copy_button.clicked.connect(self.copy_selected)
         self.run_button = QPushButton("Run")
+        self.run_button.setToolTip("Run the selected command now.")
         self.run_button.setObjectName("okButton")
         self.run_button.clicked.connect(self.run_selected)
         self.menu_button = QPushButton("Add to menu")
+        self.menu_button.setToolTip("Add the selected command to the application menu.")
         self.menu_button.clicked.connect(self.menu_selected)
         self.unmenu_button = QPushButton("Remove from menu")
+        self.unmenu_button.setToolTip("Take the selected command out of the application menu.")
         self.unmenu_button.clicked.connect(self.remove_menu_entry)
 
         close = QPushButton("Close")
@@ -2281,6 +2295,8 @@ class FindDialog(SizedDialog):
         self.status.setWordWrap(True)
 
         self.adopt_button = QPushButton("Manage the ticked ones")
+        self.adopt_button.setToolTip(
+            "Add the ticked installs to the list. They stay where they are unless 'Move them into the base directory' is ticked.")
         self.adopt_button.setObjectName("okButton")
         self.adopt_button.clicked.connect(self._adopt)
         self.adopt_button.setEnabled(False)
@@ -2700,6 +2716,7 @@ class BackupDialog(SizedDialog):
             self._add_location(loc)
         row = QHBoxLayout()
         other = QPushButton("Another folder…")
+        other.setToolTip("Keep the backup in a folder of your choice.")
         other.clicked.connect(self._choose)
         row.addWidget(other)
         row.addStretch(1)
@@ -2955,9 +2972,14 @@ class BackupsDialog(SizedDialog):
 
         buttons = QHBoxLayout()
         self.restore_button = QPushButton("Restore…")
+        self.restore_button.setToolTip(
+            "Restore the selected backup over its prefix. What it replaces is kept aside.")
         self.verify_button = QPushButton("Verify")
+        self.verify_button.setToolTip("Check the selected backup against its record.")
         self.open_button = QPushButton("Show folder")
+        self.open_button.setToolTip("Open the folder holding the selected backup.")
         self.delete_button = QPushButton("Delete")
+        self.delete_button.setToolTip("Delete the selected backup. No prefix is touched.")
         close = QPushButton("Close")
         self.restore_button.clicked.connect(self._restore)
         self.verify_button.clicked.connect(self._verify)
@@ -3109,6 +3131,7 @@ class SettingsDialog(SizedDialog):
         row = QHBoxLayout()
         self.base = QLineEdit(str(self._original_base))
         browse = QPushButton("Browse…")
+        browse.setToolTip("Choose the base directory, where new prefixes are made.")
         browse.setObjectName("actionButton")
         browse.clicked.connect(self._browse)
         row.addWidget(self.base, 1)
@@ -3120,6 +3143,8 @@ class SettingsDialog(SizedDialog):
         row2 = QHBoxLayout()
         self.installer_script = QLineEdit(str(installer.describe().get("script") or ""))
         pick_installer = QPushButton("Browse\u2026")
+        pick_installer.setToolTip(
+            "Choose the AffinityOnLinux installer script that Configure runs.")
         pick_installer.setObjectName("actionButton")
         pick_installer.clicked.connect(self._pick_installer)
         fetch = QPushButton("Fetch branch\u2026")
@@ -3146,6 +3171,8 @@ class SettingsDialog(SizedDialog):
         self._original_backups = backups.default_location()
         self.backup_location = QLineEdit(str(self._original_backups))
         pick_backups = QPushButton("Browse…")
+        pick_backups.setToolTip(
+            "Choose where backups go unless you pick another folder each time.")
         pick_backups.setObjectName("actionButton")
         pick_backups.clicked.connect(self._pick_backups)
         row3.addWidget(self.backup_location, 1)
@@ -3325,14 +3352,23 @@ class AppImageDialog(SizedDialog):
         layout.addWidget(self.info)
 
         self.resume_button = QPushButton("Finish or undo the interrupted upgrade")
+        self.resume_button.setToolTip(
+            "An upgrade was interrupted: finish it, or go back to how it was.")
         self.resume_button.clicked.connect(self._resume)
         self.upgrade_button = QPushButton("Upgrade from an AppImage…")
+        self.upgrade_button.setToolTip(
+            "Replace this install's Affinity with the one in a newer AppImage. The current install is kept to go back to.")
         self.upgrade_button.clicked.connect(self._upgrade)
         self.switch_button = QPushButton("Go back to the previous install")
+        self.switch_button.setToolTip("Go back to the install kept from the last upgrade.")
         self.switch_button.clicked.connect(self._switch)
         self.remove_button = QPushButton("Delete the previous install")
+        self.remove_button.setToolTip(
+            "Delete the install kept from the last upgrade, to free its space.")
         self.remove_button.clicked.connect(self._remove_previous)
         self.locate_button = QPushButton("Locate the AppImage…")
+        self.locate_button.setToolTip(
+            "Point the manager at the AppImage file again after it was moved.")
         self.locate_button.clicked.connect(self._locate)
         for b in (self.resume_button, self.upgrade_button, self.switch_button,
                   self.remove_button, self.locate_button):
@@ -3550,6 +3586,7 @@ class InstallAppImageDialog(SizedDialog):
         if found:
             self.image.setText(str(found[0]))
         browse = QPushButton("Browse…")
+        browse.setToolTip("Choose the Affinity AppImage to install from.")
         browse.clicked.connect(self._browse_image)
         image_row = QHBoxLayout()
         image_row.addWidget(self.image, 1)
@@ -3565,6 +3602,7 @@ class InstallAppImageDialog(SizedDialog):
         self.in_base.setChecked(True)
         self.where = QLineEdit(str(Path.home()))
         pick = QPushButton("Choose…")
+        pick.setToolTip("Choose the folder the new prefix goes in.")
         pick.clicked.connect(self._browse_folder)
         place = QVBoxLayout()
         place.addWidget(self.in_base)
@@ -4171,6 +4209,8 @@ class ManagerWindow(QMainWindow):
         top_layout.addWidget(sponsor_button)
 
         settings_button = QPushButton("Settings")
+        settings_button.setToolTip(
+            "The base directory, the installer script and the backup location.")
         settings_button.setObjectName("zoomButton")
         settings_button.setMinimumHeight(30)
         settings_button.clicked.connect(self.open_settings)
@@ -4296,6 +4336,12 @@ class ManagerWindow(QMainWindow):
 
         self.refresh_button = self._action(
             "Refresh", self.refresh, "Re-read the registry and re-inspect every prefix")
+        self.help_button = self._action(
+            "Help", lambda: helpwindow.show(self),
+            "How to use the manager, what the state panel says, and what to do when "
+            "something is wrong (F1)")
+        help_key = QShortcut(QKeySequence(QKeySequence.StandardKey.HelpContents), self)
+        help_key.activated.connect(lambda: helpwindow.show(self))
 
         left = QWidget()
         left_layout = QVBoxLayout(left)
@@ -4323,7 +4369,7 @@ class ManagerWindow(QMainWindow):
             "Maintenance",
             [self.clean_button, self.fonts_button, self.rename_button,
              self.protect_button, self.forget_button, self.delete_button]))
-        left_layout.addWidget(self._button_card("View", [self.refresh_button]))
+        left_layout.addWidget(self._button_card("View", [self.refresh_button, self.help_button]))
         left_layout.addStretch(1)
 
         left_scroll = QScrollArea()

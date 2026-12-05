@@ -34,6 +34,15 @@ git clone https://github.com/jfacemyer/Affinity-on-Linux-Manager.git
 python3 Affinity-on-Linux-Manager/AffinityLinuxManager.py
 ```
 
+## Help
+
+The manager's **Help** button (or F1) opens the pages in [`help/`](help/):
+[Getting started](help/getting-started.md),
+[The state panel](help/state-panel.md),
+[Troubleshooting](help/troubleshooting.md) and
+[Components](help/components.md). Double-click a row of the state panel to
+read about that part.
+
 ## What it does
 
 ### Your installs, at a glance
