@@ -33,7 +33,7 @@ from pathlib import Path
 from .. import commands, liveness, probe, regfile, renderer
 from . import affinity_setup, store, winerun
 from . import catalog as catalog_mod
-from .engine import Context, InstallError, State, Status
+from .engine import Context, InstallError, State, Status, download_note
 
 # ── reading a prefix ─────────────────────────────────────────────────────────
 
@@ -277,12 +277,16 @@ def new_link_name(prefix: Path) -> str:
 
 def _piece_artifact(ctx: Context, art) -> Path:
     fetch = ctx.options.get("fetch")
+    name = f"Wine {art.id}" if art.kind == "wine" else art.file_name
+    progress = download_note(ctx, name)
     try:
         if callable(fetch):
-            return store.unpack(art, fetch=fetch, base=_base(ctx))
-        return store.unpack(art, base=_base(ctx))
+            return store.unpack(art, progress, fetch=fetch, base=_base(ctx))
+        return store.unpack(art, progress, base=_base(ctx))
     except store.StoreError as exc:
         raise InstallError(str(exc)) from exc
+    finally:
+        ctx.note("")
 
 
 WINEBOOT_TIMEOUT = 600

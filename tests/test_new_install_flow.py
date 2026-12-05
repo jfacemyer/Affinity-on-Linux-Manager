@@ -34,6 +34,10 @@ def flow(window, monkeypatch):
         calls.append(("box", box.windowTitle()))
     real_box = app.message_box
     monkeypatch.setattr(app, "message_box", lambda _parent, *a: real_box(None, *a))
+    # The window here is a stand-in, which Qt cannot take as a parent.
+    real_asker, real_steps = app.Asker, app.StepSignal
+    monkeypatch.setattr(app, "Asker", lambda _parent=None: real_asker())
+    monkeypatch.setattr(app, "StepSignal", lambda _parent=None: real_steps())
     monkeypatch.setattr(app.QMessageBox, "exec", exec_)
     monkeypatch.setattr(app.QMessageBox, "clickedButton", lambda box: box._clicked)
 
@@ -59,6 +63,11 @@ def test_steps_show_the_banner_and_the_end_offers_start_and_check(flow, monkeypa
         seen.update(options=dict(ctx.options), skip=skip)
         for c in (comp("wine", "Wine"), comp("affinity", "Affinity")):
             on_step(c, "start")
+            if c.key == "affinity":                      # as the real step does
+                ctx.note("Downloading Affinity: 10 of 650 MB")
+                ctx.note("Affinity's setup window is open: click Install in it, then Close "
+                         "when it says it is done.")
+                ctx.note("")
             on_step(c, "done")
         return []
     monkeypatch.setattr(flow.app.setup_checks, "install_new", install_new)
@@ -67,7 +76,9 @@ def test_steps_show_the_banner_and_the_end_offers_start_and_check(flow, monkeypa
     flow.wait()
     assert seen["options"]["wine_build"] == "11.22-r3" and seen["skip"] == {"webview2"}
     banners = [c[1] for c in flow.calls if c[0] == "banner"]
-    assert any("click Install" in b for b in banners) and banners[-1] == ""
+    assert banners.index("Downloading Affinity: 10 of 650 MB") < next(
+        i for i, b in enumerate(banners) if "click Install" in b)   # not "open" while downloading
+    assert banners[-1] == ""
     order = [c[0] for c in flow.calls if c[0] in ("default", "carry", "box", "start")]
     assert order == ["default", "carry", "box", "start"]     # settings before the first start
     busy = [c[1] for c in flow.calls if c[0] == "busy"]

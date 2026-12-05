@@ -31,7 +31,7 @@ from pathlib import Path
 
 from .. import probe
 from . import winerun
-from .engine import Context, InstallError
+from .engine import Context, InstallError, download_note
 
 DOWNLOAD_URL = "https://downloads.affinity.studio/Affinity%20x64.exe"
 KNOWN_ISSUES_URL = ("https://github.com/ryzendew/Linux-Affinity-Installer/blob/main/docs/"
@@ -146,7 +146,10 @@ def choose_installer(ctx: Context) -> tuple[Path, bool]:
         return match[1], False
     ctx.log("Downloading Affinity (about 650 MB)")
     dest = kept_dir() / ".current-download.exe"
-    return download(DOWNLOAD_URL, dest), True
+    try:
+        return download(DOWNLOAD_URL, dest, download_note(ctx, "Affinity")), True
+    finally:
+        ctx.note("")
 
 
 def keep(installer: Path, version: str | None) -> None:
@@ -206,7 +209,12 @@ def install_from_msi(ctx: Context, installer: Path) -> None:
 def install(ctx: Context) -> None:
     installer, downloaded = choose_installer(ctx)
     ctx.log("Affinity's setup window is open: click Install, then Close when it says it is done")
-    winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+    ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
+             "says it is done.")
+    try:
+        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+    finally:
+        ctx.note("")
     if not probe.has_affinity(ctx.prefix):
         if not ctx.ask("Install Affinity from its MSI package?", MSI_QUESTION):
             if downloaded:

@@ -311,7 +311,7 @@ def run(prefix: Path, launch: Callable[[], object], *, proc_root: str = "/proc",
     text = _read(log_path(prefix))
     report.log_errors = log_errors(text)
     report.running = pid is not None and Path(f"{proc_root}/{pid}").exists()
-    if report.running:
+    if pid is not None and report.running:
         report.findings = evidence(prefix, pid, text, proc_root)
     if ready is None:
         # Never seen, or seen and gone (a crash during startup), is a problem;

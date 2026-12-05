@@ -59,6 +59,24 @@ class Context:
     # A yes/no question for the user, mid-install (title, text) -> yes. With
     # nobody to ask, the answer is no.
     ask: Callable[[str, str], bool] = lambda _title, _text: False
+    # The one line the window shows while a step runs: how far a download
+    # has got, or what the user has to do now. "" clears it.
+    note: Callable[[str], None] = lambda _text: None
+
+
+def download_note(ctx: Context, what: str) -> Callable[[int, int], None]:
+    """A download's progress for ctx.note, at most once per whole percent
+    (a download reports every megabyte, and each report crosses threads)."""
+    shown = [-1]
+
+    def progress(done: int, total: int) -> None:
+        if total <= 0:
+            return
+        pct = min(100, done * 100 // total)
+        if pct != shown[0]:
+            shown[0] = pct
+            ctx.note(f"Downloading {what}: {done >> 20} of {total >> 20} MB")
+    return progress
 
 
 class Component(Protocol):

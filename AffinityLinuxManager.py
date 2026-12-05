@@ -2592,6 +2592,7 @@ class StepSignal(QObject):
     "done"), delivered on the UI thread."""
 
     step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
+    note = pyqtSignal(str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
 
 
 class Asker(QObject):
@@ -5245,12 +5246,17 @@ class ManagerWindow(QMainWindow):
         notes: list[str] = []
         total = len([c for c in setup_checks.components() if c.key not in skip])
         self._install_progress = {"done": 0, "total": total}
-        asker, steps = Asker(), StepSignal()
+        # Parented to the window, so a question from a step (an Affinity
+        # installer the manager does not list, say) comes up over it rather
+        # than wherever the desktop puts an orphan box; freed in _installed.
+        asker, steps = Asker(self), StepSignal(self)
         self._install_signals = (asker, steps)      # alive while the worker uses them
         steps.step.connect(lambda key, title, what: self._install_step(name, key, title, what))
+        steps.note.connect(self.state_panel.set_banner)
 
         def work(progress):
             ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
+                                       note=steps.note.emit,
                                        options={"base": registry.base_dir(), **options})
             try:
                 return setup_checks.install_new(
@@ -5267,17 +5273,18 @@ class ManagerWindow(QMainWindow):
             count["done"] += 1
         pct = min(99, int(100 * count["done"] / max(1, count["total"])))
         if what == "start":
+            # The step itself says when Affinity's setup window opens (after
+            # its download), through the note signal.
             self._show_step(pct, f"Installing into {name}: {title}…")
-            if key == "affinity":
-                self.state_panel.set_banner(
-                    "Affinity's setup window is open: click Install in it, then Close "
-                    "when it says it is done.")
         else:
             self._show_step(pct, f"Installing into {name}: {title} done")
             self.state_panel.set_banner("")
             self.state_panel.refresh()
 
     def _installed(self, name, options, skip, notes, error):
+        for obj in getattr(self, "_install_signals", ()):
+            obj.deleteLater()
+        self._install_signals = ()
         self.state_panel.set_banner("")
         prefixlog.write(name, "Install: " + ("; ".join(notes) or "nothing to do")
                         + (f"; stopped: {error}" if error else "; finished"))
@@ -6134,8 +6141,11 @@ class ManagerWindow(QMainWindow):
                 raise RuntimeError(str(exc)) from exc
 
         what = "Update all" if keys is None else "Update " + ", ".join(keys)
-        self._run_task(name, what, f"Updating {name}", work,
-                       lambda done, error: self._components_fixed(name, notes, done, error))
+        def finished(done, error):
+            asker.deleteLater()
+            self._components_fixed(name, notes, done, error)
+
+        self._run_task(name, what, f"Updating {name}", work, finished)
 
     def _components_fixed(self, name, notes, done, error):
         prefixlog.write(name, "State panel: " + ("; ".join(notes) or "nothing to do")

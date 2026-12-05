@@ -347,6 +347,8 @@ def wine_env(env, tmp_path):
     def fetch(url, dest, progress, total):
         if url in served:
             Path(dest).write_bytes(served[url])
+            if progress:
+                progress(len(served[url]), total)
         else:
             inner(url, dest, progress, total)
 
@@ -581,3 +583,25 @@ def test_a_build_in_a_store_under_another_base_counts_as_shared(wine_env, tmp_pa
     # Without the marker it is somebody's own folder of that name, not a store build.
     (other / store.MARKER).unlink()
     assert store.linked_build(env.prefix) is None
+
+
+def test_downloads_report_whole_percents_and_clear_the_note(env):
+    from affinity_manager.setup.engine import download_note
+    shown = []
+    env.ctx.note = shown.append
+    progress = download_note(env.ctx, "Affinity")
+    total = 650 << 20
+    for done in range(0, total + 1, 1 << 20):            # every megabyte, as the loop reports
+        progress(done, total)
+    assert len(shown) == 101 and shown[-1] == "Downloading Affinity: 650 of 650 MB"
+    progress(5, 0)                                       # no length from the server: nothing
+    assert len(shown) == 101
+
+
+def test_a_store_download_is_shown_and_then_cleared(wine_env):
+    env = wine_env
+    shown = []
+    env.ctx.note = shown.append
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    checks.fix(env.ctx, ["wine"])
+    assert any(s.startswith("Downloading Wine 11.22-r3:") for s in shown) and shown[-1] == ""
