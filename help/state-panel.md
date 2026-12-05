@@ -13,9 +13,16 @@ Reading it changes nothing.
 | ○ Missing | Not there yet. | **Install** |
 | ✕ Needs repair | There, but not working; the line says why. | **Repair** |
 | ? Unknown | The manager could not tell. | none |
+| ▲ in yellow, another word | A suggestion, not a problem: **Differs** (interface size), **Update** (Affinity), **Faster GPU**, **Gone** (a chosen GPU). Not counted, and not part of Update all. | the suggested choice |
 
 A grayed-out button means the manager cannot set that part up yet; the tooltip
 says so.
+
+Some rows also carry their own choices, in a menu button at the right:
+**Change Wine**, **Change renderer**, **Change GPU**, **Change size**, and on
+the Affinity row **Update to …**, **Update a copy instead** and **Undo
+update**. When one choice is the suggested one, it is a button of its own
+beside the menu. See [Components](components.md) for each.
 
 **Share** appears on Wine when the prefix holds its own copy of a Wine build
 the manager also keeps in its shared store. Sharing points the prefix at the

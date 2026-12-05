@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -87,6 +87,7 @@ from affinity_manager import (
     renderer,
     selfentry,
     selfupdate,
+    signin,
     singleinstance,
     registry,
     ui,
@@ -312,6 +313,100 @@ the launcher that opens documents from your file manager and completes the
 Canva sign-in, font repairs, the loader and these Wine builds, and keeping it
 current with each Affinity and Wine release.</p>
 """
+
+
+class SignInDialog(SizedDialog):
+    """Sign-in help (decision 18): hand a pasted Canva sign-in link to this
+    prefix's running Affinity, for when the browser's handoff does not
+    arrive. The link is a credential: shown masked, never logged."""
+
+    FIT_MIN_WIDTH = 580
+
+    def __init__(self, parent, entry):
+        super().__init__(parent)
+        self.entry = entry
+        name = entry["name"]
+        self.setWindowTitle(f"Sign-in help: {name}")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(12)
+        text = QLabel(
+            "Signing in to Canva opens your browser. When you finish there, the browser "
+            "hands a link back to Affinity, through the Default prefix. If Affinity does "
+            "not sign in:<ol>"
+            f"<li>Keep Affinity open in <b>{name}</b>.</li>"
+            "<li>Copy the address of the browser's last page, or the affinity:// link it "
+            "offers to open.</li>"
+            "<li>Paste it here and press <b>Hand to Affinity</b>.</li></ol>"
+            "The link works for a few minutes only. If nothing happens, sign in again in "
+            "the browser and paste the new one.")
+        text.setWordWrap(True)
+        text.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(text)
+        self.link = QLineEdit()
+        self.link.setEchoMode(QLineEdit.EchoMode.Password)
+        self.link.setPlaceholderText("affinity://… or the browser page's address")
+        self.link.setToolTip("The sign-in link, hidden because it signs in as you")
+        self.link.textChanged.connect(self._changed)
+        layout.addWidget(self.link)
+        self.outcome = QLabel("")
+        self.outcome.setWordWrap(True)
+        layout.addWidget(self.outcome)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        close = QPushButton("Close")
+        close.setToolTip("Close this window")
+        close.clicked.connect(self.reject)
+        self.hand = QPushButton("Hand to Affinity")
+        self.hand.setObjectName("actionButton")
+        self.hand.setProperty("class", "primary")
+        self.hand.setToolTip(f"Give the link to Affinity running in {name}")
+        self.hand.setEnabled(False)
+        self.hand.clicked.connect(self.hand_over)
+        row.addWidget(close)
+        row.addWidget(self.hand)
+        layout.addLayout(row)
+        ui.apply(self)
+
+    def _changed(self, text):
+        url = signin.extract(text)
+        self.hand.setEnabled(url is not None)
+        self.outcome.setText("" if url or not text.strip() else
+                            "That is not an affinity:// sign-in link, or a page address "
+                            "carrying one.")
+
+    def hand_over(self):
+        url = signin.extract(self.link.text())
+        if url is None:
+            return
+        path = Path(self.entry["path"]).expanduser()
+        if liveness.scan(path).state != liveness.RUNNING:
+            self.outcome.setText(f"Affinity is not running in {self.entry['name']}. Start it, "
+                                "then press Hand to Affinity again.")
+            return
+        try:
+            command, _ = defaultentry.launch_command(path)
+        except FileNotFoundError as exc:
+            self.outcome.setText(str(exc))
+            return
+        env = QProcessEnvironment.systemEnvironment()
+        for key, value in command.env.items():
+            env.insert(key, str(value))
+        process = QProcess(self)
+        process.setProgram(str(command.argv[0]))
+        process.setArguments([str(a) for a in command.argv[1:]] + [url])
+        process.setProcessEnvironment(env)
+        process.setWorkingDirectory(str(path))
+        ok, _pid = process.startDetached()
+        prefixlog.write(self.entry["name"], f"Sign-in help: handed a {len(url)}-character link "
+                        "to Affinity" if ok else "Sign-in help: the handoff did not start")
+        if ok:
+            self.link.clear()
+            self.outcome.setText("Handed to Affinity. If it does not sign in within a few seconds, "
+                                "the link had expired: sign in again in the browser and paste "
+                                "the new one.")
+        else:
+            self.outcome.setText("The handoff could not be started; see the prefix log.")
 
 
 class SponsorDialog(SizedDialog):
@@ -4271,6 +4366,10 @@ class ManagerWindow(QMainWindow):
         self.commands_button = self._action(
             "Commands", self.show_commands,
             "Every way this prefix can be run -- copy, run, or add to the menu")
+        self.signin_button = self._action(
+            "Sign-in help…", self.show_sign_in_help,
+            "When the Canva sign-in does not come back from the browser: paste its link "
+            "for Affinity in this prefix")
         self.default_button = self._action(
             "Make Default", self.make_default_selected,
             "The menu's Affinity entry, double-clicked documents and the Canva "
@@ -4330,7 +4429,7 @@ class ManagerWindow(QMainWindow):
             "Selected prefix",
             [self.launch_button, self.menu_button, self.default_button,
              self.protect_button, self.copy_settings_button,
-             self.commands_button]))
+             self.commands_button, self.signin_button]))
         # Backup / Snapshot first in Maintenance: its window holds the
         # copies that keep a prefix's state beside the table that tells them
         # apart from a clone, and backing up is the thing to do before an
@@ -4936,6 +5035,7 @@ class ManagerWindow(QMainWindow):
             self.launch_button,
             self.forget_button,
             self.commands_button,
+            self.signin_button,
             self.copy_settings_button,
             self.protect_button,
             self.rename_button,
@@ -5378,6 +5478,11 @@ class ManagerWindow(QMainWindow):
         if not entry:
             return
         SnapshotsDialog(parent or self, entry).exec()
+
+    def show_sign_in_help(self):
+        entry = self.selected_entry()
+        if entry:
+            SignInDialog(self, entry).exec()
 
     def show_commands(self):
         """One dialog at a time, and not while the prefix is being worked on.
@@ -5934,6 +6039,16 @@ class ManagerWindow(QMainWindow):
             # with the choices it was started with and its last steps.
             self.install_prefix(name, *pending)
             return
+        if keys is None:
+            planned = self.state_panel.planned()
+            if planned and QMessageBox.question(
+                    self, "Update all",
+                    f"In {name}, in this order:\n\n" + "\n".join(f"• {line}" for line in planned)
+                    + "\n\nEach is checked again afterwards; a step that does not put its row "
+                    "right stops here and says what the check still sees.",
+                    QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Ok) != QMessageBox.StandardButton.Ok:
+                return
         notes: list[str] = []
 
         asker = Asker(self)

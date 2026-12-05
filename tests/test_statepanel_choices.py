@@ -62,3 +62,17 @@ def test_choices_wait_while_the_manager_is_busy(tmp_path):
     row = next(r for r in rows if r is not None and r.text(1) == "Interface size")
     holder = panel.tree.itemWidget(row, 3)
     assert holder is not None and not holder.isEnabled()
+
+
+def test_update_all_says_what_it_will_do(tmp_path):
+    by_key = {c.key: c for c in checks.components()}
+    panel = statepanel.StatePanel()
+    panel._prefix = tmp_path
+    panel._checked(str(tmp_path), [
+        (by_key["winmetadata"], Status(State.BROKEN, "shadowed")),
+        (by_key["dpi"], Status(State.OK, "x", advice="Differs", values={"dpi": 96, "desktop": 144})),
+        (by_key["document-title"], Status(State.OFF, "optional")),
+        (by_key["renderer"], Status(State.BROKEN, "gdi", action=False)),
+        (by_key["loader"], Status(State.OUTDATED, "1.0.2", available="1.1.0")),
+    ], None)
+    assert panel.planned() == ["Repair WinRT metadata", "Update Affinity on Linux loader (to 1.1.0)"]

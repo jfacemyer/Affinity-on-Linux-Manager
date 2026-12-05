@@ -44,6 +44,11 @@ the next time Affinity starts.
 - Make the prefix the Default (**Make Default**).
 - Check the **Launcher** and **WinRT metadata** rows; repair either if it
   needs it.
+- For the sign-in, **Sign-in help…** under Selected prefix is the manual
+  way round: with Affinity open in that prefix, copy the address of the
+  browser's last page (or the affinity:// link it offers to open), paste it
+  there, and press **Hand to Affinity**. The link works for a few minutes
+  only; if nothing happens, sign in again and paste the new one.
 
 ## Affinity hangs at start, or some filters freeze it
 
@@ -62,3 +67,27 @@ The prefix is kept. **Retry** carries on where it stopped; the steps
 already done are not done again. What happened is in the prefix's log,
 `Manager/logs/<prefix name>.log` in the base folder (normally
 `~/.AffinityLinuxManager`). To give up, choose **Remove this prefix…**.
+
+## Where did a button from the old installer go?
+
+| Old installer | Here |
+|---|---|
+| One-Click Full Setup | **New prefix…**. If it stops, **Update all** carries it on. |
+| Setup Wine Environment, Install Winetricks Dependencies | Part of New prefix. Each piece is a row in the state panel, with its own Install or Repair. |
+| Install System Dependencies | Not a button: a step that needs a system tool says which one is missing. |
+| Download Affinity Installer, Affinity (Unified) | Part of New prefix, and the Affinity row's **Install**. Installers are kept, so the next prefix need not download again. |
+| Affinity Photo, Designer, Publisher (version 2) | Not here: the manager is for Affinity 3. The old installer still handles version 2. |
+| Update Affinity Applications | The Affinity row: **Update to …**, or **Update a copy instead**. |
+| Launch Affinity v3 | **Launch**. |
+| Switch Wine Version, Update Wine Version | The Wine row: **Change Wine**, or **Update** for a newer revision. |
+| Set Windows 11 + Renderer | The Windows version row puts Windows 11 back by itself; the renderer row has **Change renderer**. |
+| GPU Selection, GPU rendering | The GPU row: **Change GPU**. |
+| Set DPI Scaling | The Interface size row: **Match desktop** or **Change size**. |
+| Reinstall WinMetadata | The WinRT metadata row: **Repair**. |
+| File Manager Integration, Fix Canva Sign-in (v3) | **Make Default**, and the Launcher and WinRT metadata rows. |
+| Paste Sign-in URL (v3) | **Sign-in help…**, under Selected prefix. |
+| WebView2 Runtime (v3) | The WebView2 row: **Install**. |
+| Fix Settings (v3), Install Affinity on Linux fixes | The loader row, under Affinity on Linux add-ons: the settings fix is part of the loader. |
+| Wine Configuration, Winetricks | **Commands**. |
+| Uninstall | **Delete**, under Maintenance. |
+| Return Colors (v3), Install from File Manager, Launch (Ubuntu Snapshot) | Not offered. |

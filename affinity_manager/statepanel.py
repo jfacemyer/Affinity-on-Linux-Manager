@@ -275,6 +275,18 @@ class StatePanel(QFrame):
             out["desktop_scale"] = screen.devicePixelRatio() or 1.0
         return out
 
+    def planned(self) -> list[str]:
+        """What Update all would do, from the last check: "Repair WinRT
+        metadata", one line per row, in order (decision 18: it says first)."""
+        out = []
+        for comp, st in self._results or []:
+            if not isinstance(st, Status) or st.state is State.OFF or not st.action:
+                continue
+            if st.state in ACTIONS and checks.fixable(comp):
+                label = comp.action_label(st) or ACTIONS[st.state]
+                out.append(f"{label} {comp.title}" + (f" (to {st.available})" if st.available else ""))
+        return out
+
     def _note_change(self, thread) -> None:
         before = getattr(thread, "changed_from", None)
         self._changed: str | None = (f"Affinity changed from {before} to {thread.version} since the last "
