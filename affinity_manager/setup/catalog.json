@@ -51,8 +51,8 @@
       "id": "1.2.0",
       "version": "1.2.0",
       "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.2.0/aol-loader-1.2.0.tar.xz",
-      "sha256": "5870724d76959c911e0415f5282a99443e3f7ff5cfbd7d46e6e997222fb70547",
-      "size": 687760,
+      "sha256": "11352e50ba2ec2b4d089b29d47b6dd50d161de44eba85e0890c032796b4d03c3",
+      "size": 685704,
       "top": "aol-loader",
       "files": {
         "aol-bootstrap.dll": "d5178431d2fe1ef28c794e4d9db6be46a968fd77526db62aaabd5e0ed38c0385",
@@ -78,7 +78,7 @@
     "launcher": {
       "in": "loader",
       "files": {
-        "affinity-on-linux.exe": "a71e425e3dcf8f8d268932adbc169fa9047a0b667861b4ec3822852daa2ba65f"
+        "affinity-on-linux.exe": "9bd1f07ce8725600d07e955586c32b27ad06bba957cf29637b634c8d8003ed4d"
       },
       "note": "Opens documents from the file manager and completes the Canva sign-in. Part of the loader's release since 1.2.0."
     },
