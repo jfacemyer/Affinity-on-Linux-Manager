@@ -102,7 +102,7 @@ class AppImageFacts:
                      if self.previous_affinity is not None else
                      "No install is kept from an earlier upgrade.")
         if self.snapshots:
-            lines.append(f"{self.snapshots} settings snapshot(s): see Snapshots… in Backup / Copy / Snapshot….")
+            lines.append(f"{self.snapshots} settings snapshot(s): see Snapshots… in Backup / Snapshot….")
         return "\n".join(lines) + "\nDouble-click for more."
 
 

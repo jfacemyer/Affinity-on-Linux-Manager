@@ -3037,7 +3037,7 @@ class BackupsDialog(SizedDialog):
     def __init__(self, parent, manager, prefix_name=None):
         super().__init__(parent)
         self.manager = manager
-        self.setWindowTitle("Backups")
+        self.setWindowTitle("Backup / Snapshot")
         self.setModal(True)
         ui.apply(self)
         layout = QVBoxLayout(self)
@@ -4275,7 +4275,7 @@ class ManagerWindow(QMainWindow):
             "A second prefix, copied from the selected one, to launch and experiment in. "
             "Not a backup: using it changes it")
         self.backups_button = self._action(
-            "Backup / Copy / Snapshot…", self.show_backups,
+            "Backup / Snapshot…", self.show_backups,
             "Back up or snapshot a prefix; restore, verify or delete backups -- including ones whose "
             "prefix has gone or whose disk is unplugged")
         self.clean_button = self._action(
@@ -4309,7 +4309,7 @@ class ManagerWindow(QMainWindow):
             [self.launch_button, self.menu_button, self.default_button,
              self.protect_button, self.copy_settings_button,
              self.commands_button]))
-        # Backup / Copy / Snapshot first in Maintenance: its window holds the
+        # Backup / Snapshot first in Maintenance: its window holds the
         # copies that keep a prefix's state beside the table that tells them
         # apart from a clone, and backing up is the thing to do before an
         # install.
@@ -5566,7 +5566,7 @@ class ManagerWindow(QMainWindow):
             "This reads the original and writes only to the copy. The copy "
             "joins the list as a prefix of its own. If what you want is "
             "something to fall back to after an upgrade, use <b>Back up this "
-            "prefix</b> in <b>Backup / Copy / Snapshot…</b> instead.", "Clone",
+            "prefix</b> in <b>Backup / Snapshot…</b> instead.", "Clone",
         ).exec() != QDialog.DialogCode.Accepted:
             return
 

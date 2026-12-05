@@ -36,7 +36,7 @@ You can leave them all alone.
 - **Clone…**, under Prefixes, makes a second prefix from the selected one
   to try a new Wine build or Affinity release in, so the one you work in
   stays as it is.
-- **Backup / Copy / Snapshot…**, at the top of Maintenance, keeps copies
+- **Backup / Snapshot…**, at the top of Maintenance, keeps copies
   you never launch. Choose a prefix in it, then **Back up this prefix…**
   for a copy to restore if something goes wrong, or **Snapshots…** for
   just the settings. Its list restores a backup.

@@ -64,7 +64,7 @@ def test_backups_heads_maintenance_and_the_copies_card_is_gone():
     source = (Path(__file__).resolve().parents[1] / "AffinityLinuxManager.py").read_text()
     assert '"Copies / Backups"' not in source
     assert "[self.backups_button, self.clean_button," in source
-    assert '"Backup / Copy / Snapshot…", self.show_backups' in source
+    assert '"Backup / Snapshot…", self.show_backups' in source
     assert "self.clone_button, self.find_button]" in source     # Clone is under Prefixes
 
 
