@@ -186,22 +186,48 @@ class Command:
         )
 
 
-def _wine_binaries(prefix: Path) -> list[tuple[str, Path]]:
-    """(label, wine binary) for every Wine this prefix can use.
+SYSTEM_WINE = "system Wine"
+IN_USE, OWN, SYSTEM = "in use", "own", "system"
+SYSTEM_WARNING = (
+    "Runs your system's Wine, not this prefix's. A different Wine updates the prefix to "
+    "itself as soon as it starts there: it re-registers Wine's own files and puts back "
+    "the ones the manager set aside, and the prefix's own Wine updates it back on its "
+    "next start. It does not load vkd3d-proton either, so nothing measured on it compares. "
+    "The prefix is checked again afterwards. ")
 
-    The prefix's own builds first, because those are the ones AffinityOnLinux
-    installed and the ones Affinity is meant to run on. System wine is offered
-    last and only if present -- it will not load Affinity's vkd3d-proton, so
-    anything measured on it is measuring Wine's own wined3d fallback instead."""
-    out = []
+
+def _wine_binaries(prefix: Path) -> list[tuple[str, Path, str]]:
+    """(label, wine binary, kind) for every Wine this prefix can use, each
+    once: the one the Wine link points to (kind IN_USE: what the menu entry
+    starts Affinity with) first, the prefix's other builds after it (OWN),
+    and the system's Wine last (SYSTEM), if there is one.
+
+    A build is labeled by its own folder's name, never the link's: a link
+    and the folder it points to are one Wine (both used to be listed), and
+    the folder's name carries the version launch_env reads."""
+    out: list[tuple[str, Path, str]] = []
+    seen: set[Path] = set()
+    link = probe.wine_link(prefix)
+    in_use = None
+    if link is not None and (link / "bin" / "wine").is_file():
+        in_use = (link / "bin" / "wine").resolve()
+        seen.add(in_use)
+        out.append((in_use.parent.parent.name, in_use, IN_USE))
     for name in probe.wine_builds(prefix):
-        binary = prefix / name / "bin" / "wine"
-        if binary.is_file():
-            out.append((name, binary))
+        binary = (prefix / name / "bin" / "wine").resolve()
+        if binary.is_file() and binary not in seen:
+            seen.add(binary)
+            out.append((binary.parent.parent.name, binary, OWN))
     system = shutil.which("wine")
-    if system:
-        out.append(("system wine (wined3d fallback -- not comparable)", Path(system)))
+    if system and Path(system).resolve() not in seen:
+        out.append((SYSTEM_WINE, Path(system), SYSTEM))
     return out
+
+
+def _group(kind_of: str, label: str, kind: str) -> str:
+    """"Affinity (11.22-r3, the menu's)", "Wine tools (system Wine, careful)"."""
+    note = {IN_USE: ", the menu's", SYSTEM: ", careful"}.get(kind, "")
+    return f"{kind_of} ({label}{note})"
 
 
 def _appimage_commands(prefix: Path) -> list[Command]:
@@ -255,14 +281,17 @@ def for_prefix(prefix) -> list[Command]:
         exe = app / exe_name
         if not exe.is_file():
             continue
-        for wine_label, wine in _wine_binaries(prefix):
+        for wine_label, wine, kind in _wine_binaries(prefix):
+            system = kind == SYSTEM
             commands.append(
                 Command(
-                    group=f"Affinity ({wine_label})",
+                    group=_group("Affinity", wine_label, kind),
                     label=label,
-                    detail=detail,
+                    detail=(SYSTEM_WARNING if system else "") + detail,
                     argv=[wine, exe],
                     env=launch_env(prefix, wine_label),
+                    risky=system,
+                    changes=system,
                 )
             )
 
@@ -274,28 +303,29 @@ def for_prefix(prefix) -> list[Command]:
         ("winedbg", "Wine debugger", "Attach to a hung Affinity: 'attach 0x<pid>', 'bt all', 'detach'.", False),
     ]
     changing = {"winecfg", "regedit", "wineboot"}
-    for wine_label, wine in _wine_binaries(prefix):
+    for wine_label, wine, kind in _wine_binaries(prefix):
         wine_dir = wine.parent
+        system = kind == SYSTEM
         for tool, label, detail, risky in tools:
             binary = wine_dir / tool
             if not binary.is_file():
                 continue
             commands.append(
                 Command(
-                    group=f"Wine tools ({wine_label})",
+                    group=_group("Wine tools", wine_label, kind),
                     label=label,
-                    detail=detail,
+                    detail=(SYSTEM_WARNING if system else "") + detail,
                     argv=[binary],
                     env=base_env,
-                    risky=risky,
-                    changes=tool in changing,
+                    risky=risky or system,
+                    changes=tool in changing or system,
                 )
             )
         server = wine_dir / "wineserver"
         if server.is_file():
             commands.append(
                 Command(
-                    group=f"Wine tools ({wine_label})",
+                    group=_group("Wine tools", wine_label, kind),
                     label="Shut the prefix down",
                     detail="wineserver -k. Ends every process in this prefix, "
                     "including anything unsaved. The orderly way to stop it -- "

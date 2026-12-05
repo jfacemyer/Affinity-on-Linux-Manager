@@ -2372,7 +2372,10 @@ class CommandsDialog(SizedDialog):
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
-        if "Affinity" in command.group and not command.risky:
+        # Every way of starting Affinity, careful ones included -- a second
+        # instance kills the first. (Matching "Affinity" anywhere also caught
+        # Wine tools listed under a link named Affinity-on-Linux-Wine.)
+        if command.group.startswith("Affinity ("):
             pids = probe.running_pids(self.entry["path"])
             if pids:
                 QMessageBox.information(
