@@ -48,19 +48,32 @@
       "note": "Affinity's Direct3D 12, on Vulkan"
     },
     "loader": {
-      "id": "1.0.2",
-      "version": "1.0.2",
-      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.0.2/aol-loader-1.0.2.tar.xz",
-      "sha256": "9d226a1b3f651a9a791d9cde3ba485c0d42df3aeda9c28c7a4b154addd7d7ea8",
-      "size": 673836,
+      "id": "1.1.0",
+      "version": "1.1.0",
+      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.1.0/aol-loader-1.1.0.tar.xz",
+      "sha256": "34a3934cb625bcd54f3419d76479297ff5d7ca7a1ca90e4c728e77f46bed375f",
+      "size": 677736,
       "top": "aol-loader",
       "files": {
         "aol-bootstrap.dll": "d5178431d2fe1ef28c794e4d9db6be46a968fd77526db62aaabd5e0ed38c0385",
-        "aol-loader.dll": "2c750d9eed34979499c1066d078aa23935781650bdb4d88aae1c15f0b63c3cdd",
+        "aol-loader.dll": "736bd862d91feedf65ef394d26d3590ee72abc651ebc5a9f86583f7227c2831c",
         "0Harmony.dll": "77e6901ecc606aec66c2a972782a3779e4f50c037d2d165eb7ececdd4d8f794d",
-        "aol/plugins/aol-fixes.dll": "30b6ba482af7968d340505e89c5810a01c0dbee1fd7c1b1bf028e949d5634ba0"
+        "aol/plugins/aol-fixes.dll": "5448463a386980e6d649cacdfe6e22cb95e4532aa95a7eb3ddccfa6f1ab93896",
+        "aol/compat/AffinityPluginLoader.dll": "e0c341f15b02d8fe965fbccc7065910162665b84313181c90536c875a4bbfcb3"
       },
       "note": "Fixes to Affinity's own code, applied in memory"
+    },
+    "document-title": {
+      "id": "1.0.0",
+      "version": "1.0.0",
+      "url": "https://github.com/jfacemyer/AffinityDocumentTitle/releases/download/v1.0.0/aol-document-title-1.0.0.tar.xz",
+      "sha256": "8b7620878fb614a31a26c3e59157a0ccda7c18aa5c93ab65f1fca4c4fa53b22e",
+      "size": 12864,
+      "top": "aol-document-title",
+      "files": {
+        "aol/plugins/aol-document-title.dll": "fa831f87514a89472807d2773cd56b43ba1487725ae11607db5e9d03119c5c43"
+      },
+      "note": "The active document's name in the menu bar"
     },
     "launcher": {
       "id": "cbc4728d",
