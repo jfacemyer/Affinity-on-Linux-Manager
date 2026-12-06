@@ -27,6 +27,9 @@ from affinity_manager import (
 @pytest.fixture
 def host(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))     # winprofile links into it
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path / "Manager")
     monkeypatch.setattr(desktopentry, "refresh_menu", lambda: None)
     monkeypatch.setattr(desktopentry, "find_icon", lambda: None)
@@ -146,3 +149,4 @@ def test_with_nobody_to_ask_nothing_is_written(host):
     u = types.SimpleNamespace(mode="none")
     appimage_cli._desktop(host.image, host.P, u)
     assert not defaultentry.main_entry().exists()
+

@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import liveness, maintenance, prefsseed, probe, regfile, snapshots
+from . import liveness, maintenance, prefsseed, probe, regfile, snapshots, winprofile
 
 ENV_PREFIX = "AFFINITY_APPIMAGE_PREFIX"
 IMAGE_MANIFEST = "affinity-appimage.json"   # inside the image, beside AppRun
@@ -570,16 +570,6 @@ def _copy_users(src: Path, dst: Path) -> int:
     return count
 
 
-def _login_name() -> str:
-    """The name Wine gives the Windows user when nothing fixes it: $USER, as
-    Wine reads it, or the login name."""
-    name = os.environ.get("USER", "").strip()
-    if name:
-        return name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-    import pwd
-    return pwd.getpwuid(os.getuid()).pw_name
-
-
 def _adopt_profile(old: Path, new: Path) -> list[str]:
     """The old install's Windows profile, under the new install's user name.
 
@@ -593,15 +583,14 @@ def _adopt_profile(old: Path, new: Path) -> list[str]:
     if not target:
         return []
     users = new / "drive_c" / "users"
-    if (users / target).exists():
-        return []
-    source = probe.windows_user(old) or _login_name()
+    source = probe.windows_user(old) or winprofile.login_name()
     if source == target:
         return []
     src = users / source
-    if not src.is_dir() or src.is_symlink():
+    if not src.is_dir() or src.is_symlink() or not winprofile.holds_files(src):
         # Not the login name (made under another account, or on another
-        # machine): the one profile with Affinity settings in it, if only one.
+        # machine; or only the empty folders an install makes): the one
+        # profile with Affinity settings in it, if only one.
         found = [d for d in users.iterdir()
                  if d.is_dir() and not d.is_symlink()
                  and d.name not in prefsseed.NOT_A_PERSON
@@ -609,8 +598,23 @@ def _adopt_profile(old: Path, new: Path) -> list[str]:
         if len(found) != 1:
             return []
         src, source = found[0], found[0].name
+    # The image's own empty profile under that name (winprofile) gives way;
+    # anything with a file in it does not.
+    if (users / target).exists() and not winprofile.remove_empty_tree(users / target):
+        return []
     src.rename(users / target)
     return [f"Your Windows profile is now C:\\users\\{target} (it was {source})"]
+
+
+def repair_profile(prefix) -> list[str]:
+    """Make the Windows profile folders an install lacks (winprofile): an
+    install from the AppImages 3.3.3-4 to 3.3.3-6 has none, and every file
+    dialog crashes Affinity without them. Run on every start of the AppImage
+    and after each upgrade; it only adds what is missing. Notes."""
+    try:
+        return winprofile.describe(winprofile.ensure(prefix))
+    except OSError as exc:
+        return [f"Could not make the missing Windows folders in {prefix}: {exc}"]
 
 
 def _replace_link(src: Path, dst: Path) -> None:
@@ -754,6 +758,10 @@ def install(plan: InstallPlan, progress=None) -> Install:
     _remove(staging)
     try:
         _build_prefix(plan.image, staging, plan.kind, progress)
+        # The image's profile folders are the build's empty ones: made into
+        # links to the user's own Desktop, Documents and the rest, as wineboot
+        # would have, and any an older image lacks made.
+        winprofile.ensure(staging, relink_empty=True)
         write_marker(staging, plan.image, plan.kind, event=f"installed {plan.image.version}",
                      image_path=plan.image.path)
         if target.is_dir() and not any(target.iterdir()):
@@ -906,6 +914,7 @@ def upgrade(plan: UpgradePlan, progress=None) -> list[str]:
         _copy_users(users, new / "drive_c" / "users")
         notes += _adopt_profile(P, new)
     notes += _carry_fonts(P, new)
+    notes += repair_profile(new)
     letters = prefsseed.drive_letters(P)
     if letters and prefsseed.is_initialised(new):
         notes += prefsseed.import_drive_letters(new, letters)

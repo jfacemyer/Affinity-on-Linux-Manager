@@ -257,6 +257,10 @@ def _prepare(image, P, args, ui) -> int:
         return _first_install(image, P, ui)
 
     appimage.remember_image(P, image.path)
+    # Before an upgrade is offered, so the upgrade carries the folders made
+    # here as they are (links into the home among them).
+    for note in appimage.repair_profile(P):
+        print(note, file=sys.stderr)
     relation = appimage.compare(image, inst)
     if relation == "older" and not args.quiet_older:
         pick = ui.choose(_markup(

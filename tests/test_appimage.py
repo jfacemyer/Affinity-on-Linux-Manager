@@ -83,11 +83,13 @@ def add_user_data(P: Path, home: Path, user="joe"):
     (roaming / "Common" / "3.0" / "user" / "presets.dat").write_text("presets")
     (roaming / "Common" / "3.0" / "modelcache").mkdir()
     (roaming / "Common" / "3.0" / "modelcache" / "model.bin").write_text("m" * 100)
-    (profile / "AppData" / "Local" / "Temp").mkdir(parents=True)
+    (profile / "AppData" / "Local" / "Temp").mkdir(parents=True, exist_ok=True)
     (profile / "AppData" / "Local" / "Temp" / "junk.tmp").write_text("junk")
     docs = home / "Documents"
     docs.mkdir(parents=True, exist_ok=True)
     (docs / "precious.af").write_text("his work")
+    if (profile / "Documents").is_dir() and not (profile / "Documents").is_symlink():
+        (profile / "Documents").rmdir()         # the empty one the install made
     (profile / "Documents").symlink_to(docs)
     (P / "drive_c" / "windows" / "Fonts" / "hisfont.ttf").write_text("his font")
     regfile.add_values(P / "system.reg", FONTS, {'"His Font (TrueType)"':
@@ -103,6 +105,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path / "Manager")
     home = tmp_path / "home"
     home.mkdir()
+    # An install links its Windows Desktop and Documents into the home
+    # (winprofile): this one, never the real one.
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     return tmp_path, home
 
 
@@ -318,8 +324,10 @@ def test_two_profiles_with_settings_are_left_alone(env, monkeypatch):
     notes = appimage.upgrade(appimage.plan_upgrade(new, P))
     users = P / "drive_c" / "users"
     assert (users / "joe").is_dir() and (users / "sam").is_dir()
-    assert not (users / "affinityonlinux").exists()
-    assert not any("affinityonlinux" in n for n in notes)
+    # Neither is renamed: the fixed name gets only the empty folders Wine needs.
+    assert not (users / "affinityonlinux" / "AppData" / "Roaming" / "Affinity").exists()
+    assert (users / "affinityonlinux" / "Desktop").is_dir()
+    assert not any("is now C:" in n for n in notes)
 
 
 def test_upgrade_between_fixed_user_images_renames_nothing(env, monkeypatch):
@@ -334,6 +342,88 @@ def test_upgrade_between_fixed_user_images_renames_nothing(env, monkeypatch):
     notes = appimage.upgrade(appimage.plan_upgrade(b, P))
     assert (P / "drive_c" / "users" / "affinityonlinux" / "AppData").is_dir()
     assert not any("is now C:" in n for n in notes)
+
+
+# ── the Windows profile (discussion #252) ────────────────────────────────────
+
+
+def _broken(P: Path) -> None:
+    """An install from 3.3.3-4 to 3.3.3-6: an empty users folder."""
+    users = P / "drive_c" / "users"
+    import shutil
+    shutil.rmtree(users)
+    users.mkdir()
+
+
+def test_install_makes_the_profile_and_links_the_home_folders(env):
+    tmp, home = env
+    (home / "Desktop").mkdir()
+    image = make_image(tmp, windows_user="affinityonlinux")
+    assert not (image.prefix_dir / "drive_c" / "users").exists()
+    P = installed(tmp, home, image)
+    profile = P / "drive_c" / "users" / "affinityonlinux"
+    assert (profile / "Desktop").resolve() == home / "Desktop"
+    assert (profile / "AppData" / "Local" / "Temp").is_dir()
+    assert (profile / "Documents").is_dir() and not (profile / "Documents").is_symlink()
+    assert (P / "drive_c" / "users" / "Public" / "Desktop").is_dir()
+    # The image is only read.
+    assert not (image.prefix_dir / "drive_c" / "users").exists()
+
+
+def test_the_images_empty_profile_becomes_links_on_install(env):
+    from affinity_manager import winprofile
+    tmp, home = env
+    image = make_image(tmp, windows_user="affinityonlinux")
+    winprofile.ensure(image.prefix_dir, link_home=False)    # what build-appimage ships
+    (home / "Documents").mkdir()
+    P = installed(tmp, home, image)
+    docs = P / "drive_c" / "users" / "affinityonlinux" / "Documents"
+    assert docs.resolve() == home / "Documents"
+    assert not (image.prefix_dir / "drive_c" / "users" / "affinityonlinux"
+                / "Documents").is_symlink()
+
+
+def test_each_start_puts_back_the_missing_folders(env, monkeypatch):
+    tmp, home = env
+    image = make_image(tmp, windows_user="affinityonlinux")
+    P = installed(tmp, home, image)
+    _broken(P)
+    monkeypatch.setattr(appimage_cli.Ui, "info", lambda self, *a, **k: None)
+    assert appimage_cli.main(["--prefix", str(P), "--image-root", str(image.root),
+                              "prepare"]) == appimage_cli.EXIT_LAUNCH
+    profile = P / "drive_c" / "users" / "affinityonlinux"
+    assert (profile / "Desktop").is_dir()
+    assert (profile / "AppData" / "Local" / "Temp").is_dir()
+
+
+def test_upgrading_a_broken_install_gives_it_the_folders(env):
+    tmp, home = env
+    old = make_image(tmp, "old", version="3.3.3-6", built="2026-12-02T00:00:00+00:00",
+                     windows_user="affinityonlinux")
+    new = make_image(tmp, "new", version="3.3.3-7", built="2026-12-06T00:00:00+00:00",
+                     windows_user="affinityonlinux")
+    P = installed(tmp, home, old)
+    _broken(P)
+    add_user_data(P, home, user="affinityonlinux")
+    notes = appimage.upgrade(appimage.plan_upgrade(new, P))
+    profile = P / "drive_c" / "users" / "affinityonlinux"
+    assert (profile / "Desktop").is_dir()
+    assert (profile / "Documents").is_symlink()             # his, carried as it was
+    assert (profile / "AppData" / "Roaming" / "Affinity" / "Affinity" / "3.0"
+            / "sess.db").read_text() == "signed in"
+    assert any("missing Windows folder" in n for n in notes)
+
+
+def test_the_images_empty_profile_does_not_block_moving_the_login_profile(env, monkeypatch):
+    from affinity_manager import winprofile
+    tmp, home = env
+    new, P = _fixed(tmp, home, monkeypatch)
+    winprofile.ensure(new.prefix_dir, link_home=False)
+    appimage.upgrade(appimage.plan_upgrade(new, P))
+    users = P / "drive_c" / "users"
+    assert not (users / "joe").exists()
+    roaming = users / "affinityonlinux" / "AppData" / "Roaming" / "Affinity"
+    assert (roaming / "Affinity" / "3.0" / "sess.db").read_text() == "signed in"
 
 
 def test_windows_user_file_is_validated(tmp_path):
