@@ -12,7 +12,11 @@ each start the AppImage now looks at who holds those jobs:
   since they run it by its path.
 - another install: it asks once whether to take them over, and remembers a
   "keep" until a different install holds them. The manager, or
-  `--manage make-default`, changes it later.
+  `--manage make-default`, changes it later. Kept or not, the AppImage gets
+  a menu entry of its own, "Affinity — <name>", while another install is
+  the Default: the menu's plain "Affinity" starts that one, and with no
+  entry of its own the AppImage could only be started from its file
+  (discussion #252).
 
 The entries are the manager's own Default entries (defaultentry), written by
 the same code, so the manager reads an AppImage Default as one of its own and
@@ -33,6 +37,7 @@ from . import appimage, defaultentry, desktopentry, registry
 NAME = "Affinity AppImage"   # what the manager calls ~/.affinity-appimage-wineprefix
 KEPT = "default_kept"        # marker: the Default the user chose to keep
 TAKEN = "default_taken"      # marker: this install has made itself the Default once
+OWN_ENTRY = "menu_entry"     # marker: this install's own menu entry was written once
 NOBODY, THIS, OTHER = "nobody", "this", "other"
 MIME_DIR = "usr/share/affinity-manager/mime"
 THUMBNAILER = "affinity-on-linux.thumbnailer"
@@ -145,8 +150,51 @@ def make_default(P, image_root) -> list[str]:
     _icon(image_root)
     plan = defaultentry.plan(install_name(P), P)
     notes = defaultentry.apply(plan, definitions=lambda: install_definitions(image_root))
-    _mark(P, **{TAKEN: True, KEPT: None})
+    _remove_own_entry(P)
+    _mark(P, **{TAKEN: True, KEPT: None, OWN_ENTRY: None})
     return notes
+
+
+def own_entry_path(P) -> Path:
+    return desktopentry.entry_path(install_name(P), defaultentry.MENU_LABEL)
+
+
+def own_entry(P, image_root, image_path) -> list[str]:
+    """This install's own menu entry, for while another install is the
+    Default. Written once; rewritten when the AppImage has moved, since it
+    runs the AppImage by its path; not put back if somebody deleted it.
+    Notes for the user."""
+    P = Path(P).expanduser()
+    path = own_entry_path(P)
+    if path.is_file():
+        if not desktopentry.is_ours(path):
+            return []
+        try:
+            if image_path and str(image_path) in path.read_text(errors="replace"):
+                return []
+        except OSError:
+            return []
+    elif (appimage.read_marker(P) or {}).get(OWN_ENTRY):
+        return []
+    _icon(image_root)
+    try:
+        written = defaultentry.add_menu_entry(install_name(P), P)
+    except (OSError, FileExistsError) as exc:
+        return [f"No menu entry was made for this AppImage: {exc}"]
+    _mark(P, **{OWN_ENTRY: True})
+    return [(f"Added {defaultentry.menu_name(install_name(P))} to the application menu "
+             f"({written.name})")]
+
+
+def _remove_own_entry(P) -> None:
+    """Once this install is the Default, the menu's "Affinity" starts it: the
+    entry of its own that it wrote earlier would be a second one."""
+    if not (appimage.read_marker(P) or {}).get(OWN_ENTRY):
+        return
+    try:
+        defaultentry.remove_menu_entry(install_name(P))
+    except (OSError, PermissionError):
+        pass
 
 
 def runs_image(image_path) -> bool:

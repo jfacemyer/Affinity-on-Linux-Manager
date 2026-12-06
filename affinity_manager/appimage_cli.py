@@ -231,6 +231,9 @@ def _desktop(image, P, ui) -> None:
                     ui.info(_markup("\n".join(notes)))
             else:
                 appimagedefault.keep(P, holder)
+        if appimagedefault.holder(P).kind == appimagedefault.OTHER:
+            for note in appimagedefault.own_entry(P, image.root, image.path):
+                print(note, file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 -- reported; Affinity starts regardless
         print(f"Could not set up opening documents with this AppImage: {exc}",
               file=sys.stderr)
