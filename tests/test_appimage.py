@@ -426,6 +426,24 @@ def test_the_images_empty_profile_does_not_block_moving_the_login_profile(env, m
     assert (roaming / "Affinity" / "3.0" / "sess.db").read_text() == "signed in"
 
 
+def test_an_old_images_install_is_repaired_by_the_managers_own_code(env):
+    """The manager runs the image's own install and upgrade, and an image
+    from 3.3.3-4 to 3.3.3-6 makes no profile folders."""
+    from affinity_manager import appimagerun
+    tmp, home = env
+    image = make_image(tmp, windows_user="affinityonlinux")
+    P = installed(tmp, home, image)
+    _broken(P)
+    fake = tmp / "Affinity-old.AppImage"
+    fake.write_text("#!/bin/sh\necho 'PROGRESS 50 Upgrading'\n"
+                    "echo 'RESULT {\"notes\": [\"Upgraded\"]}'\n")
+    fake.chmod(0o755)
+    result = appimagerun.manage(fake, P, "upgrade")
+    assert result["notes"][0] == "Upgraded"
+    assert any("missing Windows folder" in n for n in result["notes"])
+    assert (P / "drive_c" / "users" / "affinityonlinux" / "Desktop").is_dir()
+
+
 def test_windows_user_file_is_validated(tmp_path):
     (tmp_path / probe.WINDOWS_USER_FILE).write_text("affinityonlinux\n")
     assert probe.windows_user(tmp_path) == "affinityonlinux"
