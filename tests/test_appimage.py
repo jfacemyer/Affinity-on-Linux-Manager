@@ -414,6 +414,38 @@ def test_upgrading_a_broken_install_gives_it_the_folders(env):
     assert any("missing Windows folder" in n for n in notes)
 
 
+def test_upgrading_a_broken_install_links_the_home_folders_it_never_had(env):
+    """Discussion #252: an install from 3.3.3-4 to 3.3.3-6 has no profile, and
+    the new image's are the build's empty folders. They become links to his
+    own, as on a fresh install; a folder he had stays as it was."""
+    from affinity_manager import winprofile
+    tmp, home = env
+    old = make_image(tmp, "old", version="3.3.3-6", built="2026-12-02T00:00:00+00:00",
+                     windows_user="affinityonlinux")
+    new = make_image(tmp, "new", version="3.3.3-7", built="2026-12-06T00:00:00+00:00",
+                     windows_user="affinityonlinux")
+    winprofile.ensure(new.prefix_dir, link_home=False)      # what build-appimage ships
+    P = installed(tmp, home, old)
+    _broken(P)
+    for name in ("Desktop", "Pictures", "Downloads"):
+        (home / name).mkdir()
+    old_profile = P / "drive_c" / "users" / "affinityonlinux"
+    (old_profile / "Pictures").mkdir(parents=True)
+    (old_profile / "Pictures" / "mine.png").write_text("his")    # plain, with a file
+    (old_profile / "Downloads").mkdir()                           # plain and empty: his choice
+    appimage.upgrade(appimage.plan_upgrade(new, P))
+    profile = P / "drive_c" / "users" / "affinityonlinux"
+    assert (profile / "Desktop").is_symlink()
+    assert (profile / "Desktop").resolve() == home / "Desktop"
+    assert not (profile / "Pictures").is_symlink()
+    assert (profile / "Pictures" / "mine.png").read_text() == "his"
+    assert not (home / "Pictures" / "mine.png").exists()
+    assert (profile / "Downloads").is_dir() and not (profile / "Downloads").is_symlink()
+    assert (profile / "Music").is_dir() and not (profile / "Music").is_symlink()   # no ~/Music
+    assert not (new.prefix_dir / "drive_c" / "users" / "affinityonlinux"
+                / "Desktop").is_symlink()                   # the image is only read
+
+
 def test_the_images_empty_profile_does_not_block_moving_the_login_profile(env, monkeypatch):
     from affinity_manager import winprofile
     tmp, home = env

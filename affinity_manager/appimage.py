@@ -606,6 +606,30 @@ def _adopt_profile(old: Path, new: Path) -> list[str]:
     return [f"Your Windows profile is now C:\\users\\{target} (it was {source})"]
 
 
+def _link_home_folders(old: Path, new: Path) -> list[str]:
+    """Desktop, Documents and the other folders Wine links into the home,
+    for an upgrade from an install that never had them (the AppImages
+    3.3.3-4 to 3.3.3-6 shipped an empty users folder): the image's empty
+    folders are cleared, so that repair_profile makes the links, as for a
+    fresh install. Run after the old profile is carried over, so nothing of
+    his is ever copied through a new link into his home. A folder the old
+    install had, linked or plain, stays as it was carried: he may have
+    unlinked it on purpose. Returns what was cleared."""
+    old_users = old / "drive_c" / "users"
+    profiles = ([d for d in old_users.iterdir()
+                 if d.is_dir() and not d.is_symlink() and d.name != winprofile.PUBLIC]
+                if old_users.is_dir() else [])
+    root = new / "drive_c" / "users" / winprofile.user_of(new)
+    cleared = []
+    for rel in winprofile.HOME_LINKS:
+        if any((d / rel).exists() or (d / rel).is_symlink() for d in profiles):
+            continue
+        path = root / rel
+        if path.is_dir() and not path.is_symlink() and winprofile.remove_empty_tree(path):
+            cleared.append(rel)
+    return cleared
+
+
 def repair_profile(prefix) -> list[str]:
     """Make the Windows profile folders an install lacks (winprofile): an
     install from the AppImages 3.3.3-4 to 3.3.3-6 has none, and every file
@@ -914,6 +938,7 @@ def upgrade(plan: UpgradePlan, progress=None) -> list[str]:
         _copy_users(users, new / "drive_c" / "users")
         notes += _adopt_profile(P, new)
     notes += _carry_fonts(P, new)
+    _link_home_folders(P, new)
     notes += repair_profile(new)
     letters = prefsseed.drive_letters(P)
     if letters and prefsseed.is_initialised(new):
