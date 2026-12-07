@@ -55,3 +55,22 @@ def test_the_shout_out_links_ryzendew_and_noah_and_opens_them(qapp, monkeypatch)
     monkeypatch.setattr(app.opener, "open_url", lambda url: opened.append(str(url)) or True)
     app.SponsorDialog().open_link("https://ko-fi.com/tlv")
     assert opened == ["https://ko-fi.com/tlv"]
+
+
+def test_report_a_problem_opens_a_new_issue_with_the_system_filled_in():
+    url = app.report_url("jfacemyer/Affinity-on-Linux-Manager",
+                         {"Manager": "1.2.3", "Distribution": "Manjaro", "Desktop": ""})
+    assert url.startswith("https://github.com/jfacemyer/Affinity-on-Linux-Manager/issues/new?body=")
+    from urllib.parse import parse_qs, urlparse
+    body = parse_qs(urlparse(url).query)["body"][0]
+    assert "- Manager: 1.2.3" in body and "- Distribution: Manjaro" in body
+    assert "Desktop" not in body                     # empty facts are left out
+    assert {repo for _, repo, _ in app.REPORT_PROJECTS} >= {
+        "jfacemyer/Affinity-on-Linux-Manager", "jfacemyer/Affinity-Wine-Builder",
+        "jfacemyer/AffinityOnLinuxLoader", "jfacemyer/AffinityDocumentTitle"}
+
+
+def test_system_facts_name_no_user():
+    import getpass
+    facts = app.system_facts()
+    assert getpass.getuser() not in " ".join(str(v) for v in facts.values())

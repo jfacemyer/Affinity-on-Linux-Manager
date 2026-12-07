@@ -49,6 +49,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QSplitter,
     QProgressBar,
@@ -2786,6 +2787,43 @@ class FindDialog(SizedDialog):
 # installer it hosts keeps its own Donate button for ryzendew.
 SPONSOR_URL = "https://github.com/sponsors/jfacemyer"
 
+# Report a problem: one entry per project, each its own issue tracker.
+# (label, repository, what belongs there)
+REPORT_PROJECTS = (
+    ("Affinity on Linux Manager", "jfacemyer/Affinity-on-Linux-Manager",
+     "This app: installing, prefixes, backups, settings copies, the state panel."),
+    ("Affinity Wine builds", "jfacemyer/Affinity-Wine-Builder",
+     "Affinity misbehaving under Wine: drawing, windows, dialogs, crashes, hangs."),
+    ("Affinity on Linux loader", "jfacemyer/AffinityOnLinuxLoader",
+     "The fixes applied to Affinity as it starts, and the launcher."),
+    ("Document title plugin", "jfacemyer/AffinityDocumentTitle",
+     "The document's name in Affinity's menu bar."),
+    ("Affinity AppImage", "jfacemyer/Affinity-on-Linux-AppImage",
+     "The one-file AppImage: its first start, upgrades and going back."),
+)
+
+
+def report_url(repo: str, facts: dict) -> str:
+    """A new issue on repo, its body started with what helps to know; the
+    user reads it and sends it himself."""
+    import urllib.parse
+    lines = ["**What happened**", "", "", "**What you expected**", "", "", "**Steps**", "", "",
+             "**System**"] + [f"- {k}: {v}" for k, v in facts.items() if v]
+    return (f"https://github.com/{repo}/issues/new?"
+            + urllib.parse.urlencode({"body": "\n".join(lines)}))
+
+
+def system_facts() -> dict:
+    """Manager version, distribution and desktop: nothing that names the user."""
+    distro = ""
+    with contextlib.suppress(OSError):
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.startswith("PRETTY_NAME="):
+                distro = line.split("=", 1)[1].strip().strip('"')
+    desktop = " ".join(p for p in (os.environ.get("XDG_CURRENT_DESKTOP", ""),
+                                   os.environ.get("XDG_SESSION_TYPE", "")) if p)
+    return {"Manager": __version__, "Distribution": distro, "Desktop": desktop}
+
 
 COPY_KINDS = (
     ("backup", "Backup",
@@ -4442,6 +4480,22 @@ class ManagerWindow(QMainWindow):
             layout.addWidget(button)
         return card
 
+    def report_problem(self, repo):
+        """A new issue on one project, with the system and the selected
+        prefix's Affinity and Wine filled in (no paths, no names)."""
+        facts = system_facts()
+        entry = self.selected_entry()
+        if entry:
+            with contextlib.suppress(Exception):
+                info = probe.describe(Path(entry["path"]).expanduser())
+                facts["Affinity"] = info.get("affinity_version") or ""
+                facts["Wine"] = info.get("wine") or ""
+        url = report_url(repo, facts)
+        if not opener.open_url(url):
+            QMessageBox.information(self, "Report a problem",
+                                    f"Couldn't open a browser. The address is:\n"
+                                    f"https://github.com/{repo}/issues/new")
+
     def open_sponsor_page(self):
         """The Sponsor window: the work, then the way to GitHub Sponsors."""
         SponsorDialog(self).exec()
@@ -4471,6 +4525,21 @@ class ManagerWindow(QMainWindow):
         sponsor_button.setToolTip(
             "What jfacemyer has built for Affinity on Linux, and what sponsoring supports")
         sponsor_button.clicked.connect(self.open_sponsor_page)
+
+        report_button = QPushButton("Report a problem")
+        report_button.setStyleSheet("padding: 4px 16px;")
+        report_button.setMinimumHeight(30)
+        report_button.setToolTip("Open a new issue for one of the projects, in your browser. "
+                                 "You read it and send it yourself.")
+        report_menu = QMenu(report_button)
+        for label, repo, what in REPORT_PROJECTS:
+            action = report_menu.addAction(label)
+            if action is not None:
+                action.setToolTip(what)
+                action.triggered.connect(lambda _=False, r=repo: self.report_problem(r))
+        report_menu.setToolTipsVisible(True)
+        report_button.setMenu(report_menu)
+        top_layout.addWidget(report_button)
         top_layout.addWidget(sponsor_button)
 
         settings_button = QPushButton("Settings")
