@@ -25,6 +25,7 @@ install or locate the AppImage (appimage_requested).
 
 from __future__ import annotations
 
+import html
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -767,9 +768,11 @@ class StatePanel(QFrame):
                 tip = row_tooltip(comp.title, comp.summary,
                                   "This comes with the AppImage; an upgrade from a newer "
                                   "AppImage changes it." if owned else "")
-                item.setToolTip(0, tip)
-                item.setToolTip(1, tip)
-                item.setToolTip(2, detail)
+                # Every column: the detail is the widest, and where the
+                # pointer usually is.
+                for col in range(self.tree.columnCount()):
+                    item.setToolTip(col, (f"<p>{html.escape(detail)}</p>" + tip)
+                                    if col == 2 and detail else tip)
                 self.tree.addTopLevelItem(item)
                 if installing or owned:
                     continue                    # no buttons while installing, or for the AppImage's
@@ -920,9 +923,11 @@ class StatePanel(QFrame):
         item.setData(1, Qt.ItemDataRole.UserRole, APPIMAGE)
         item.setForeground(0, QColor(c[key]))
         item.setFont(0, bold)
-        item.setToolTip(1, row_tooltip(APPIMAGE, "", facts.tooltip().replace("\n", "<br>")
-                                       .replace("<br>Double-click for more.", "")))
-        item.setToolTip(2, detail)
+        tip = row_tooltip(APPIMAGE, "", facts.tooltip().replace("\n", "<br>")
+                          .replace("<br>Double-click for more.", ""))
+        for col in range(self.tree.columnCount()):
+            item.setToolTip(col, (f"<p>{html.escape(detail)}</p>" + tip)
+                            if col == 2 and detail else tip)
         self.tree.addTopLevelItem(item)
 
         ask = self.appimage_requested.emit
