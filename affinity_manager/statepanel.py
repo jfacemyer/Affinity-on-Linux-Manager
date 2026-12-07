@@ -185,6 +185,20 @@ def row_tooltip(title: str, summary: str, note: str = "") -> str:
     return "<p>" + "</p><p>".join(parts) + "</p>"
 
 
+def appimage_row(st) -> tuple[str, str, str, str]:
+    """(glyph, word, color key, detail) for a row of an install that runs
+    from its AppImage: what the AppImage brought, never a problem to fix."""
+    if st.state in (State.MISSING, State.BROKEN, State.OFF):
+        return "○", "Not in the AppImage", "dim", st.detail
+    if st.state is State.UNKNOWN:
+        return ("–", "Not checked here", "dim",
+                "the AppImage starts Affinity with its own Wine; Start and check reports it")
+    detail = st.detail
+    if st.state is State.OUTDATED and st.available:
+        detail += f"; a newer AppImage brings {st.available}"
+    return "●", "In the AppImage", "ok", detail
+
+
 def appimage_facts(prefix) -> AppImageFacts | None:
     """The AppImage row's facts, or None for a prefix no AppImage made."""
     inst = appimage.inspect(prefix)
@@ -754,8 +768,11 @@ class StatePanel(QFrame):
                     glyph, word, color_key = "●", "In the AppImage", "ok"
                     detail = ("Wine " + (f"{self._appimage.wine} " if self._appimage and self._appimage.wine
                                          else "") + "inside the AppImage, which starts Affinity")
-                elif owned and st.state is not State.OK:
-                    color_key = "dim"       # shown, not acted on: it comes with the AppImage
+                elif owned:
+                    # The AppImage supersedes the manager's own idea of each
+                    # piece: what is there is what the AppImage brought, and
+                    # only an upgrade from a newer AppImage changes it.
+                    glyph, word, color_key, detail = appimage_row(st)
                 item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, "",
                                         installlog.duration(self._elapsed(comp.key))])
                 item.setTextAlignment(4, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -808,7 +825,8 @@ class StatePanel(QFrame):
                       "it is upgraded (AppImage row, Manage)")]
         if problems:
             parts.append(f"{problems} to update or repair")
-        advice = [comp.title for comp, st in self._results if st.state is State.OK and st.advice]
+        advice = [] if owned else [comp.title for comp, st in self._results
+                                   if st.state is State.OK and st.advice]
         if advice:
             parts.append(f"a suggestion for {advice[0]}" if len(advice) == 1
                          else f"{len(advice)} suggestions")

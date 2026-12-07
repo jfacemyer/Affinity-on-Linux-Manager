@@ -154,6 +154,29 @@ def test_an_appimage_install_shows_its_pieces_but_offers_nothing_to_change(tmp_p
     assert "to update or repair" not in panel.summary.text()
 
 
+def test_the_appimage_supersedes_every_rows_own_verdict(tmp_path):
+    # Not "Update" or "Missing": what the AppImage brought, and what would change it.
+    from affinity_manager.setup import checks
+    from affinity_manager.setup.engine import State, Status
+    comps = {c.key: c for c in checks.components()}
+    panel = statepanel.StatePanel()
+    panel._prefix = tmp_path
+    panel._checked(str(tmp_path), [
+        (comps["loader"], Status(State.OUTDATED, "loader 1.0.2", available="1.2.0")),
+        (comps["msxml"], Status(State.MISSING, "MSXML 3 and 6 are not installed")),
+        (comps["opencl"], Status(State.UNKNOWN, "no Wine build to start Affinity with")),
+        (comps["dotnet48"], Status(State.OK, ".NET Framework 4.8", advice="Differs"))],
+        facts(wine="11.22-r4"))
+    rows = {r.text(1): r for r in (panel.tree.topLevelItem(i)
+                                   for i in range(panel.tree.topLevelItemCount())) if r is not None}
+    loader = next(r for t, r in rows.items() if "loader" in t.lower())
+    assert loader.text(0) == "● In the AppImage" and "a newer AppImage brings 1.2.0" in loader.text(2)
+    assert rows["MSXML"].text(0) == "○ Not in the AppImage"
+    assert rows["OpenCL"].text(0) == "– Not checked here"
+    assert rows[".NET Framework 4.8"].text(0) == "● In the AppImage"      # no "Differs"
+    assert "suggestion" not in panel.summary.text()
+
+
 def test_manage_offers_managing_it_as_a_regular_prefix(tmp_path):
     _panel, _row, button, asked = shown(facts(), tmp_path)
     actions(button)["Manage as a regular prefix…"].trigger()
