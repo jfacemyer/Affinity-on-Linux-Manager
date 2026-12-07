@@ -827,3 +827,26 @@ def test_an_upgrade_carries_the_canva_sign_in(env):
     dkey = signincopy._encryption_key(dest)
     entry = regfile.read_values(dest, key)['"Password"']
     assert signincopy.rc4(dkey, signincopy._hex_data(entry)) == b"token"
+
+
+def test_an_install_can_be_managed_as_a_regular_prefix_and_still_upgraded(env):
+    tmp, home = env
+    _old, new, P, _profile = _two(tmp, home)
+    assert appimage.inspect(P).kind == appimage.LINKED
+    appimage.make_regular(P)
+    inst = appimage.inspect(P)
+    assert inst.kind == appimage.UNPACKED
+    assert inst.image_version == "3.3.1-1"                   # where it came from is kept
+    assert inst.history[-1]["event"] == "managed as a regular prefix"
+    with pytest.raises(appimage.AppImageError, match="already managed"):
+        appimage.make_regular(P)
+    # A later upgrade keeps it self-contained, with that AppImage's Wine copied in.
+    appimage.upgrade(appimage.plan_upgrade(new, P))
+    after = appimage.inspect(P)
+    assert after.kind == appimage.UNPACKED and after.image_version == "3.3.2-1"
+    assert (P / appimage.WINE_LINK).is_symlink()
+
+
+def test_only_an_appimage_install_can_be_made_regular(tmp_path):
+    with pytest.raises(appimage.AppImageError, match="not an AppImage install"):
+        appimage.make_regular(make_prefix(tmp_path / "plain"))

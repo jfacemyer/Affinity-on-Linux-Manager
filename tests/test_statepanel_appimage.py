@@ -126,3 +126,51 @@ def test_the_window_has_no_appimage_button_and_copies_has_no_captions():
     source = (Path(__file__).resolve().parents[1] / "AffinityLinuxManager.py").read_text()
     assert "appimage_button" not in source.replace("install_appimage_button", "")
     assert "COPY_CAPTIONS" not in source
+
+
+def owned_panel(tmp_path, f=None):
+    """A prefix that runs from its AppImage, with a Wine row and an outdated loader."""
+    from affinity_manager.setup import checks
+    from affinity_manager.setup.engine import State, Status
+    comps = {c.key: c for c in checks.components()}
+    results = [(comps["wine"], Status(State.MISSING, "no Wine build linked to this prefix")),
+               (comps["loader"], Status(State.OUTDATED, "loader 1.0.2", available="1.1.0"))]
+    panel = statepanel.StatePanel()
+    panel._prefix = tmp_path
+    panel._checked(str(tmp_path), results, f or facts(wine="11.22-r3"))
+    rows = {r.text(1): r for r in (panel.tree.topLevelItem(i)
+                                   for i in range(panel.tree.topLevelItemCount())) if r is not None}
+    return panel, rows
+
+
+def test_an_appimage_install_shows_its_pieces_but_offers_nothing_to_change(tmp_path):
+    panel, rows = owned_panel(tmp_path)
+    wine = next(r for t, r in rows.items() if t.startswith("Wine"))
+    assert wine.text(0) == "● In the AppImage" and "11.22-r3 inside the AppImage" in wine.text(2)
+    loader = next(r for t, r in rows.items() if "loader" in t.lower())
+    assert panel.tree.itemWidget(loader, 3) is None and panel.tree.itemWidget(wine, 3) is None
+    assert not panel.update_all.isEnabled() and panel.planned() == []
+    assert panel.summary.text().startswith("Runs from its AppImage")
+    assert "to update or repair" not in panel.summary.text()
+
+
+def test_manage_offers_managing_it_as_a_regular_prefix(tmp_path):
+    _panel, _row, button, asked = shown(facts(), tmp_path)
+    actions(button)["Manage as a regular prefix…"].trigger()
+    assert asked == ["regular"]
+
+
+def test_a_lost_appimage_offers_three_ways_out(tmp_path):
+    _panel, row, button, _asked = shown(facts(image=None, image_was="/old/A.AppImage"), tmp_path)
+    assert list(actions(button))[:3] == ["Locate the AppImage…", "Upgrade from another AppImage…",
+                                         "Manage as a regular prefix…"]
+    assert "manage it as a regular prefix" in row.text(2)
+
+
+def test_a_self_contained_install_is_managed_like_any_prefix(tmp_path):
+    panel, rows = owned_panel(tmp_path, facts(linked=False, image=None))
+    loader = next(r for t, r in rows.items() if "loader" in t.lower())
+    assert panel.tree.itemWidget(loader, 3) is not None
+    assert panel.update_all.isEnabled() or panel.busy
+    _panel, _row, button, _asked = shown(facts(linked=False, image=None), tmp_path)
+    assert "Manage as a regular prefix…" not in actions(button)

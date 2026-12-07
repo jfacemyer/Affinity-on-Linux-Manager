@@ -121,6 +121,7 @@ class AppImageFacts:
     previous_size: int
     interrupted: str | None
     snapshots: int
+    wine: str = ""                  # the Wine inside the AppImage, as its manifest says
 
     @property
     def missing(self) -> bool:
@@ -131,7 +132,9 @@ class AppImageFacts:
             return self.interrupted + " Finish it, or go back to how it was."
         if self.missing:
             return ("The AppImage it runs from is not where it was"
-                    + (f" ({self.image_was})" if self.image_was else "") + ". Locate it.")
+                    + (f" ({self.image_was})" if self.image_was else "")
+                    + ". Locate it, upgrade from another AppImage, or manage it as a "
+                    "regular prefix (Manage).")
         parts = [f"From AppImage {self.version}" + (f", built {self.built[:10]}" if self.built else "")]
         parts.append("runs from it" if self.linked else "self-contained")
         if self.previous_affinity is not None:
@@ -140,10 +143,13 @@ class AppImageFacts:
         return " · ".join(parts)
 
     def tooltip(self) -> str:
-        lines = [("Runs from its AppImage: Wine is inside the AppImage file, which "
-                  "starts it and offers each newer AppImage's upgrade.") if self.linked else
-                 ("Self-contained: the AppImage's Wine was copied in, so it runs "
-                  "without the AppImage, like any managed prefix.")]
+        lines = [("Runs from its AppImage: Wine and the fixes are inside the AppImage "
+                  "file, which starts it and offers each newer AppImage's upgrade. The "
+                  "pieces above are shown, not changed: an upgrade would replace them. "
+                  "Manage > Manage as a regular prefix hands them to the manager.")
+                 if self.linked else
+                 ("Self-contained: runs without the AppImage, on the Wine linked into "
+                  "it, and the manager updates it like any other prefix.")]
         if self.linked:
             lines.append(f"AppImage: {self.image or 'not found'}")
         lines.append(f"Affinity {self.affinity or 'not installed'}")
@@ -175,6 +181,7 @@ def appimage_facts(prefix) -> AppImageFacts | None:
         previous_size=probe.disk_usage(prev.path) if prev else 0,
         interrupted=appimage.interrupted(inst.path),
         snapshots=len(appimage.list_snapshots(inst.path)),
+        wine=inst.wine if inst.image.get("wine") else "",
     )
 
 
@@ -212,7 +219,7 @@ class StatePanel(QFrame):
     pause_requested = pyqtSignal()  # ty: ignore[missing-argument] -- Pause, or Resume when paused
     cancel_requested = pyqtSignal()  # ty: ignore[missing-argument]
     release_requested = pyqtSignal()  # ty: ignore[missing-argument] -- the lock's Release
-    # "resume", "upgrade", "switch", "remove-previous" or "locate"
+    # "resume", "upgrade", "switch", "remove-previous", "locate" or "regular"
     appimage_requested = pyqtSignal(str)  # ty: ignore[missing-argument]
     # (component key, choice key, payload): one of a row's own choices
     choice_requested = pyqtSignal(str, str, object)  # ty: ignore[missing-argument]
@@ -380,10 +387,18 @@ class StatePanel(QFrame):
             out["desktop_scale"] = screen.devicePixelRatio() or 1.0
         return out
 
+    def appimage_owned(self) -> bool:
+        """The prefix runs from its AppImage, which owns Wine and the pieces:
+        its rows are shown, never acted on, since the next upgrade replaces
+        whatever the manager would change."""
+        return self._appimage is not None and self._appimage.linked
+
     def planned(self) -> list[str]:
         """What Update all would do, from the last check: "Repair WinRT
         metadata", one line per row, in order (decision 18: it says first)."""
-        out = []
+        out: list[str] = []
+        if self.appimage_owned():
+            return out
         for comp, st in self._results or []:
             if not isinstance(st, Status) or st.state is State.OFF or not st.action:
                 continue
@@ -588,6 +603,7 @@ class StatePanel(QFrame):
     def _fill(self) -> None:
         c = self._colors()
         installing = self.installing()
+        owned = not installing and self.appimage_owned()
         self.tree.clear()
         bold = QFont(self.tree.font())
         bold.setBold(True)
@@ -614,18 +630,25 @@ class StatePanel(QFrame):
                     glyph, word = ("–", "Left out") if comp.key in self._install_skip else TO_DO
                     color_key = "dim"
                 detail = st.detail + (f" → {st.available}" if st.available else "")
+                if owned and comp.key == "wine":
+                    glyph, word, color_key = "●", "In the AppImage", "ok"
+                    detail = ("Wine " + (f"{self._appimage.wine} " if self._appimage and self._appimage.wine
+                                         else "") + "inside the AppImage, which starts Affinity")
+                elif owned and st.state is not State.OK:
+                    color_key = "dim"       # shown, not acted on: it comes with the AppImage
                 item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, ""])
                 item.setData(0, Qt.ItemDataRole.UserRole, comp.key)
                 item.setData(1, Qt.ItemDataRole.UserRole, comp.title)
                 color = QColor(c.get(color_key) or c.get("blue_text") or SYSTEM_COLORS["ok"])
                 item.setForeground(0, color)
                 item.setFont(0, bold)
-                tip = comp.summary + "\nDouble-click for more."
+                tip = comp.summary + ("\nThis comes with the AppImage; an upgrade from a newer "
+                                      "AppImage changes it." if owned else "") + "\nDouble-click for more."
                 item.setToolTip(1, tip)
                 item.setToolTip(2, detail)
                 self.tree.addTopLevelItem(item)
-                if installing:
-                    continue                    # no buttons while installing
+                if installing or owned:
+                    continue                    # no buttons while installing, or for the AppImage's
                 # An optional piece that is not installed has a button, but is
                 # no problem, and Update all leaves it out.
                 optional = st.state is State.OFF
@@ -653,6 +676,9 @@ class StatePanel(QFrame):
         ok = sum(1 for st in counted if st.state is State.OK)
         total = len(counted)
         parts = [f"{ok} of {total} OK"]
+        if owned:
+            parts = [("Runs from its AppImage: the pieces come with it and change when "
+                      "it is upgraded (AppImage row, Manage)")]
         if problems:
             parts.append(f"{problems} to update or repair")
         advice = [comp.title for comp, st in self._results if st.state is State.OK and st.advice]
@@ -670,6 +696,10 @@ class StatePanel(QFrame):
         self.start_button.setEnabled(has_affinity and not self.busy)
         self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
         self.update_all.setEnabled(fixable > 0 and not self.busy)
+        self.update_all.setToolTip(
+            "This install runs from its AppImage, which brings its own Wine and fixes. "
+            "Upgrade it from a newer AppImage, or Manage > Manage as a regular prefix."
+            if owned else "Install, repair or update everything listed that the manager can.")
         if installing:
             done, total = self._overall()
             self.install_bar.setRange(0, max(1, total))
@@ -779,8 +809,11 @@ class StatePanel(QFrame):
             menu = QMenu(button)
             if facts.missing:
                 menu.addAction("Locate the AppImage…", lambda: ask("locate"))
+                menu.addAction("Upgrade from another AppImage…", lambda: ask("upgrade"))
+                menu.addAction("Manage as a regular prefix…", lambda: ask("regular"))
                 menu.addSeparator()
-            menu.addAction("Upgrade from a newer AppImage…", lambda: ask("upgrade"))
+            else:
+                menu.addAction("Upgrade from a newer AppImage…", lambda: ask("upgrade"))
             back = menu.addAction(
                 f"Go back to Affinity {facts.previous_affinity or '?'}, kept from the last upgrade"
                 if facts.previous_affinity is not None else "Go back to the previous install",
@@ -795,6 +828,12 @@ class StatePanel(QFrame):
             if facts.linked and not facts.missing:
                 menu.addSeparator()
                 menu.addAction("Locate the AppImage…", lambda: ask("locate"))
+                menu.addAction("Manage as a regular prefix…", lambda: ask("regular"))
+            menu.setToolTipsVisible(True)
+            for action in menu.actions():
+                if action.text() == "Manage as a regular prefix…":
+                    action.setToolTip("Link the manager's Wine into it and look after its pieces "
+                                      "like any other prefix's. It no longer needs the AppImage.")
             button.setMenu(menu)
             button.setToolTip("Upgrade this install from a newer AppImage, go back to the "
                               "install kept from the last upgrade, or delete that.")

@@ -28,7 +28,8 @@ def flow(window, monkeypatch):
         installing=lambda: False)
     w._restatus = lambda name: None
     for name in ("install_prefix", "_install_step", "_installed", "_run_task", "_install_log",
-                 "_install_activity", "_install_pause", "_install_paused", "_install_cancel"):
+                 "_install_activity", "_install_pause", "_install_paused", "_install_cancel",
+                 "_appimage_owns"):
         setattr(w, name, types.MethodType(getattr(app.ManagerWindow, name), w))
     w._refuse = lambda exc: calls.append(("refused", str(exc)))
     w._default_if_none = lambda n: calls.append(("default", n))

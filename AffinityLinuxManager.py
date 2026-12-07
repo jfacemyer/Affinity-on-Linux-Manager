@@ -3720,7 +3720,8 @@ class AppImageActions:
 
     def run(self, what: str) -> None:
         {"resume": self._resume, "upgrade": self._upgrade, "switch": self._switch,
-         "remove-previous": self._remove_previous, "locate": self._locate}[what]()
+         "remove-previous": self._remove_previous, "locate": self._locate,
+         "regular": self._make_regular}[what]()
 
     def _done(self, title, notes, error):
         self.manager.refresh()
@@ -3769,6 +3770,11 @@ class AppImageActions:
                 f"It has Affinity {inst.get('affinity') or '?'} now.\n\n"
                 "Your settings, presets, fonts and sign-in are saved first and "
                 "carried into the upgraded install.")
+        current = appimage.inspect(self.path)
+        if current is not None and current.kind == appimage.UNPACKED:
+            text += (f"\n\nIt is managed as a regular prefix: the upgrade copies the "
+                     f"AppImage's Wine {image.get('wine') or ''} in, in place of the one it "
+                     "runs on now, and the manager keeps looking after it.").replace("  ", " ")
         if relation == "same":
             text += "\n\nThis is the AppImage the install already came from."
         elif relation == "older":
@@ -3838,6 +3844,63 @@ class AppImageActions:
         self._in_background("Delete the kept install",
                             f"Deleting the install kept from the last upgrade of {self.entry['name']}",
                             appimage.remove_previous, "Deleted", "Could not delete it")
+
+    def _make_regular(self):
+        """Hand an install that runs from its AppImage to the manager: the
+        recommended Wine linked in, the marker made self-contained, its menu
+        entries rewritten to start it on that Wine."""
+        name = self.entry["name"]
+        try:
+            build = setup_catalog.load().recommended_wine()
+        except (OSError, setup_catalog.CatalogError) as exc:
+            QMessageBox.warning(self.manager, "Cannot do that", f"The catalog could not be read: {exc}")
+            return
+        activity = liveness.scan(self.path)
+        if activity.state != liveness.QUIET:
+            QMessageBox.information(self.manager, "Close it first",
+                                    f"{activity.summary()}\n\nClose Affinity in {name}, then try again.")
+            return
+        if QMessageBox.question(
+                self.manager, "Manage as a regular prefix?",
+                f"{name} runs from its AppImage now, which brings its own Wine and fixes.\n\n"
+                f"The manager links Wine {build.id} into it and from then on installs, "
+                "updates and repairs its pieces like any other prefix's; the state panel "
+                "then shows what it can update. It no longer needs the AppImage to start, "
+                "and its menu entries are rewritten to match.\n\n"
+                "Your settings, sign-in, documents and the install kept from the last "
+                "upgrade are not touched. Upgrading it later from an AppImage still "
+                "works: it copies that AppImage's Wine in, and the manager keeps looking "
+                "after it.",
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Ok) != QMessageBox.StandardButton.Ok:
+            return
+        notes: list[str] = []
+
+        def work(_progress):
+            appimage.make_regular(self.path)
+            notes.append("Now managed as a regular prefix.")
+            ctx = setup_engine.Context(prefix=self.path, log=notes.append,
+                                       options={"base": registry.base_dir()})
+            try:
+                setup_checks.fix(ctx, ["wine"])
+            except setup_engine.InstallError as exc:
+                raise RuntimeError(
+                    f"It is managed as a regular prefix now, but Wine could not be "
+                    f"linked in: {exc}\n\nUse Install on its Wine row to try again.") from exc
+            try:
+                notes.extend(defaultentry.refresh_entries(name, self.path))
+            except (OSError, FileNotFoundError) as exc:
+                notes.append(f"Its menu entries could not be rewritten: {exc}")
+            return notes
+
+        def finished(result, error):
+            prefixlog.write(name, "Managed as a regular prefix" + (f"; stopped: {error}" if error else ""))
+            self._done("Could not finish" if error else "Managed as a regular prefix",
+                       (result or notes)[-12:] + ["Update all now offers whatever else it can update."],
+                       str(error) if error else None)
+
+        self.manager._run_task(name, "Manage as a regular prefix",
+                               f"Linking Wine {build.id} into {name}", work, finished)
 
     def _locate(self):
         found = appimagerun.candidates()
@@ -6422,6 +6485,21 @@ class ManagerWindow(QMainWindow):
         box = QMessageBox.warning if report.worst == startcheck.PROBLEM else QMessageBox.information
         box(self, f"Start and check: {name}", startcheck.summary(report))
 
+    def _appimage_owns(self, entry, what: str) -> bool:
+        """True (and says so) when the prefix runs from its AppImage, which
+        owns its Wine and pieces: the manager leaves them alone, since the
+        next upgrade would replace what it changed."""
+        inst = appimage.inspect(Path(entry["path"]).expanduser())
+        if inst is None or inst.kind != appimage.LINKED:
+            return False
+        QMessageBox.information(
+            self, what,
+            f"{entry['name']} runs from its AppImage, which brings its own Wine and "
+            "fixes; an upgrade from the next AppImage would replace anything changed "
+            "here.\n\nUpgrade it from a newer AppImage, or choose Manage > Manage as a "
+            "regular prefix in its AppImage row to have the manager look after it.")
+        return True
+
     def fix_components(self, keys):
         """The state panel's Update / Install / Repair, and Update all.
 
@@ -6431,6 +6509,8 @@ class ManagerWindow(QMainWindow):
         verified against the catalog."""
         entry = self.selected_entry()
         if not entry:
+            return
+        if self._appimage_owns(entry, "Update"):
             return
         name, path = entry["name"], Path(entry["path"]).expanduser()
         activity = liveness.scan(path)
@@ -6481,7 +6561,7 @@ class ManagerWindow(QMainWindow):
         through the lock and off the UI thread like a fix, and only with
         Affinity closed, since most of them write the registry."""
         entry = self.selected_entry()
-        if not entry:
+        if not entry or self._appimage_owns(entry, "Change"):
             return
         name, path = entry["name"], Path(entry["path"]).expanduser()
         activity = liveness.scan(path)
@@ -6761,7 +6841,7 @@ class ManagerWindow(QMainWindow):
         registered from another Wine's folder -- Affinity's bold text then
         falls back to Arial Narrow and Yahei."""
         entry = self.selected_entry()
-        if not entry:
+        if not entry or self._appimage_owns(entry, "Check fonts"):
             return
         name, path = entry["name"], Path(entry["path"]).expanduser()
         fonts = next(c for c in setup_checks.components() if c.key == "fonts")

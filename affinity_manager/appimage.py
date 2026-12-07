@@ -371,6 +371,26 @@ def remember_image(prefix, image_path) -> None:
     write_marker(prefix, None, inst.kind, base=base, image_path=image_path)
 
 
+def make_regular(prefix) -> dict:
+    """Manage an install that runs from its AppImage as a regular prefix.
+
+    Only the marker changes, to the self-contained kind: from then on the
+    manager starts it on the Wine linked into it (the caller links one) and
+    installs, updates and repairs its pieces like any other prefix's. Its
+    settings, history and kept install are left as they are, and an upgrade
+    from an AppImage later still works: it copies that AppImage's Wine in,
+    and the install stays self-contained."""
+    inst = inspect(prefix)
+    if inst is None:
+        raise AppImageError(f"{prefix} is not an AppImage install.")
+    if inst.kind != LINKED:
+        raise AppImageError(f"{prefix} is already managed as a regular prefix.")
+    if interrupted(inst.path):
+        raise AppImageError(f"{interrupted(inst.path)} Finish or undo it first.")
+    return write_marker(inst.path, None, UNPACKED, base=dict(inst.marker),
+                        event="managed as a regular prefix")
+
+
 def decline(prefix, image: Image) -> None:
     """Remember "not now" for this image, so it does not ask on every start."""
     inst = inspect(prefix)
