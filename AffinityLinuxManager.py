@@ -88,6 +88,7 @@ from affinity_manager import (
     selfentry,
     selfupdate,
     signin,
+    signincopy,
     singleinstance,
     registry,
     ui,
@@ -1178,6 +1179,18 @@ class CarrySettingsDialog(SizedDialog):
         self.letters_layout.setContentsMargins(12, 0, 0, 0)
         layout.addWidget(self.letters_holder)
 
+        layout.addSpacing(6)
+        layout.addWidget(QLabel("<b>Canva sign-in</b>"))
+        self.sign_in = QCheckBox("Copy the Canva sign-in, so Affinity starts signed in")
+        self.sign_in.setToolTip(
+            "Affinity keeps the sign-in in Wine's credential store, not with its "
+            "settings. It is copied for this prefix and replaces any sign-in it had.")
+        layout.addWidget(self.sign_in)
+        self.sign_in_note = QLabel("")
+        self.sign_in_note.setWordWrap(True)
+        self.sign_in_note.setObjectName("descriptionLabel")
+        layout.addWidget(self.sign_in_note)
+
         self.replace = QCheckBox(
             "Replace what is in this prefix (what is there is renamed aside "
             "first, not deleted)")
@@ -1207,6 +1220,7 @@ class CarrySettingsDialog(SizedDialog):
                 "or a copy on another disk works just as well.")
             self.source_banner.set_prefix(None)
             self._letters_for(None)
+            self._sign_in_for(None)
             return
         self._describe(source)
 
@@ -1238,6 +1252,34 @@ class CarrySettingsDialog(SizedDialog):
         self.source_banner.set_prefix(home, name=f"{home.name} (the source)"
                                       if home else None)
         self._letters_for(source)
+        self._sign_in_for(home)
+
+    # -- the Canva sign-in -----------------------------------------------------
+
+    def _sign_in_for(self, home):
+        """Offered when the source prefix is signed in. A Settings folder
+        outside a prefix (a backup, say) has no credential store to copy."""
+        self.sign_in_source = None
+        entries = signincopy.signed_in(home) if home else 0
+        ready = prefsseed.is_initialised(self.dest_prefix)
+        if home is None:
+            note = "This source is not inside a prefix, so it has no sign-in to copy."
+        elif not entries:
+            note = f"{home.name} is not signed in to Canva."
+        elif not ready:
+            note = ("This prefix has not been set up by Wine yet. Install into it "
+                    "first, then copy again.")
+        else:
+            note = ""
+            self.sign_in_source = home
+        self.sign_in.setEnabled(self.sign_in_source is not None)
+        self.sign_in.setChecked(self.sign_in_source is not None)
+        self.sign_in_note.setText(note)
+        self.sign_in_note.setVisible(bool(note))
+
+    def chosen_sign_in(self):
+        """The prefix to copy the sign-in from, or None."""
+        return self.sign_in_source if self.sign_in.isChecked() else None
 
     # -- drive letters -------------------------------------------------------
 
@@ -4092,6 +4134,7 @@ class ManagerWindow(QMainWindow):
         if source is None:
             return
         letters = dialog.chosen_letters()
+        sign_in_from = dialog.chosen_sign_in()
 
         try:
             self._busy_start(f"Copying settings into {entry['name']}",
@@ -4121,12 +4164,15 @@ class ManagerWindow(QMainWindow):
             except prefsseed.PrefixNotReady as exc:
                 drive_notes = [str(exc)]
 
+        sign_in_note = self._copy_sign_in(sign_in_from, path) if sign_in_from else ""
+
         prefixlog.write(entry["name"],
                         "Settings copied from %s: %d added, %d replaced, %d kept; "
-                        "also %s; drive letters: %s"
+                        "also %s; drive letters: %s; Canva sign-in: %s"
                         % (source.path, len(result.added), len(result.replaced),
                            len(result.kept), ", ".join(result.extras) or "nothing",
-                           "; ".join(drive_notes) or "none"))
+                           "; ".join(drive_notes) or "none",
+                           sign_in_note or "not copied"))
         self._busy_done(f"Settings copied into {entry['name']}", owner=entry["name"])
 
         lines = [f"{len(result.added)} added and {len(result.replaced)} replaced "
@@ -4137,8 +4183,25 @@ class ManagerWindow(QMainWindow):
             lines.append(f"What was there is kept at {result.saved_aside.name}.")
         if drive_notes:
             lines.append("Drive letters:\n  " + "\n  ".join(drive_notes))
+        if sign_in_note:
+            lines.append(f"Canva sign-in: {sign_in_note}.")
         QMessageBox.information(self, "Settings copied", "\n\n".join(lines))
         return True
+
+    @staticmethod
+    def _copy_sign_in(source_prefix, dest_prefix) -> str:
+        """Copy the Canva sign-in; what happened, in a few words. Wine must
+        not be running in the destination: the wineserver would write its own
+        copy of the registry back over the change when it exits."""
+        scan = liveness.scan(dest_prefix)
+        if scan.state != liveness.QUIET:
+            return f"not copied, because Wine is running there ({scan.summary()})"
+        try:
+            count = signincopy.copy(source_prefix, dest_prefix)
+        except OSError as exc:
+            return f"not copied: {exc}"
+        return (f"copied from {Path(source_prefix).name}" if count
+                else f"{Path(source_prefix).name} is not signed in")
 
     # ── recovery ─────────────────────────────────────────────────────────────
 
