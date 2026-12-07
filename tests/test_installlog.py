@@ -175,3 +175,19 @@ def test_the_chosen_size_survives_a_restart_of_the_manager():
     options, skip = registry.install_pending(reg.entries[0])
     assert options["interface_dpi"] == 168 and options["interface_chosen"] is True
     assert checks.install_size(options) == (168, True) and skip == {"webview2"}
+
+
+def test_help_headings_have_room_above_them():
+    from affinity_manager import helpwindow
+    win = helpwindow.HelpWindow(None)
+    win.show_page("components.md")
+    doc = win.text.document()
+    margins = {}
+    block = doc.begin()
+    while block.isValid():
+        level = block.blockFormat().headingLevel()
+        if level:
+            margins.setdefault(level, []).append(block.blockFormat().topMargin())
+        block = block.next()
+    line = helpwindow.QFontMetricsF(win.text.font()).lineSpacing()
+    assert min(margins[3]) >= line * 1.4 and min(margins[2]) >= line * 1.9

@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from PyQt6.QtCore import QTimer, QUrl
-from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QColor, QFontMetricsF, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -73,6 +73,12 @@ def slug(heading: str) -> str:
     return s.replace(" ", "-")
 
 
+# Space above a heading, in lines of body text, by level: a section starts
+# clearly apart from the one before it. Qt's Markdown reader gives headings
+# barely more room than a paragraph, and style sheets do not reach them.
+HEADING_SPACE = {1: 0.6, 2: 2.0, 3: 1.5, 4: 1.0}
+
+
 class HelpWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -103,6 +109,7 @@ class HelpWindow(QDialog):
                 self.text.setPlainText(f"The help page {path} could not be read: {exc}")
                 return
             self._color_links()
+            self._space_headings()
             self.current = name
             names = [p for _, p in PAGES]
             if name in names and self.pages.currentRow() != names.index(name):
@@ -132,6 +139,24 @@ class HelpWindow(QDialog):
                 return True
             block = block.next()
         return False
+
+    def _space_headings(self) -> None:
+        doc = self.text.document()
+        if doc is None:
+            return
+        line = QFontMetricsF(self.text.font()).lineSpacing()
+        cursor = QTextCursor(doc)
+        block = doc.begin()
+        first = True
+        while block.isValid():
+            level = block.blockFormat().headingLevel()
+            if level and not first:
+                fmt = QTextBlockFormat()
+                fmt.setTopMargin(line * HEADING_SPACE.get(level, 1.0))
+                cursor.setPosition(block.position())
+                cursor.mergeBlockFormat(fmt)
+            first = False
+            block = block.next()
 
     def _color_links(self) -> None:
         """Qt's Markdown reader paints links in the application palette's
