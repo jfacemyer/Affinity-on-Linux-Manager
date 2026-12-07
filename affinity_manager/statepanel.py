@@ -742,6 +742,9 @@ class StatePanel(QFrame):
         bold = QFont(self.tree.font())
         bold.setBold(True)
         problems = fixable = 0
+        # An AppImage install's own rows first: the AppImage is what it runs
+        # from, and what changes it (Manage: upgrade, locate, convert).
+        problems += 0 if installing else self._fill_appimage(c, bold)
         for group in checks.GROUPS:
             rows = [(comp, st) for comp, st in self._results if getattr(comp, "group", "") == group]
             if not rows:
@@ -815,7 +818,6 @@ class StatePanel(QFrame):
                     widgets.append(button)
                 widgets += self._choice_buttons(comp, st)
                 self._place(item, widgets)
-        problems += 0 if installing else self._fill_appimage(c, bold)
         counted = [st for _, st in self._results if st.state is not State.OFF]
         ok = sum(1 for st in counted if st.state is State.OK)
         total = len(counted)

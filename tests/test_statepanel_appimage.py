@@ -197,3 +197,9 @@ def test_a_self_contained_install_is_managed_like_any_prefix(tmp_path):
     assert panel.update_all.isEnabled() or panel.busy
     _panel, _row, button, _asked = shown(facts(linked=False, image=None), tmp_path)
     assert "Manage as a regular prefix…" not in actions(button)
+
+
+def test_the_appimage_rows_come_first(tmp_path):
+    panel, _rows = owned_panel(tmp_path)
+    first = panel.tree.topLevelItem(0)
+    assert first is not None and first.text(0) == statepanel.APPIMAGE
