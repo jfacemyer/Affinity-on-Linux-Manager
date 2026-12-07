@@ -2106,6 +2106,17 @@ class NewPrefixDialog(SizedDialog):
             self.carry.setItemText(index + 1, f"{self.carry.itemText(index + 1)} ({why})")
             self.carry.setCurrentIndex(index + 1)
         opts.addRow("Settings", self.carry)
+
+        # Set as soon as Wine has made the prefix, so .NET's and Serif's
+        # setup windows open at the size Affinity will have.
+        self.size_choice = QComboBox()
+        self.size_choice.setToolTip("How large Affinity draws its interface (and the setup windows "
+                             "during the install). It can be changed later in the state panel.")
+        self._size_touched = False
+        self.size_choice.activated.connect(lambda _i: setattr(self, "_size_touched", True))
+        self.carry.currentIndexChanged.connect(lambda _i: self._offer_sizes())
+        opts.addRow("Interface size", self.size_choice)
+        self._offer_sizes()
         form.addRow(self.options_box)
 
         self.current_release = None
@@ -2146,6 +2157,34 @@ class NewPrefixDialog(SizedDialog):
         """The prefix whose settings to offer once the install has finished."""
         return self.carry.currentData()
 
+    @staticmethod
+    def desktop_scale() -> float:
+        screen = QApplication.primaryScreen()
+        return (screen.devicePixelRatio() or 1.0) if screen is not None else 1.0
+
+    def _offer_sizes(self) -> None:
+        """Match the desktop; the settings source's size, when settings are
+        copied from a prefix; or a size by hand. The default is the source's
+        when it differs from the desktop's (it is what that Affinity was used
+        at), else the desktop's. A size picked by hand is kept."""
+        keep = self.size_choice.currentData() if self._size_touched else None
+        desktop = setup_checks.desktop_dpi(self.desktop_scale())
+        self.size_choice.clear()
+        self.size_choice.addItem(f"Match the desktop ({setup_checks._pct(desktop)}%)", (desktop, False))
+        default = 0
+        source = self.carry.currentData()
+        if source is not None:
+            with contextlib.suppress(OSError, ValueError):
+                dpi, chosen = setup_checks.interface_size(Path(source))
+                self.size_choice.addItem(f"Same as {Path(source).name} ({setup_checks._pct(dpi)}%)", (dpi, chosen))
+                if dpi != desktop:
+                    default = 1
+        for size in setup_checks.DpiCheck.SIZES:
+            self.size_choice.addItem(f"{size}%", (setup_checks.desktop_dpi(size / 100), True))
+        if keep is not None:
+            default = next((i for i in range(self.size_choice.count()) if self.size_choice.itemData(i) == keep), default)
+        self.size_choice.setCurrentIndex(default)
+
     def install_options(self) -> tuple[dict, set[str]]:
         """(Context options, components to leave out) for checks.install_new."""
         options: dict = {}
@@ -2154,10 +2193,12 @@ class NewPrefixDialog(SizedDialog):
         chosen = self.chosen_installer()
         if chosen:
             options["affinity_installer"] = Path(chosen).expanduser()
-        # The primary screen's scale sets the interface size (decision 14).
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            options["desktop_scale"] = screen.devicePixelRatio() or 1.0
+        # The primary screen's scale is what "Match the desktop" means
+        # (decision 14); the size itself is the one chosen under Options.
+        options["desktop_scale"] = self.desktop_scale()
+        size = self.size_choice.currentData()
+        if size:
+            options["interface_dpi"], options["interface_chosen"] = int(size[0]), bool(size[1])
         skip = set() if self.help_window.isChecked() else {"webview2"}
         if not self.document_title.isChecked():
             skip.add("document-title")

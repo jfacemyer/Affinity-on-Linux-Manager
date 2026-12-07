@@ -120,3 +120,11 @@ def test_every_row_has_a_description_and_the_hover_tip_shows_it():
     tip = statepanel.row_tooltip("Wine", "The Wine build this prefix runs on.")
     assert "Wine runs Windows programs" in tip and "Affinity on Linux Wine Builder" in tip
     assert helpwindow.online("components.md", "Core fonts").endswith("components.md#core-fonts")
+
+
+def test_the_install_size_is_the_option_else_the_desktop():
+    assert checks.install_size({"interface_dpi": 120, "interface_chosen": True,
+                                "desktop_scale": 1.5}) == (120, True)
+    assert checks.install_size({"desktop_scale": 1.5}) == (144, False)
+    assert checks.install_size({"interface_dpi": 9999}) is None
+    assert checks.install_size({}) is None

@@ -214,7 +214,8 @@ def test_a_kept_installer_shows_its_own_version(new_dialog, tmp_path):
 def test_the_options_are_always_shown_and_ask_nothing_by_default(new_dialog):
     assert not new_dialog.options_box.isHidden()
     options, skip = new_dialog.install_options()
-    assert set(options) == {"desktop_scale"} and skip == set()    # no choices, only the screen's scale
+    assert set(options) == {"desktop_scale", "interface_dpi", "interface_chosen"} and skip == set()
+    assert options["interface_chosen"] is False      # the default: match the desktop
     assert options["desktop_scale"] > 0
     assert "click Install" in new_dialog.note.text()
 

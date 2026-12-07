@@ -1513,16 +1513,56 @@ def install_new(ctx: Context, *, skip: Collection[str] = (),
         ctx.prefix.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise InstallError(f"Could not make the folder {ctx.prefix}: {exc}") from exc
-    done = fix(ctx, None, include_updates=False, include_optional=True, skip=skip, on_step=on_step)
+    sized = False
+
+    def size_it() -> None:
+        nonlocal sized
+        wanted = install_size(ctx.options)
+        if wanted is None or not (ctx.prefix / "user.reg").is_file():
+            return
+        dpi, chosen = wanted
+        set_interface_size(ctx, dpi, chosen=chosen)
+        sized = True
+        ctx.log(f"Interface size set to {_pct(dpi)}%"
+                + (", chosen" if chosen else ", to match the desktop's scale"))
+
+    def step(comp, what: str) -> None:
+        if on_step:
+            on_step(comp, what)
+        # As soon as Wine has made the prefix (and its wineserver has gone),
+        # so the setup windows that follow -- .NET's, Serif's -- open at the
+        # size Affinity will have.
+        if what == "done" and comp.key == "wine" and not sized:
+            try:
+                size_it()
+            except InstallError as exc:
+                ctx.log(f"Interface size not set yet: {exc}")
+
+    done = fix(ctx, None, include_updates=False, include_optional=True, skip=skip, on_step=step)
     by_key = {c.key: c for c in components()}
     st = by_key["affinity"].status(ctx)
     if st.state is not State.OK:
         raise InstallError(f"Affinity is not installed yet ({st.detail}).")
-    # The interface size follows the desktop's scale (the window passes its
-    # primary screen's), as the old installer's one-click setup did.
-    scale = ctx.options.get("desktop_scale")
-    if isinstance(scale, (int, float)) and scale > 0:
-        dpi = desktop_dpi(float(scale))
-        set_interface_size(ctx, dpi)
-        ctx.log(f"Interface size set to {round(dpi * 100 / 96)}%, to match the desktop's scale")
+    if not sized:                   # an install carried on after Wine's step
+        size_it()
     return done
+
+
+def install_size(options: dict) -> tuple[int, bool] | None:
+    """(LogPixels, chosen) for a new install: the size picked under Options,
+    else the desktop's scale (the window passes its primary screen's), as the
+    old installer's one-click setup did; None when neither is known."""
+    dpi = options.get("interface_dpi")
+    if isinstance(dpi, int) and 96 <= dpi <= 480:
+        return dpi, bool(options.get("interface_chosen"))
+    scale = options.get("desktop_scale")
+    if isinstance(scale, (int, float)) and scale > 0:
+        return desktop_dpi(float(scale)), False
+    return None
+
+
+def interface_size(prefix: Path) -> tuple[int, bool]:
+    """A prefix's interface size: (LogPixels, whether it was chosen there)."""
+    dpi = _dword(_reg(prefix, "user.reg", DPI_KEYS[0]).get("LogPixels")) or 96
+    how = _string(_reg(prefix, "user.reg", MANAGER_KEY).get(SIZE_MARK))
+    return dpi, how == "chosen"
