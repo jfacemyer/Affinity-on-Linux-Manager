@@ -66,7 +66,7 @@ def test_report_a_problem_opens_a_new_issue_with_the_system_filled_in():
     assert "- Manager: 1.2.3" in body and "- Distribution: Manjaro" in body
     assert "Desktop" not in body                     # empty facts are left out
     assert {repo for _, repo, _ in app.REPORT_PROJECTS} >= {
-        "jfacemyer/Affinity-on-Linux-Manager", "jfacemyer/Affinity-Wine-Builder",
+        "jfacemyer/Affinity-on-Linux-Manager", "jfacemyer/Affinity-on-Linux-Wine-Builder",
         "jfacemyer/AffinityOnLinuxLoader", "jfacemyer/AffinityDocumentTitle"}
 
 

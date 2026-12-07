@@ -2792,7 +2792,7 @@ SPONSOR_URL = "https://github.com/sponsors/jfacemyer"
 REPORT_PROJECTS = (
     ("Affinity on Linux Manager", "jfacemyer/Affinity-on-Linux-Manager",
      "This app: installing, prefixes, backups, settings copies, the state panel."),
-    ("Affinity Wine builds", "jfacemyer/Affinity-Wine-Builder",
+    ("Affinity on Linux Wine Builder", "jfacemyer/Affinity-on-Linux-Wine-Builder",
      "Affinity misbehaving under Wine: drawing, windows, dialogs, crashes, hangs."),
     ("Affinity on Linux loader", "jfacemyer/AffinityOnLinuxLoader",
      "The fixes applied to Affinity as it starts, and the launcher."),

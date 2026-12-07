@@ -198,7 +198,7 @@ project is a separate implementation.
 It also relies on:
 
 - [ElementalWarrior's Wine fork](https://github.com/ElementalWarrior), the base
-  of the [Affinity Wine builds](https://github.com/jfacemyer/Affinity-Wine-Builder);
+  of the [Affinity Wine builds](https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder);
 - the [Affinity on Linux loader](https://github.com/jfacemyer/AffinityOnLinuxLoader),
   grown from Noah Curoe's AffinityPluginLoader and WineFix;
 - [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) and
