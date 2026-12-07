@@ -116,16 +116,16 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
     if isinstance(pending, dict) and entry.get("state") not in (WORKING, INCOMPLETE):
         stopped = pending.get("stopped") or {}
         reason = stopped.get("reason") if isinstance(stopped, dict) else None
-        label = {"cancelled": "Install cancelled", "failed": "Install failed"}.get(
-            reason or "", LABELS[STOPPED])
+        label = {"cancelled": "Install cancelled", "failed": "Install failed",
+                 "paused": "Install paused"}.get(reason or "", LABELS[STOPPED])
         why = stopped.get("detail") if isinstance(stopped, dict) else None
         return State(STOPPED, label,
                      ("The install was cancelled before it finished." if reason == "cancelled"
+                      else (f"Paused after {why}, and the manager was closed." if why
+                            else "Paused, and the manager was closed.") if reason == "paused"
                       else f"The install stopped: {why}" if why
                       else "The install did not finish."),
-                     "Select it and use Update all to carry the install on from where it "
-                     "stopped (the steps already done are not done again), or remove it.",
-                     last_operation="Install")
+                     RESUME_INSTALL, last_operation="Install")
 
     if not facts.get("is_prefix"):
         return State(NOT_A_PREFIX, LABELS[NOT_A_PREFIX],
@@ -149,6 +149,7 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
                      "Open AppImage… to finish or undo it. Nothing is lost either "
                      "way: before the switch the install is as it was, and after "
                      "it the new one is complete." if appimage_cut
+                     else RESUME_INSTALL if operation == "Install" and isinstance(pending, dict)
                      else _interrupted_suggestion(operation, facts),
                      last_operation="Upgrade" if appimage_cut else operation)
 
@@ -184,6 +185,11 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
                  " · ".join(p for p in (
                      f"Affinity {version}" if version else "Affinity installed",
                      f"Wine {wine}" if wine else None) if p))
+
+
+RESUME_INSTALL = ("Select it and use Resume install: it carries on from where it stopped, "
+                  "with the choices it was started with, and the steps already done are "
+                  "not done again. Or remove it.")
 
 
 def _interrupted_detail(operation: str | None) -> str:

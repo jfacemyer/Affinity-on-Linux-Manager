@@ -4124,7 +4124,7 @@ class ManagerWindow(QMainWindow):
         self._lock_timer.start()
         # After the window is up, so these have something to appear over and
         # the list behind them already shows what they name.
-        QTimer.singleShot(0, self._report_interrupted)
+        QTimer.singleShot(0, self._startup_reports)
         QTimer.singleShot(0, self._first_run)
         # The manager's own update check. Only a release started by the launcher
         # has something to compare with; anything else skips it at once.
@@ -4442,6 +4442,42 @@ class ManagerWindow(QMainWindow):
 
     # ── recovery ─────────────────────────────────────────────────────────────
 
+    def _startup_reports(self):
+        """One after the other: a dialog's own event loop would otherwise
+        run the next timer while the first box is still up."""
+        self._report_interrupted()
+        self._offer_resume()
+
+    def _offer_resume(self):
+        """An install left unfinished when the manager last closed -- closed
+        at a pause, or cut off in the middle of a step -- offered once at
+        startup. One at a time: an install holds the lock."""
+        for entry in list(self.reg.entries):
+            pending = entry.get("install_pending")
+            if not isinstance(pending, dict):
+                continue
+            stopped = pending.get("stopped") if isinstance(pending.get("stopped"), dict) else {}
+            paused = stopped.get("reason") == "paused"
+            cut = (entry.get("state") == prefixstate.INCOMPLETE
+                   and entry.get("operation") == "Install")
+            if not (paused or cut):
+                continue
+            name = entry["name"]
+            why = ((f"paused after {stopped['detail']}" if stopped.get("detail") else "paused")
+                   if paused else "cut off in the middle of a step when the manager closed")
+            box = message_box(
+                self, QMessageBox.Icon.Question, "Resume the install",
+                f"The install into {name} was {why}.\n\nResume install carries it on from "
+                "there, with the choices it was started with. The steps already done are "
+                "not done again" + ("." if paused else "; the one that was cut off runs again."))
+            resume = box.addButton("Resume install", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is resume:
+                self._select_name(name)
+                self.fix_components(None)
+            return
+
     def _report_interrupted(self):
         """Say what did not finish, once, at startup.
 
@@ -4455,6 +4491,13 @@ class ManagerWindow(QMainWindow):
         if not changed:
             return
         self.refresh()
+        # An install with its choices saved is offered Resume instead
+        # (_offer_resume), which says the same and does something about it.
+        changed = [e for e in changed
+                   if not (e.get("operation") == "Install"
+                           and isinstance(e.get("install_pending"), dict))]
+        if not changed:
+            return
 
         blocks = []
         for entry in changed:
@@ -5255,8 +5298,80 @@ class ManagerWindow(QMainWindow):
             uistate.put("selected-prefix", entry["name"])
 
     def closeEvent(self, event):
+        if not self._close_install(event):
+            return
         self._save_layout()
         super().closeEvent(event)
+
+    def _close_install(self, event) -> bool:
+        """An install running when the window is closed: pause it, and close
+        at the pause, so the next session can resume it. False while the
+        close waits for the pause, or was called off."""
+        run = getattr(self, "_install_run", None)
+        if not run:
+            return True
+        name = run["name"]
+        if not run.get("at_pause"):
+            event.ignore()
+            if run.get("close_when_paused"):
+                return False                    # already on its way
+            step = run.get("title") or "the current step"
+            box = message_box(
+                self, QMessageBox.Icon.Question, "An install is running",
+                f"Affinity is being installed into {name}.\n\nPause and close: the "
+                f"manager closes as soon as {step} finishes (a download stops at "
+                "once). Next time, Resume install carries on from there, with the "
+                "same choices.")
+            go = box.addButton("Pause and close", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Keep working", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(go)
+            box.exec()
+            if box.clickedButton() is not go or getattr(self, "_install_run", None) is not run:
+                return False
+            run["close_when_paused"] = True
+            if not run["control"].pause_asked:
+                run["control"].pause()
+                prefixlog.write(name, "Pause asked for, to close the manager")
+            self.state_panel.set_install_state(statepanel_mod.PAUSING, run["title"])
+            self.status.setText(f"Closing once {step} finishes…")
+            return False
+        if not run.get("close_when_paused"):
+            box = message_box(
+                self, QMessageBox.Icon.Question, "The install is paused",
+                f"The install into {name} is paused. Close the manager anyway?\n\n"
+                "Next time, Resume install carries it on from here.")
+            go = box.addButton("Close", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Keep open", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(go)
+            box.exec()
+            if box.clickedButton() is not go:
+                event.ignore()
+                return False
+        self._shelve_install(run)
+        return True
+
+    def _shelve_install(self, run):
+        """Close at a pause: record the install as paused (not interrupted),
+        end the worker waiting at the pause, and give the prefix back."""
+        name = run["name"]
+        self._install_run = None
+        thread = getattr(self, "_task_thread", None)
+        if thread is not None:
+            # Its end is not a cancel: nothing should report it as one.
+            with contextlib.suppress(TypeError, RuntimeError):
+                thread.done.disconnect()
+        run["recorder"].finish(installlog.PAUSED)
+        with contextlib.suppress(KeyError, OSError):
+            self.reg.set_install_stopped(name, "paused", run.get("title", ""))
+        run["control"].cancel()             # wakes the worker at its pause; it ends there
+        if thread is not None:
+            thread.wait(10000)
+        prefixlog.write(name, "Manager closed with the install paused"
+                        + (f" after {run['title']}" if run.get("title") else "")
+                        + "; Resume install carries it on")
+        self.lock.release(name)
+        with contextlib.suppress(KeyError):
+            self.reg.clear_state(name)
 
     def refresh(self):
         self.base_label.setText(
@@ -5417,6 +5532,8 @@ class ManagerWindow(QMainWindow):
             self.state_panel.show_prefix(None, None)
         elif self.state_panel._prefix != Path(entry["path"]):
             self.state_panel.show_prefix(entry["name"], entry["path"])
+        if entry is not None:
+            self.state_panel.set_resumable(registry.install_pending(entry) is not None)
         for b in (
             self.launch_button,
             self.forget_button,
@@ -5516,8 +5633,11 @@ class ManagerWindow(QMainWindow):
         if entry is None:
             return
         path = Path(entry["path"]).expanduser()
-        # Kept on the entry until the install finishes: Update all, even in a
-        # later session, carries on with these choices (fix_components).
+        # A pending install from before (stopped, paused, interrupted): this
+        # run carries it on.
+        resumed = isinstance(entry.get("install_pending"), dict)
+        # Kept on the entry until the install finishes: Resume install, even
+        # in a later session, carries on with these choices (fix_components).
         self.reg.set_install_pending(name, options, skip)
         notes: list[str] = []
         # Parented to the window, so a question from a step (an Affinity
@@ -5537,7 +5657,8 @@ class ManagerWindow(QMainWindow):
             notes.append(line)
             steps.log.emit(line)
 
-        recorder = installlog.Recorder(name, "Install")
+        recorder = installlog.Recorder(name, "Install (resumed)" if resumed else "Install")
+        self._install_run["recorder"] = recorder
 
         def on_step(comp, what):
             recorder.step(comp, what)
@@ -5599,6 +5720,7 @@ class ManagerWindow(QMainWindow):
             return
         control = run["control"]
         if control.pause_asked:
+            run.pop("close_when_paused", None)      # Resume calls a pending close off
             control.resume()
             self.state_panel.set_install_state(statepanel_mod.RUNNING)
         else:
@@ -5613,6 +5735,9 @@ class ManagerWindow(QMainWindow):
             return
         with contextlib.suppress(KeyError, OSError):
             self.reg.set_paused(run["name"], paused)
+        run["at_pause"] = paused
+        if paused and run.get("close_when_paused"):
+            QTimer.singleShot(0, self.close)        # the close asked for, now it can
         if paused:
             self.state_panel.install_step(None)
             self.state_panel.set_install_state(statepanel_mod.PAUSED, run["title"])
@@ -5692,6 +5817,7 @@ class ManagerWindow(QMainWindow):
             return
         with contextlib.suppress(KeyError):     # renamed or forgotten meanwhile
             self.reg.set_install_pending(name, None)
+        self.state_panel.set_resumable(False)
         self._restatus(name)
         self._default_if_none(name)
         self._maybe_offer_carry()            # settings go in before Affinity first starts

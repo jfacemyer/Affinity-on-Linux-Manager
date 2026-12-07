@@ -391,6 +391,7 @@ class StatePanel(QFrame):
             return
         self.title.setText(name)
         self._name = name
+        self._resumable = False
         self._prefix = Path(path)
         self._show_log_button()
         self._show_install_mode()
@@ -399,6 +400,24 @@ class StatePanel(QFrame):
         self.tree.clear()
         self.show()
         self.refresh()
+
+    def set_resumable(self, resumable: bool) -> None:
+        """The prefix's own install has not finished (paused, stopped or
+        interrupted, in this session or an earlier one): Update all becomes
+        Resume install, which carries it on with the choices it began with."""
+        was, self._resumable = getattr(self, "_resumable", False), resumable
+        if was and not resumable and not self.installing():
+            self.refresh()                  # Update all, as the check finds it
+        self._show_resume()
+
+    def _show_resume(self) -> None:
+        if not getattr(self, "_resumable", False) or self.installing():
+            return
+        self.update_all.setText("Resume install")
+        self.update_all.setEnabled(not self.busy)
+        self.update_all.setToolTip(
+            "Carry the install on from where it stopped, with the choices it was "
+            "started with. The steps already done are not done again.")
 
     def refresh(self) -> None:
         if self._prefix is None:
@@ -805,6 +824,7 @@ class StatePanel(QFrame):
             "This install runs from its AppImage, which brings its own Wine and fixes. "
             "Upgrade it from a newer AppImage, or Manage > Manage as a regular prefix."
             if owned else "Install, repair or update everything listed that the manager can.")
+        self._show_resume()
         if installing:
             done, total = self._overall()
             self.install_bar.setRange(0, max(1, total))

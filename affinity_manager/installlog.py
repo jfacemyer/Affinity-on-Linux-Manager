@@ -23,7 +23,7 @@ from pathlib import Path
 from . import prefixlog, registry
 
 MAX_RUNS = 50
-DONE, CANCELLED, FAILED = "done", "cancelled", "failed"
+DONE, CANCELLED, FAILED, PAUSED = "done", "cancelled", "failed", "paused"
 
 
 def path_for(prefix_name: str) -> Path:
@@ -129,7 +129,7 @@ class Recorder:
     def finish(self, result: str, error: str | None = None) -> dict:
         """Close the run and append it to the prefix's log. A step still open
         when the run stopped gets the run's result."""
-        self._close(CANCELLED if result == CANCELLED else FAILED)
+        self._close(result if result in (CANCELLED, PAUSED) else FAILED)
         run = {"operation": self.operation, "started": self.started, "finished": _now(),
                "seconds": round(self._clock() - self._t0, 1), "result": result,
                "steps": self.steps}

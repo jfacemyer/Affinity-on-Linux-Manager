@@ -27,7 +27,8 @@ from . import installlog, opener, prefixlog, ui
 from .setup.engine import State
 
 RESULTS = {installlog.DONE: ("●", "Done", "ok"), installlog.CANCELLED: ("–", "Cancelled", "warn"),
-           installlog.FAILED: ("✕", "Failed", "bad")}
+           installlog.FAILED: ("✕", "Failed", "bad"),
+           installlog.PAUSED: ("‖", "Paused; resumed in a later run", "warn")}
 COLORS = {"ok": "#2E9D5B", "warn": "#B07800", "bad": "#D0342C", "dim": "#808080"}
 
 

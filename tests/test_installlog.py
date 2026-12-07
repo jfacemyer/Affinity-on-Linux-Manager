@@ -128,3 +128,14 @@ def test_the_install_size_is_the_option_else_the_desktop():
     assert checks.install_size({"desktop_scale": 1.5}) == (144, False)
     assert checks.install_size({"interface_dpi": 9999}) is None
     assert checks.install_size({}) is None
+
+
+def test_a_run_closed_at_a_pause_is_recorded_paused(tmp_path, monkeypatch):
+    monkeypatch.setattr(installlog.prefixlog, "logs_dir", lambda: tmp_path)
+    t = iter(range(0, 1000, 5))
+    r = installlog.Recorder("P", "Install", clock=lambda: next(t))
+    r.step(SimpleNamespace(key="wine", title="Wine"), "start")
+    r.step(SimpleNamespace(key="wine", title="Wine"), "done")
+    run = r.finish(installlog.PAUSED)
+    assert run["result"] == "paused" and run["steps"][0]["result"] == "done"
+    assert installlog.runs("P")[-1]["result"] == "paused"

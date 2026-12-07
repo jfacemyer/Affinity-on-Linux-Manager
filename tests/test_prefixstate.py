@@ -155,11 +155,26 @@ def test_a_stopped_install_needs_attention_and_says_why(tmp_path):
     entry = {"install_pending": pending}
     s = prefixstate.classify(tmp_path, entry=entry, facts=facts(has_affinity=False))
     assert s.name == prefixstate.STOPPED and s.label == "Install failed" and s.needs_attention
-    assert "no network" in s.detail and "Update all" in s.suggestion
+    assert "no network" in s.detail and "Resume install" in s.suggestion
     # Cancelled during the Wine download: no drive_c yet, still not "Not a Wine prefix".
     pending["stopped"] = {"reason": "cancelled", "detail": ""}
     s = prefixstate.classify(tmp_path, entry=entry, facts=facts(is_prefix=False))
     assert s.label == "Install cancelled"
+
+
+def test_an_install_closed_at_a_pause_reads_paused_not_interrupted(tmp_path):
+    pending = {"options": {}, "skip": [], "stopped": {"reason": "paused", "detail": ".NET 4.8"}}
+    s = prefixstate.classify(tmp_path, entry={"install_pending": pending},
+                             facts=facts(has_affinity=False))
+    assert s.label == "Install paused" and "after .NET 4.8" in s.detail
+    assert "Resume install" in s.suggestion
+
+
+def test_an_interrupted_install_with_its_choices_offers_resume(tmp_path):
+    entry = {"state": prefixstate.INCOMPLETE, "operation": "Install",
+             "install_pending": {"options": {}, "skip": []}}
+    s = prefixstate.classify(tmp_path, entry=entry, facts=facts(has_affinity=False))
+    assert s.label == "Install interrupted" and "Resume install" in s.suggestion
 
 
 def test_an_install_killed_with_the_manager_reads_interrupted(tmp_path):

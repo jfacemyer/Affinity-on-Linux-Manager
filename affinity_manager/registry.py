@@ -134,7 +134,8 @@ def _now() -> str:
 
 
 # The install choices worth keeping across sessions (set_install_pending).
-INSTALL_OPTIONS = ("wine_build", "affinity_installer", "desktop_scale")
+INSTALL_OPTIONS = ("wine_build", "affinity_installer", "desktop_scale",
+                   "interface_dpi", "interface_chosen")
 
 
 def install_pending(entry: dict) -> tuple[dict, set[str]] | None:
@@ -358,8 +359,9 @@ class Registry:
     # right part of a log instead of its last page.
 
     def set_install_stopped(self, name: str, reason: str, detail: str = "") -> None:
-        """Note why a new prefix's install stopped ("cancelled", "failed"),
-        for the list's status. Only while the install is still pending."""
+        """Note why a new prefix's install stopped ("cancelled", "failed",
+        "paused" -- closed at a pause, detail the step it paused after), for
+        the list's status and Resume. Only while the install is pending."""
         entry = self.by_name(name)
         if not entry or not isinstance(entry.get("install_pending"), dict):
             return

@@ -25,7 +25,8 @@ def flow(window, monkeypatch):
         install_activity=lambda word, pct=-1: calls.append(("activity", word, pct)),
         set_install_state=lambda state, title="": calls.append(("state", state)),
         set_install_line=lambda text: None,
-        installing=lambda: False)
+        installing=lambda: False,
+        set_resumable=lambda on: calls.append(("resumable", on)))
     w._restatus = lambda name: None
     for name in ("install_prefix", "_install_step", "_installed", "_run_task", "_install_log",
                  "_install_activity", "_install_pause", "_install_paused", "_install_cancel",
