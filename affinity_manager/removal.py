@@ -122,7 +122,7 @@ def plan(reg, name: str) -> Plan:
     log = prefixlog.path_for(name)
     if log.exists():
         out.items.append(Item(
-            "log", str(log), "This prefix's operation log",
+            "log", str(log), "This prefix's operation log, and its install and update log",
             log, log.stat().st_size))
 
     if appimage.is_install(path):
@@ -223,6 +223,8 @@ def apply(reg, plan_: Plan, chosen) -> list[str]:
             try:
                 item.path.unlink()
                 done.append(f"Removed {item.path}")
+                if item.kind == "log":      # and the install and update log beside it
+                    item.path.with_suffix(".runs.json").unlink(missing_ok=True)
             except OSError as exc:
                 done.append(f"Could not remove {item.path}: {exc}")
 

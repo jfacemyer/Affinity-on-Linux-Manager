@@ -80,6 +80,7 @@ from affinity_manager import (
     renaming,
     snapshots,
     startcheck,
+    installlog,
     opener,
     oplock,
     prefixlog,
@@ -3875,6 +3876,7 @@ class AppImageActions:
                 QMessageBox.StandardButton.Ok) != QMessageBox.StandardButton.Ok:
             return
         notes: list[str] = []
+        recorder = installlog.Recorder(name, "Manage as a regular prefix")
 
         def work(_progress):
             appimage.make_regular(self.path)
@@ -3882,7 +3884,7 @@ class AppImageActions:
             ctx = setup_engine.Context(prefix=self.path, log=notes.append,
                                        options={"base": registry.base_dir()})
             try:
-                setup_checks.fix(ctx, ["wine"])
+                recorder.outcome(setup_checks.fix(ctx, ["wine"], on_step=recorder.step))
             except setup_engine.InstallError as exc:
                 raise RuntimeError(
                     f"It is managed as a regular prefix now, but Wine could not be "
@@ -3894,6 +3896,8 @@ class AppImageActions:
             return notes
 
         def finished(result, error):
+            recorder.finish(installlog.FAILED if error else installlog.DONE, error)
+            self.manager.state_panel.end_run(self.path)
             prefixlog.write(name, "Managed as a regular prefix" + (f"; stopped: {error}" if error else ""))
             self._done("Could not finish" if error else "Managed as a regular prefix",
                        (result or notes)[-12:] + ["Update all now offers whatever else it can update."],
@@ -5466,6 +5470,12 @@ class ManagerWindow(QMainWindow):
             notes.append(line)
             steps.log.emit(line)
 
+        recorder = installlog.Recorder(name, "Install")
+
+        def on_step(comp, what):
+            recorder.step(comp, what)
+            steps.step.emit(comp.key, comp.title, what)
+
         def work(progress):
             ctx = setup_engine.Context(prefix=path, log=log, ask=asker.ask,
                                        note=steps.note.emit, cancelled=control.cancelled,
@@ -5473,17 +5483,21 @@ class ManagerWindow(QMainWindow):
                                        activity=steps.activity.emit,
                                        options={"base": registry.base_dir(), **options})
             try:
-                return setup_checks.install_new(
-                    ctx, skip=skip, on_step=lambda c, what: steps.step.emit(c.key, c.title, what))
+                return setup_checks.install_new(ctx, skip=skip, on_step=on_step)
             except setup_engine.Cancelled:
                 return INSTALL_CANCELLED
             except setup_engine.InstallError as exc:
                 raise RuntimeError(str(exc)) from exc
 
         self.state_panel.begin_install(path, skip)
-        self._run_task(name, "Install", f"Installing into {name}", work,
-                       lambda done, error: self._installed(name, options, skip, notes, error,
-                                                           cancelled=done == INSTALL_CANCELLED))
+        def finished(done, error):
+            cancelled = done == INSTALL_CANCELLED
+            recorder.outcome(done)
+            recorder.finish(installlog.CANCELLED if cancelled else
+                            installlog.FAILED if error else installlog.DONE, error)
+            self._installed(name, options, skip, notes, error, cancelled=cancelled)
+
+        self._run_task(name, "Install", f"Installing into {name}", work, finished)
         self.progress.setRange(0, 0)         # the panel has the real bar
         self._restatus(name)
 
@@ -6538,20 +6552,33 @@ class ManagerWindow(QMainWindow):
                 return
         notes: list[str] = []
 
-        asker = Asker(self)
+        asker, steps = Asker(self), StepSignal(self)
         chosen = pending[0] if pending is not None else {}
+        titles = {c.key: c.title for c in setup_checks.components()}
+        what = "Update all" if keys is None else "Update " + ", ".join(titles.get(k, k) for k in keys)
+        recorder = installlog.Recorder(name, what)
+        steps.step.connect(lambda key, _title, phase: self.state_panel.step_timing(
+            path, key if phase != "done" else None))
+        self.state_panel.begin_run(path)
+
+        def on_step(comp, phase):
+            recorder.step(comp, phase)
+            steps.step.emit(comp.key, comp.title, phase)
 
         def work(progress):
             ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
                                        options={"base": registry.base_dir(), **chosen})
             try:
-                return setup_checks.fix(ctx, keys)
+                return setup_checks.fix(ctx, keys, on_step=on_step)
             except setup_engine.InstallError as exc:
                 raise RuntimeError(str(exc)) from exc
 
-        what = "Update all" if keys is None else "Update " + ", ".join(keys)
         def finished(done, error):
             asker.deleteLater()
+            steps.deleteLater()
+            recorder.outcome(done)
+            recorder.finish(installlog.FAILED if error else installlog.DONE, error)
+            self.state_panel.end_run(path)
             self._components_fixed(name, notes, done, error)
 
         self._run_task(name, what, f"Updating {name}", work, finished)

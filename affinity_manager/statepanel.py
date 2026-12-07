@@ -25,6 +25,7 @@ install or locate the AppImage (appimage_requested).
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,7 +47,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import affinityupdate, appimage, appimagerun, helpwindow, probe, ui
+from . import affinityupdate, appimage, appimagerun, helpwindow, installlog, probe, ui
 from .setup import checks
 from .setup.engine import Context, State, Status, survey
 
@@ -240,6 +241,11 @@ class StatePanel(QFrame):
         self._current: str | None = None
         self._activity = ("", -1)
         self._tick = 0
+        # Each step's time, per prefix, kept after the run for reference
+        # until the manager closes (the install log keeps them for good).
+        self._times: dict[Path, dict[str, float]] = {}
+        self._step_t0: float | None = None
+        self._name: str | None = None
         self._spin = QTimer(self)
         self._spin.setInterval(100)
         self._spin.timeout.connect(self._animate)
@@ -272,7 +278,12 @@ class StatePanel(QFrame):
         self.cancel_button.setToolTip("Stop the install. The prefix is kept; Update all carries "
                                       "the install on later.")
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
-        for b in (self.check_button, self.start_button, self.update_all,
+        self.log_button = QPushButton("Install log…")
+        self.log_button.setToolTip("Every install and update run on this prefix: what each step "
+                                   "did and how long it took.")
+        self.log_button.clicked.connect(self._show_log)
+        self.log_button.hide()
+        for b in (self.log_button, self.check_button, self.start_button, self.update_all,
                   self.pause_button, self.cancel_button):
             head.addWidget(b)
         self.pause_button.hide()
@@ -325,8 +336,8 @@ class StatePanel(QFrame):
         lay.addWidget(self.summary)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["", "Component", "State", ""])
+        self.tree.setColumnCount(5)
+        self.tree.setHeaderLabels(["", "Component", "State", "", "Time"])
         self.tree.setRootIsDecorated(False)
         self.tree.setIndentation(0)
         self.tree.setSelectionMode(QTreeWidget.SelectionMode.NoSelection)
@@ -338,6 +349,9 @@ class StatePanel(QFrame):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        self.tree.setColumnWidth(4, 72)     # "12m 05s"
+        self.tree.setColumnHidden(4, True)  # until a run on this prefix has times
         header.setStretchLastSection(False)
         self.tree.setItemDelegate(RowProgress(self))
         self.tree.itemDoubleClicked.connect(self._more_about)
@@ -353,7 +367,9 @@ class StatePanel(QFrame):
             self.hide()
             return
         self.title.setText(name)
+        self._name = name
         self._prefix = Path(path)
+        self._show_log_button()
         self._show_install_mode()
         self._results = []
         self._appimage = None
@@ -447,8 +463,45 @@ class StatePanel(QFrame):
         """Whether this panel is showing the prefix being installed into."""
         return self._install is not None and self._install == self._prefix
 
+    def _show_log_button(self) -> None:
+        self.log_button.setVisible(bool(self._name) and installlog.has_runs(self._name or ""))
+
+    def _show_log(self) -> None:
+        if self._name:
+            from .installlogview import InstallLogDialog
+            InstallLogDialog(self.window(), self._name).exec()
+
+    def begin_run(self, path) -> None:
+        """A run's step times start again for this prefix (an install, or Update)."""
+        self._times[Path(path)] = {}
+        self._step_t0 = None
+
+    def step_timing(self, path, key: str | None) -> None:
+        """The step now running on path (None: none). Closes the one before."""
+        times = self._times.setdefault(Path(path), {})
+        now = time.monotonic()
+        current = getattr(self, "_timed_key", None)
+        if current is not None and self._step_t0 is not None:
+            times[current] = now - self._step_t0
+        self._timed_key = key
+        self._step_t0 = now if key is not None else None
+        if Path(path) == self._prefix and (self._results or self._appimage):
+            self._fill()
+
+    def end_run(self, path) -> None:
+        self.step_timing(path, None)
+        self._show_log_button()
+
+    def _elapsed(self, key: str) -> float | None:
+        if self._prefix is None:
+            return None
+        if key == getattr(self, "_timed_key", None) and self._step_t0 is not None:
+            return time.monotonic() - self._step_t0
+        return self._times.get(self._prefix, {}).get(key)
+
     def begin_install(self, path, skip=()) -> None:
         self._state_title = ""
+        self.begin_run(path)
         self._install = Path(path)
         self._install_skip = set(skip)
         self._install_state = RUNNING
@@ -457,6 +510,8 @@ class StatePanel(QFrame):
         self._show_install_mode()
 
     def end_install(self) -> None:
+        if self._install is not None:
+            self.end_run(self._install)
         self._install = None
         self._current = None
         self._spin.stop()
@@ -466,6 +521,8 @@ class StatePanel(QFrame):
     def install_step(self, key: str | None, word: str = "Installing", pct: int = -1) -> None:
         """The row being worked on, and what it is doing: a word and a
         percentage, or -1 when there is no telling."""
+        if self._install is not None and key != self._current:
+            self.step_timing(self._install, key)
         self._current = key
         self._activity = (word, pct)
         if key is not None and not self._spin.isActive():
@@ -553,6 +610,7 @@ class StatePanel(QFrame):
         item = self._row_for(self._current)
         word, pct = self._activity
         if item is not None:
+            item.setText(4, installlog.duration(self._elapsed(self._current or "")))
             glyph = SPINNER[self._tick % len(SPINNER)]
             if self._install_state in (PAUSED,):
                 glyph = "⏸"
@@ -604,6 +662,7 @@ class StatePanel(QFrame):
         c = self._colors()
         installing = self.installing()
         owned = not installing and self.appimage_owned()
+        self.tree.setColumnHidden(4, not (self._prefix is not None and self._prefix in self._times))
         self.tree.clear()
         bold = QFont(self.tree.font())
         bold.setBold(True)
@@ -636,7 +695,10 @@ class StatePanel(QFrame):
                                          else "") + "inside the AppImage, which starts Affinity")
                 elif owned and st.state is not State.OK:
                     color_key = "dim"       # shown, not acted on: it comes with the AppImage
-                item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, ""])
+                item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, "",
+                                        installlog.duration(self._elapsed(comp.key))])
+                item.setTextAlignment(4, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                item.setForeground(4, QColor(c.get("dim") or SYSTEM_COLORS["dim"]))
                 item.setData(0, Qt.ItemDataRole.UserRole, comp.key)
                 item.setData(1, Qt.ItemDataRole.UserRole, comp.title)
                 color = QColor(c.get(color_key) or c.get("blue_text") or SYSTEM_COLORS["ok"])

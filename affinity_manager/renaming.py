@@ -27,8 +27,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from affinity_manager import (defaultentry, desktopentry, maintenance, prefixlog,
-                              registry, snapshots)
+from affinity_manager import (
+    defaultentry,
+    desktopentry,
+    installlog,
+    maintenance,
+    prefixlog,
+    registry,
+    snapshots,
+)
 
 
 class CannotMove(RuntimeError):
@@ -52,6 +59,7 @@ def rename(reg: registry.Registry, old: str, new: str) -> list[str]:
 
     new_log = prefixlog.path_for(new)
     if old_log != new_log:
+        installlog.rename(old, new)
         for suffix in ("", ".1"):
             src = Path(f"{old_log}{suffix}")
             dst = Path(f"{new_log}{suffix}")
