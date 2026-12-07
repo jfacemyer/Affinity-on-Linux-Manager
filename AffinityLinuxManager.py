@@ -4708,7 +4708,7 @@ class ManagerWindow(QMainWindow):
             "with no installer run and no downloads")
 
         self.launch_button = self._action(
-            "Launch", self.launch_selected, "Start Affinity in the selected prefix")
+            "Launch", self.launch_selected, "Start Affinity in the selected prefix", primary=True)
         self.commands_button = self._action(
             "Commands", self.show_commands,
             "Every way this prefix can be run -- copy, run, or add to the menu")
