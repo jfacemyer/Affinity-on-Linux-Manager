@@ -41,7 +41,7 @@ def world(tmp_path, monkeypatch):
     loader = base / "Store" / "loader"
     for v in ("1.0.1", "1.0.2"):
         (loader / v).mkdir(parents=True)
-    (loader / "1.0.3.partial-99").mkdir()
+    (loader / "1.0.3.partial-99999999").mkdir()
     cache = tmp_path / "cache" / "AffinityOnLinux"
     (cache / "downloads").mkdir(parents=True)
     (cache / "downloads" / f"{SHA[:16]}-wine.tar.xz").write_text("archive")
@@ -61,7 +61,7 @@ def test_what_is_offered(world):
     assert ("store-wine", "11.22-r3") not in items          # a prefix links to it
     assert ("store-piece", "1.0.1") in items                # superseded
     assert ("store-piece", "1.0.2") not in items            # the current pin
-    assert ("store-temp", "1.0.3.partial-99") in items
+    assert ("store-temp", "1.0.3.partial-99999999") in items
     assert ("download", f"{SHA[:16]}-wine.tar.xz") in items
     assert not any(name.startswith("efef") for _, name in items)   # never unpacked: not offered
     assert ("kept-installer", "Affinity-x64-3.3.1.4940.exe") in items

@@ -931,7 +931,8 @@ def _unused_backup(path: Path) -> Path:
 # "unreferenced builds are offered in Clean, never auto-deleted"). Each is
 # removed only from its own folder, after the same checks again.
 
-SHARED_KINDS = {"store-wine", "store-piece", "store-temp", "download", "kept-installer"}
+SHARED_KINDS = {"store-wine", "store-piece", "store-temp", "download", "kept-installer",
+                "winetricks-cache", "old-cache"}
 
 
 def _running_from(folder: Path, proc_root: str = "/proc") -> bool:
@@ -999,6 +1000,7 @@ def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
     offered but never ticked; so are kept installers, which are there to
     install that Affinity again. Downloads already unpacked, superseded small
     pieces and unfinished leftovers are spoil."""
+    from . import managerfiles
     from .setup import affinity_setup
     store = _store()
     items: list[Item] = []
@@ -1018,7 +1020,8 @@ def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
                 continue
             for d in sorted(kind_dir.iterdir()):
                 if ".partial-" in d.name:
-                    items.append(Item(d, "store-temp", _du(d), "Shared: an unpack that never finished"))
+                    if not managerfiles._partial_alive(d):      # else still being unpacked
+                        items.append(Item(d, "store-temp", _du(d), "Shared: an unpack that never finished"))
                 elif kind_dir.name != "wine" and d.is_dir() and pins.get(kind_dir.name) != d.name:
                     items.append(Item(d, "store-piece", _du(d),
                                       f"Shared: {kind_dir.name} {d.name}, which this manager no "
@@ -1031,7 +1034,8 @@ def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
             if not f.is_file():
                 continue
             if ".partial-" in f.name:
-                items.append(Item(f, "download", _du(f), "Shared: a download that never finished"))
+                if not managerfiles._partial_alive(f):          # else still downloading
+                    items.append(Item(f, "download", _du(f), "Shared: a download that never finished"))
             elif re.fullmatch(r"[0-9a-f]{16}-.+", f.name) and any(s.startswith(f.name[:16]) for s in unpacked):
                 items.append(Item(f, "download", _du(f),
                                   "Shared: a download already unpacked in the store"))
@@ -1050,10 +1054,13 @@ def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
 def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[int, list[str]]:
     """Remove shared items, each only from the folder it belongs in and only
     after checking again that nothing uses it. Returns (bytes freed, problems)."""
+    from . import managerfiles
     from .setup import affinity_setup
     store = _store()
     root = store.root(base).resolve()
     cache = store.cache_dir().resolve()
+    tricks = managerfiles.winetricks_cache().resolve()
+    old = {(managerfiles.cache_root() / n).resolve() for n in managerfiles.OLD_CACHES}
     kept = affinity_setup.kept_dir().resolve()
     pins = {(art.within or kind): art.id for kind, art in catalog.pieces.items()}   # by store folder
     prefixes = list(prefixes)
@@ -1062,6 +1069,8 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
         target = Path(item.path)
         parent = target.parent.resolve()
         try:
+            if ".partial-" in target.name and managerfiles._partial_alive(target):
+                raise store.InUse(f"{target.name} is still being written")
             if item.kind == "store-wine":
                 if parent != root / "wine" or ".partial-" in target.name:
                     raise store.StoreError(f"{target} is not a Wine build in the store")
@@ -1080,6 +1089,14 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
                 if parent not in (cache, kept) or not target.is_file():
                     raise store.StoreError(f"{target} is not a download")
                 target.unlink()
+            elif item.kind == "winetricks-cache":
+                if parent != tricks or not target.is_dir() or target.is_symlink():
+                    raise store.StoreError(f"{target} is not in winetricks' cache")
+                store._discard(target)
+            elif item.kind == "old-cache":
+                if target.resolve() not in old or target.is_symlink():
+                    raise store.StoreError(f"{target} is not a cache the earlier installer left")
+                store._discard(target)
             elif item.kind == "kept-installer":
                 if parent != kept or not re.fullmatch(r"Affinity-x64-[\d.]+\.exe", target.name):
                     raise store.StoreError(f"{target} is not a kept Affinity installer")

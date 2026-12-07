@@ -47,5 +47,17 @@ You can leave them all alone.
   for a copy to restore if something goes wrong, or **Snapshots…** for
   just the settings. Its list restores a backup.
 
+## Disk space
+
+- **Clean**, under Maintenance, removes what the selected prefix no longer
+  needs: Wine builds it does not use, archives, saved-aside copies.
+- **Manager Files…**, under Maintenance, shows everything the manager keeps
+  outside the prefixes: the shared Wine builds and pieces, downloads, kept
+  Affinity installers, winetricks' cache and what the earlier installer left.
+  Each says what it is for or who uses it. Tick what to remove (**Tick the
+  spare ones** picks downloads already unpacked and leftovers); anything in
+  use cannot be ticked, and hovering over it says why. Everything there can
+  be downloaded again, and nothing is removed while an install is running.
+
 Something not right? See [Troubleshooting](troubleshooting.md). What each
 part of a prefix is: [Components](components.md).

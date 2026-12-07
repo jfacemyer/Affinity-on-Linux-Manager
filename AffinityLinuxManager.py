@@ -97,6 +97,8 @@ from affinity_manager import (
     ui,
     uistate,
     maintenance,
+    managerfiles,
+    managerfilesview,
 )
 from affinity_manager.setup import affinity_setup
 from affinity_manager.setup import catalog as setup_catalog
@@ -4795,6 +4797,10 @@ class ManagerWindow(QMainWindow):
             "Reclaim space: Wine builds this prefix does not use, downloaded archives, saved-aside copies")
         self.delete_button = self._action(
             "Delete", self.delete_selected, "Permanently delete this prefix")
+        self.files_button = self._action(
+            "Manager Files…", self.show_manager_files,
+            "What the manager keeps outside the prefixes: Wine builds, pieces, downloads, kept "
+            "Affinity installers and caches, what each is for, and removing what is not needed")
         self.fonts_button = self._action(
             "Check fonts", self.check_fonts_selected,
             "Make sure every font in the prefix is registered, and remove fonts "
@@ -4827,7 +4833,7 @@ class ManagerWindow(QMainWindow):
         # install.
         left_layout.addWidget(self._button_card(
             "Maintenance",
-            [self.backups_button, self.clean_button, self.fonts_button,
+            [self.backups_button, self.clean_button, self.files_button, self.fonts_button,
              self.rename_button, self.forget_button, self.delete_button]))
         left_layout.addWidget(self._button_card("View", [self.refresh_button, self.help_button]))
         left_layout.addStretch(1)
@@ -6589,6 +6595,49 @@ class ManagerWindow(QMainWindow):
             QMessageBox.warning(
                 self, "Some items were kept",
                 "Freed " + probe.human_size(freed) + ".\n\n" + "\n".join(problems[:8]))
+
+    def show_manager_files(self):
+        """Everything the manager keeps outside the prefixes, and removing
+        what is ticked. Needs no selection: none of it is one prefix's."""
+        base = registry.base_dir()
+        state: dict = {}
+
+        def load():
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                state["users"] = maintenance.store_users(base)
+                try:
+                    state["catalog"] = setup_catalog.load()
+                except (OSError, ValueError):
+                    state["catalog"] = None
+                names = {str(Path(e["path"]).expanduser()): e["name"] for e in self.reg.entries}
+                return managerfiles.inventory(state["users"], state["catalog"], base, names)
+            finally:
+                QApplication.restoreOverrideCursor()
+
+        def remove(chosen):
+            held = self.lock.held()
+            if held is not None:
+                QMessageBox.warning(
+                    self, "Something else is running",
+                    f"{held}\n\nNothing is removed while the manager is working: an "
+                    "install may be downloading or unpacking into these folders.")
+                return None
+            if state.get("catalog") is None:
+                QMessageBox.warning(self, "Catalog unreadable",
+                                    "The catalog could not be read, so nothing was removed.")
+                return None
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                got = maintenance.clean_shared([managerfiles.as_item(e) for e in chosen],
+                                               maintenance.store_users(base), state["catalog"], base)
+            finally:
+                QApplication.restoreOverrideCursor()
+            self.status.setText(f"Manager Files: freed {probe.human_size(got[0])}")
+            return got
+
+        managerfilesview.ManagerFilesDialog(self, load, remove).exec()
+        self.refresh()
 
     def delete_selected(self):
         entries = self.selected_entries()
