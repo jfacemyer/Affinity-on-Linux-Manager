@@ -207,7 +207,10 @@ class WineCheck(Check):
             return []
         current = next((b for b in v["builds"] if b[0] == v.get("current")), None)
         out = []
-        for build_id, version, revision, recommended in v["builds"]:
+        # Newest first: the catalog's own order mixed versions, and 11.21 sat
+        # where a 12 was expected (2026-12-07).
+        builds = sorted(v["builds"], key=lambda b: (wine_version_key(b[1]), b[2]), reverse=True)
+        for build_id, version, revision, recommended in builds:
             if current is None:
                 kind = "version"
             elif build_id == current[0]:
@@ -435,6 +438,16 @@ def undo_wine(ctx: Context) -> list[str]:
     back = previous_id or target.name
     ctx.log(f"{link.name} points back to Wine {back}")
     return _after_wine_change(ctx, target, f"Back to Wine {back}, from {old_id or old_target.name}.")
+
+
+def wine_version_key(version: str) -> tuple:
+    """"12.0-rc1" < "12.0" < "12.0.1": numbers first; a release candidate
+    sorts before the release it leads to."""
+    m = re.match(r"(\d+(?:\.\d+)*)(?:-rc(\d+))?", version or "")
+    if not m:
+        return ((), 0, 0)
+    nums = tuple(int(n) for n in m[1].split("."))
+    return (nums, 0 if m[2] else 1, int(m[2] or 0))
 
 
 def new_link_name(prefix: Path) -> str:

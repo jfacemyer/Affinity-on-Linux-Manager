@@ -14,7 +14,7 @@ import pytest
 
 from affinity_manager import liveness, regfile
 from affinity_manager.setup import catalog, checks, store
-from affinity_manager.setup.engine import Context, InstallError, State
+from affinity_manager.setup.engine import Context, InstallError, State, Status
 from tests.test_setup_checks import LAUNCHER, LOADER, TITLE, VKD3D, WINMD, build_prefix
 
 WINETRICKS = b"#!/bin/sh\n"
@@ -867,3 +867,16 @@ def test_an_earlier_launcher_build_is_offered_the_update(env):
     comp = next(c for c in checks.components() if c.key == "launcher")
     st = comp.status(env.ctx)
     assert st.state is State.OUTDATED and "an earlier build" in st.detail
+
+
+def test_change_wine_lists_the_newest_first_whatever_the_catalog_order():
+    # The catalog had 11.22-r4, 12.0-rc1-r3, 12.0-rc1-r2, 11.22-r3, 11.21-r6,
+    # and an 11.21 was picked where a 12 was meant (2026-12-07).
+    wine = next(c for c in checks.components() if c.key == "wine")
+    st = Status(State.OK, "Wine 11.22-r4", values={
+        "changeable": True, "current": "11.22-r4", "previous": None,
+        "builds": [("11.22-r4", "11.22", 4, True), ("12.0-rc1-r3", "12.0-rc1", 3, False),
+                   ("12.0-rc1-r2", "12.0-rc1", 2, False), ("11.22-r3", "11.22", 3, False),
+                   ("11.21-r6", "11.21", 6, False)]})
+    assert [c.payload["id"] for c in wine.choices(st)] == [
+        "12.0-rc1-r3", "12.0-rc1-r2", "11.22-r4", "11.22-r3", "11.21-r6"]
