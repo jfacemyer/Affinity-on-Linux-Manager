@@ -102,6 +102,20 @@ def test_newer_revision_and_identify():
     assert cat.identify_wine(lambda p: None) is None
 
 
+def test_a_release_candidate_is_never_an_update_for_another_version():
+    """Wine 12.0-rc1 is offered by choice only: no 11.22 prefix is moved to it
+    as a newer revision, and it is not the recommended build."""
+    data = good_catalog()
+    data["wine"].append(dict(data["wine"][0], id="12.0-rc1-r2", version="12.0-rc1",
+                             revision=2, recommended=False))
+    cat = catalog.parse(data)
+    assert cat.newer_revision(cat.wine_by_id("11.22-r3")) is None
+    assert cat.newer_revision(cat.wine_by_id("11.22-r2")).id == "11.22-r3"
+    assert cat.recommended_wine().id == "11.22-r3"
+    shipped = catalog.load().wine_by_id("12.0-rc1-r2")
+    assert shipped is not None and not shipped.recommended
+
+
 # ── downloading ──────────────────────────────────────────────────────────────
 
 def test_a_download_is_verified_and_cached(env):
