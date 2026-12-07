@@ -1521,6 +1521,11 @@ def install_new(ctx: Context, *, skip: Collection[str] = (),
         if wanted is None or not (ctx.prefix / "user.reg").is_file():
             return
         dpi, chosen = wanted
+        # Wine's step leaves its wineserver behind for a few seconds, and
+        # set_interface_size refuses while anything of Wine runs: measured
+        # 2026-12-07, the size was refused there, so .NET's window opened at
+        # 96 dpi. Nothing in a new prefix is worth keeping running.
+        winerun.stop_unless_affinity(ctx, "the install")
         set_interface_size(ctx, dpi, chosen=chosen)
         sized = True
         ctx.log(f"Interface size set to {_pct(dpi)}%"

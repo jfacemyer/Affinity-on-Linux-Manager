@@ -139,3 +139,39 @@ def test_a_run_closed_at_a_pause_is_recorded_paused(tmp_path, monkeypatch):
     run = r.finish(installlog.PAUSED)
     assert run["result"] == "paused" and run["steps"][0]["result"] == "done"
     assert installlog.runs("P")[-1]["result"] == "paused"
+
+
+def test_the_chosen_size_is_set_right_after_wine_with_wine_stopped_first(tmp_path, monkeypatch):
+    # 2026-12-07: Wine's lingering wineserver made the size step refuse, and
+    # .NET's window opened at 96 dpi.
+    from affinity_manager.setup import winerun
+    from affinity_manager.setup.engine import Context, State, Status
+    order = []
+    monkeypatch.setattr(winerun, "stop_unless_affinity", lambda ctx, what: order.append("stop"))
+    monkeypatch.setattr(checks, "set_interface_size",
+                        lambda ctx, dpi, chosen=False: order.append(("size", dpi, chosen)))
+    affinity = SimpleNamespace(key="affinity", status=lambda ctx: Status(State.OK, ""))
+    monkeypatch.setattr(checks, "components", lambda: [affinity])
+
+    def fix(ctx, keys, include_updates, include_optional, skip, on_step):
+        (ctx.prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
+        on_step(SimpleNamespace(key="wine", title="Wine"), "done")
+        order.append("dotnet48")
+        return []
+    monkeypatch.setattr(checks, "fix", fix)
+    ctx = Context(prefix=tmp_path / "p", log=lambda line: None,
+                  options={"interface_dpi": 168, "interface_chosen": True, "desktop_scale": 2.0})
+    checks.install_new(ctx)
+    assert order == ["stop", ("size", 168, True), "dotnet48"]
+
+
+def test_the_chosen_size_survives_a_restart_of_the_manager():
+    from affinity_manager import registry
+    reg = registry.Registry.__new__(registry.Registry)
+    reg.entries = [{"name": "P", "path": "/p"}]
+    reg.save = lambda: None
+    reg.set_install_pending("P", {"interface_dpi": 168, "interface_chosen": True,
+                                  "desktop_scale": 2.0}, {"webview2"})
+    options, skip = registry.install_pending(reg.entries[0])
+    assert options["interface_dpi"] == 168 and options["interface_chosen"] is True
+    assert checks.install_size(options) == (168, True) and skip == {"webview2"}
