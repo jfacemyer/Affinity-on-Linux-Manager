@@ -960,10 +960,12 @@ class StatePanel(QFrame):
             menu = QMenu(button)
             if facts.missing:
                 menu.addAction("Locate the AppImage…", lambda: ask("locate"))
+                menu.addAction("Download the newest AppImage…", lambda: ask("download"))
                 menu.addAction("Upgrade from another AppImage…", lambda: ask("upgrade"))
                 menu.addAction("Manage as a regular prefix…", lambda: ask("regular"))
                 menu.addSeparator()
             else:
+                menu.addAction("Download the newest AppImage…", lambda: ask("download"))
                 menu.addAction("Upgrade from a newer AppImage…", lambda: ask("upgrade"))
             back = menu.addAction(
                 f"Go back to Affinity {facts.previous_affinity or '?'}, kept from the last upgrade"

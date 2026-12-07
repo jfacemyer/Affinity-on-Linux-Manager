@@ -84,10 +84,10 @@ def test_manage_offers_upgrade_go_back_delete_and_locate(tmp_path):
     back = menu["Go back to Affinity 3.3.2.9, kept from the last upgrade"]
     drop = next(a for t, a in menu.items() if t.startswith("Delete the kept install ("))
     assert back.isEnabled() and drop.isEnabled()
-    for action in (menu["Upgrade from a newer AppImage…"], back, drop,
-                   menu["Locate the AppImage…"]):
+    for action in (menu["Download the newest AppImage…"], menu["Upgrade from a newer AppImage…"],
+                   back, drop, menu["Locate the AppImage…"]):
         action.trigger()
-    assert asked == ["upgrade", "switch", "remove-previous", "locate"]
+    assert asked == ["download", "upgrade", "switch", "remove-previous", "locate"]
 
 
 def test_nothing_kept_means_no_going_back(tmp_path):
@@ -183,10 +183,10 @@ def test_manage_offers_managing_it_as_a_regular_prefix(tmp_path):
     assert asked == ["regular"]
 
 
-def test_a_lost_appimage_offers_three_ways_out(tmp_path):
+def test_a_lost_appimage_offers_four_ways_out(tmp_path):
     _panel, row, button, _asked = shown(facts(image=None, image_was="/old/A.AppImage"), tmp_path)
-    assert list(actions(button))[:3] == ["Locate the AppImage…", "Upgrade from another AppImage…",
-                                         "Manage as a regular prefix…"]
+    assert list(actions(button))[:4] == ["Locate the AppImage…", "Download the newest AppImage…",
+                                         "Upgrade from another AppImage…", "Manage as a regular prefix…"]
     assert "manage it as a regular prefix" in row.text(2)
 
 

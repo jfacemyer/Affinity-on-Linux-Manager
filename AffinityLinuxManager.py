@@ -65,6 +65,7 @@ from affinity_manager import (
     __version__,
     affinityupdate,
     appimage,
+    appimagefetch,
     appimagerun,
     backups,
     coldstart,
@@ -3765,7 +3766,8 @@ class AppImageActions:
         self.path = Path(entry["path"]).expanduser()
 
     def run(self, what: str) -> None:
-        {"resume": self._resume, "upgrade": self._upgrade, "switch": self._switch,
+        {"resume": self._resume, "upgrade": self._upgrade, "download": self._download,
+         "switch": self._switch,
          "remove-previous": self._remove_previous, "locate": self._locate,
          "regular": self._make_regular}[what]()
 
@@ -3793,14 +3795,84 @@ class AppImageActions:
         self._in_background("Finish the upgrade", f"Finishing the interrupted upgrade of {self.entry['name']}",
                             appimage.resume, "Done", "Could not finish it")
 
-    def _upgrade(self):
-        found = appimagerun.candidates()
-        start = str(found[0]) if found else uistate.start_dir("appimage", Path.home())
-        chosen, _ = QFileDialog.getOpenFileName(
-            self.manager, "The newer AppImage", start, "AppImages (*.AppImage *.appimage);;All files (*)")
-        if not chosen:
+    def _download(self):
+        """Find the newest AppImage where this one's updates are published,
+        download it beside the one in use, then offer the upgrade."""
+        inst = appimage.inspect(self.path)
+        image = inst.image_path if inst else None
+        have = inst.image_version if inst else ""
+        source = appimagefetch.source_of(image if image is not None and image.is_file() else None)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            release = appimagefetch.newest(source)
+        except appimage.AppImageError as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self.manager, "Could not check", str(exc))
             return
-        uistate.remember_dir("appimage", chosen)
+        QApplication.restoreOverrideCursor()
+        if have and not appimagefetch.is_newer(release, have):
+            QMessageBox.information(
+                self.manager, "Up to date",
+                f"AppImage {release.version} is the newest at {source.page}, and "
+                f"{self.entry['name']} came from {have}.")
+            return
+        folder = appimagefetch.default_folder(image)
+        box = QMessageBox(self.manager)
+        box.setWindowTitle("Download the newest AppImage")
+        box.setText(f"AppImage {release.version} is the newest at {source.page}"
+                    + (f"; {self.entry['name']} came from {have}." if have else ".")
+                    + f"\n\nDownload {release.name} ({probe.human_size(release.size)}) into "
+                    f"{folder}? The AppImage you have is kept. Once it is checked, the "
+                    "manager offers the upgrade.")
+        get = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        elsewhere = box.addButton("Another folder…", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(get)
+        box.exec()
+        if box.clickedButton() is elsewhere:
+            chosen = QFileDialog.getExistingDirectory(self.manager, "Download the AppImage into",
+                                                      str(folder))
+            if not chosen:
+                return
+            folder = Path(chosen)
+        elif box.clickedButton() is not get:
+            return
+        name = self.entry["name"]
+
+        def work(progress):
+            last = [-1]
+
+            def step(done, total):
+                pct = int(done * 100 / total) if total else 0
+                if pct != last[0]:              # whole percents, not every megabyte
+                    last[0] = pct
+                    progress(pct)
+            return appimagefetch.download(release, folder, step)
+
+        def finished(path, error):
+            if error or path is None:
+                QMessageBox.critical(self.manager, "Download failed", str(error or "No file."))
+                return
+            if QMessageBox.question(
+                    self.manager, "Downloaded",
+                    f"{path} is downloaded and checked.\n\nUpgrade {name} to it now?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes) == QMessageBox.StandardButton.Yes:
+                self._upgrade(str(path))
+
+        self.manager._run_task(name, "Download AppImage", f"Downloading AppImage {release.version}",
+                               work, finished)
+
+    def _upgrade(self, chosen=None):
+        if not chosen:
+            found = appimagerun.candidates()
+            start = str(found[0]) if found else uistate.start_dir("appimage", Path.home())
+            chosen, _ = QFileDialog.getOpenFileName(
+                self.manager, "The newer AppImage", start,
+                "AppImages (*.AppImage *.appimage);;All files (*)")
+            if not chosen:
+                return
+            uistate.remember_dir("appimage", chosen)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             status = appimagerun.status(chosen, self.path)
