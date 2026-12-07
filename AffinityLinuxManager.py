@@ -5282,10 +5282,7 @@ class ManagerWindow(QMainWindow):
             return
         default = defaultentry.current()
         for entry in self.reg.entries:
-            flags = ", ".join(f for f, on in (
-                ("Default", entry["name"] == default),
-                ("in menu", defaultentry.has_menu_entry(entry["name"])),
-                ("locked", registry.is_protected(entry))) if on)
+            flags = self._flags(entry, default)
             item = QTreeWidgetItem(
                 [
                     entry["name"],
@@ -5307,6 +5304,33 @@ class ManagerWindow(QMainWindow):
         self.probe_thread = ProbeThread(self.reg.entries)
         self.probe_thread.done.connect(self._probed)
         self.probe_thread.start()
+
+    @staticmethod
+    def _flags(entry, default):
+        return ", ".join(f for f, on in (
+            ("Default", entry["name"] == default),
+            ("in menu", defaultentry.has_menu_entry(entry["name"])),
+            ("locked", registry.is_protected(entry))) if on)
+
+    def refresh_rows(self, *names):
+        """Read these prefixes again and update their rows only: after an
+        install, an update or any other operation on them. The rest of the
+        list is left as it is, so nothing else is walked for its size again."""
+        self.reg.load()
+        entries = [e for e in (self.reg.by_name(n) for n in names) if e is not None]
+        if not entries:
+            return
+        default = defaultentry.current()
+        wanted = {e["name"]: e for e in entries}
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            entry = wanted.get(item.data(0, Qt.ItemDataRole.UserRole)) if item is not None else None
+            if item is not None and entry is not None:
+                item.setText(1, self._flags(entry, default))
+        thread = ProbeThread(entries)
+        thread.done.connect(self._probed)
+        keep_until_finished(thread)
+        thread.start()
 
     def _probed(self, rows):
         self.refresh_button.setEnabled(True)
@@ -5956,6 +5980,12 @@ class ManagerWindow(QMainWindow):
                 prefixlog.write(prefix, f"{operation}: reporting failed: {exc}")
                 QMessageBox.warning(self, operation,
                                     f"{operation} ended, but reporting it failed: {exc}")
+            # Whatever it was, its row shows the prefix as it is now. Only
+            # looks: a failure here is not worth a message.
+            try:
+                self.refresh_rows(prefix)
+            except Exception:  # noqa: BLE001,S110 -- the next refresh puts it right
+                pass
 
         thread.done.connect(finished)
         thread.start()
