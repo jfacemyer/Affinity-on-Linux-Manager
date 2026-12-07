@@ -96,3 +96,17 @@ def test_survey_reports_every_component_even_if_one_check_breaks():
     result = survey([Fake("a", state=State.OK), Unreadable("b")], ctx())
     assert [(c.key, s.state) for c, s in result] == [("a", State.OK), ("b", State.UNKNOWN)]
     assert "permission denied" in result[1][1].detail
+
+
+def test_a_download_stops_at_once_when_cancelled():
+    from affinity_manager.setup.engine import Context, download_note
+    flag = []
+    seen = []
+    ctx = Context(prefix=Path("/nonexistent"), cancelled=lambda: bool(flag),
+                  activity=lambda word, pct: seen.append((word, pct)))
+    progress = download_note(ctx, "Wine")
+    progress(50, 100)
+    assert seen == [("Downloading", 50)]
+    flag.append(True)
+    with pytest.raises(Cancelled):
+        progress(60, 100)

@@ -1441,7 +1441,10 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     include_optional, an optional one that fails is logged and skipped.
 
     skip names components to leave out (the detailed install's WebView2
-    switch); on_step(component, "start" | "done") is told around each one.
+    switch); on_step(component, "start" | "check" | "done") is told around
+    each one ("check": installed, now checked again). ctx.checkpoint() is
+    called before each component, so a pause waits and a cancel stops
+    between steps, never inside one.
 
     Returns [(component, before, after)]. Stops at the first failure with
     InstallError, after anything before it was done."""
@@ -1450,6 +1453,7 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     by_key = {c.key: c for c in every}
     done = []
     for comp in wanted:
+        ctx.checkpoint()
         if keys is None and any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
             continue                    # its prerequisite is not there yet: nothing to build on
         before = comp.status(ctx)
@@ -1481,6 +1485,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
             if on_step:
                 on_step(comp, "done")
             continue
+        if on_step:
+            on_step(comp, "check")
         after = comp.status(ctx)
         done.append((comp, before, after))
         if on_step:

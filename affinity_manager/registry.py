@@ -357,6 +357,26 @@ class Registry:
     # began. One integer, and it is what lets a recovery message quote the
     # right part of a log instead of its last page.
 
+    def set_install_stopped(self, name: str, reason: str, detail: str = "") -> None:
+        """Note why a new prefix's install stopped ("cancelled", "failed"),
+        for the list's status. Only while the install is still pending."""
+        entry = self.by_name(name)
+        if not entry or not isinstance(entry.get("install_pending"), dict):
+            return
+        entry["install_pending"]["stopped"] = {"reason": reason, "detail": detail}
+        self.save()
+
+    def set_paused(self, name: str, paused: bool) -> None:
+        """An install waiting at a pause, for the list's status."""
+        entry = self.by_name(name)
+        if not entry:
+            return
+        if paused:
+            entry["paused"] = True
+        else:
+            entry.pop("paused", None)
+        self.save()
+
     def set_working(self, name: str, operation: str, *, log_offset: int | None = None) -> dict:
         entry = self.by_name(name)
         if entry is None:
@@ -374,7 +394,7 @@ class Registry:
         entry = self.by_name(name)
         if entry is None:
             raise KeyError(name)
-        for key in ("state", "operation_started", "log_offset"):
+        for key in ("state", "operation_started", "log_offset", "paused"):
             entry.pop(key, None)
         if not keep_operation:
             entry.pop("operation", None)

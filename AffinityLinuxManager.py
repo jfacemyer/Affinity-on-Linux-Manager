@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -99,6 +100,7 @@ from affinity_manager.setup import affinity_setup
 from affinity_manager.setup import catalog as setup_catalog
 from affinity_manager.setup import checks as setup_checks
 from affinity_manager.setup import engine as setup_engine
+from affinity_manager import statepanel as statepanel_mod
 from affinity_manager.statepanel import StatePanel
 
 
@@ -2873,10 +2875,74 @@ def message_box(parent, icon, title, text) -> QMessageBox:
 
 class StepSignal(QObject):
     """Install steps reported from the worker thread: (key, title, "start" |
-    "done"), delivered on the UI thread."""
+    "check" | "done"), delivered on the UI thread; with the note line, each
+    log line, what the step is doing, and the pause being reached."""
 
     step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
     note = pyqtSignal(str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
+    log = pyqtSignal(str)  # ty: ignore[missing-argument]
+    activity = pyqtSignal(str, int)  # ty: ignore[missing-argument]
+    paused = pyqtSignal(bool)  # ty: ignore[missing-argument]
+
+
+# A cancelled install's result: not a failure, so no "not finished" box.
+INSTALL_CANCELLED = "cancelled"
+
+
+def install_activity(line: str) -> str | None:
+    """The word a step's row shows for one of its log lines, or None."""
+    for start, word in (("Getting ", "Downloading"), ("Downloading ", "Downloading"),
+                        ("Running winetricks", "Installing"), ("Running the WebView2", "Installing"),
+                        ("Updating the prefix", "Setting up"), ("Taking the MSI", "Unpacking"),
+                        ("Installing ", "Installing"), ("Affinity's setup window is open",
+                                                         "Waiting for you"),
+                        ("Backing up", "Backing up")):
+        if line.startswith(start):
+            return word
+    return None
+
+
+class InstallControl:
+    """Pause and Cancel for an install on a worker thread.
+
+    Both act between steps (checks.fix calls checkpoint() before each one),
+    because a Wine setup stopped halfway can leave the prefix broken. A
+    download is the exception: it checks cancelled() as it goes and stops
+    at once. A pause waits inside checkpoint(); Resume or Cancel wakes it."""
+
+    def __init__(self, on_paused=None):
+        self._go = threading.Event()
+        self._go.set()
+        self.cancel_asked = False
+        self.on_paused = on_paused or (lambda _paused: None)
+
+    @property
+    def pause_asked(self) -> bool:
+        return not self._go.is_set()
+
+    def pause(self) -> None:
+        self._go.clear()
+
+    def resume(self) -> None:
+        self._go.set()
+
+    def cancel(self) -> None:
+        self.cancel_asked = True
+        self._go.set()
+
+    def cancelled(self) -> bool:
+        return self.cancel_asked
+
+    def checkpoint(self) -> None:
+        if self.cancel_asked:
+            raise setup_engine.Cancelled("The install was cancelled.")
+        if self._go.is_set():
+            return
+        self.on_paused(True)
+        self._go.wait()
+        self.on_paused(False)
+        if self.cancel_asked:
+            raise setup_engine.Cancelled("The install was cancelled.")
 
 
 class Asker(QObject):
@@ -4610,6 +4676,9 @@ class ManagerWindow(QMainWindow):
         self.state_panel.start_requested.connect(self.start_and_check)
         self.state_panel.appimage_requested.connect(self.appimage_action)
         self.state_panel.choice_requested.connect(self.choose_component)
+        self.state_panel.pause_requested.connect(self._install_pause)
+        self.state_panel.cancel_requested.connect(self._install_cancel)
+        self.state_panel.release_requested.connect(self._release_lock)
         self.state_panel.reports = registry.manager_dir() / "startchecks"
         self.state_split = QSplitter(Qt.Orientation.Vertical)
         self.state_split.setChildrenCollapsible(False)
@@ -4851,8 +4920,19 @@ class ManagerWindow(QMainWindow):
             if b is not None:
                 b.setEnabled(False)
 
-        self.lock_banner.setText(line + " — other prefixes are unavailable until it finishes.")
-        self.lock_row.show()
+        text = line + " — other prefixes are unavailable until it finishes."
+        self.lock_banner.setText(text)
+        if panel is not None and hasattr(panel, "set_install_line"):
+            panel.set_install_line(text)
+        # While the panel shows the install it carries this line, the clock
+        # and Release itself, above the rows where it is seen.
+        in_panel = panel is not None and getattr(panel, "installing", lambda: False)()
+        if in_panel:
+            self.lock_row.hide()
+            self.progress.hide()
+        else:
+            self.lock_row.show()
+            self.progress.show()
 
     def _lock_tick(self):
         """The watchdog, and the clock behind the elapsed time."""
@@ -5223,7 +5303,8 @@ class ManagerWindow(QMainWindow):
     def install_prefix(self, name, options, skip):
         """Run (or resume) a new prefix's install: every step in order, each
         row of the state panel turning OK as it finishes. Stops at the first
-        failure and keeps the prefix; Retry carries on from there."""
+        failure and keeps the prefix; Retry carries on from there. Pause and
+        Cancel (the panel's, in install mode) act between steps."""
         entry = self.reg.by_name(name)
         if entry is None:
             return
@@ -5232,51 +5313,152 @@ class ManagerWindow(QMainWindow):
         # later session, carries on with these choices (fix_components).
         self.reg.set_install_pending(name, options, skip)
         notes: list[str] = []
-        total = len([c for c in setup_checks.components() if c.key not in skip])
-        self._install_progress = {"done": 0, "total": total}
         # Parented to the window, so a question from a step (an Affinity
         # installer the manager does not list, say) comes up over it rather
         # than wherever the desktop puts an orphan box; freed in _installed.
         asker, steps = Asker(self), StepSignal(self)
+        control = InstallControl(on_paused=steps.paused.emit)
         self._install_signals = (asker, steps)      # alive while the worker uses them
+        self._install_run = {"name": name, "path": path, "control": control, "title": ""}
         steps.step.connect(lambda key, title, what: self._install_step(name, key, title, what))
         steps.note.connect(self.state_panel.set_banner)
+        steps.log.connect(lambda line: self._install_log(line))
+        steps.activity.connect(lambda word, pct: self._install_activity(word, pct))
+        steps.paused.connect(lambda paused: self._install_paused(paused))
+
+        def log(line):
+            notes.append(line)
+            steps.log.emit(line)
 
         def work(progress):
-            ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
-                                       note=steps.note.emit,
+            ctx = setup_engine.Context(prefix=path, log=log, ask=asker.ask,
+                                       note=steps.note.emit, cancelled=control.cancelled,
+                                       checkpoint=control.checkpoint,
+                                       activity=steps.activity.emit,
                                        options={"base": registry.base_dir(), **options})
             try:
                 return setup_checks.install_new(
                     ctx, skip=skip, on_step=lambda c, what: steps.step.emit(c.key, c.title, what))
+            except setup_engine.Cancelled:
+                return INSTALL_CANCELLED
             except setup_engine.InstallError as exc:
                 raise RuntimeError(str(exc)) from exc
 
+        self.state_panel.begin_install(path, skip)
         self._run_task(name, "Install", f"Installing into {name}", work,
-                       lambda done, error: self._installed(name, options, skip, notes, error))
+                       lambda done, error: self._installed(name, options, skip, notes, error,
+                                                           cancelled=done == INSTALL_CANCELLED))
+        self.progress.setRange(0, 0)         # the panel has the real bar
+        self._restatus(name)
 
     def _install_step(self, name, key, title, what):
-        count = getattr(self, "_install_progress", {"done": 0, "total": 1})
-        if what == "done":
-            count["done"] += 1
-        pct = min(99, int(100 * count["done"] / max(1, count["total"])))
+        run = getattr(self, "_install_run", None) or {}
         if what == "start":
+            run["title"] = title
             # The step itself says when Affinity's setup window opens (after
             # its download), through the note signal.
-            self._show_step(pct, f"Installing into {name}: {title}…")
+            self._show_step(0, f"Installing into {name}: {title}…")
+            self.state_panel.install_step(key, "Installing")
+        elif what == "check":
+            self.state_panel.install_activity("Checking")
         else:
-            self._show_step(pct, f"Installing into {name}: {title} done")
+            self._show_step(0, f"Installing into {name}: {title} done")
             self.state_panel.set_banner("")
+            self.state_panel.install_step(None)
             self.state_panel.refresh()
 
-    def _installed(self, name, options, skip, notes, error):
+    def _install_log(self, line):
+        word = install_activity(line)
+        if word:
+            self.state_panel.install_activity(word)
+
+    def _install_activity(self, word, pct):
+        self.state_panel.install_activity(word, pct)
+
+    def _install_pause(self):
+        """Pause, or Resume when paused: the panel's one button."""
+        run = getattr(self, "_install_run", None)
+        if not run:
+            return
+        control = run["control"]
+        if control.pause_asked:
+            control.resume()
+            self.state_panel.set_install_state(statepanel_mod.RUNNING)
+        else:
+            control.pause()
+            self.state_panel.set_install_state(statepanel_mod.PAUSING, run["title"])
+            prefixlog.write(run["name"], "Pause asked for; it takes effect after the current step")
+
+    def _install_paused(self, paused):
+        """The worker reached the pause (True), or left it (False)."""
+        run = getattr(self, "_install_run", None)
+        if not run:
+            return
+        with contextlib.suppress(KeyError, OSError):
+            self.reg.set_paused(run["name"], paused)
+        if paused:
+            self.state_panel.install_step(None)
+            self.state_panel.set_install_state(statepanel_mod.PAUSED, run["title"])
+            prefixlog.write(run["name"], "Install paused")
+            self.status.setText(f"Install into {run['name']} paused")
+        elif not run["control"].cancel_asked:
+            self.state_panel.set_install_state(statepanel_mod.RUNNING)
+            prefixlog.write(run["name"], "Install resumed")
+        self._restatus(run["name"])
+
+    def _install_cancel(self):
+        run = getattr(self, "_install_run", None)
+        if not run or run["control"].cancel_asked:
+            return
+        if QMessageBox.question(
+                self, "Cancel the install",
+                f"Stop installing into {run['name']}?\n\n"
+                "A download stops at once. Any other step finishes first: stopping "
+                "Wine's setup halfway can leave the prefix broken.\n\n"
+                "The prefix is kept. Update all carries the install on later, from "
+                "where it stopped; or remove the prefix.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        if not getattr(self, "_install_run", None):
+            return                          # finished while the question was up
+        run["control"].cancel()
+        self.state_panel.set_install_state(statepanel_mod.CANCELLING, run["title"])
+        prefixlog.write(run["name"], "Cancel asked for")
+
+    def _restatus(self, name):
+        """The list's status for one prefix, again, from the facts its row
+        already has: the operation's state changed, not the disk."""
+        with contextlib.suppress(Exception):
+            entry = self.reg.by_name(name)
+            if entry is None:
+                return
+            for i in range(self.tree.topLevelItemCount()):
+                item = self.tree.topLevelItem(i)
+                if item is not None and item.data(0, Qt.ItemDataRole.UserRole) == name:
+                    info = item.data(4, Qt.ItemDataRole.UserRole)
+                    if info:
+                        self._show_condition(item, info)
+
+    def _installed(self, name, options, skip, notes, error, *, cancelled=False):
         for obj in getattr(self, "_install_signals", ()):
             obj.deleteLater()
         self._install_signals = ()
+        self._install_run = None
         self.state_panel.set_banner("")
+        self.state_panel.end_install()
         prefixlog.write(name, "Install: " + ("; ".join(notes) or "nothing to do")
-                        + (f"; stopped: {error}" if error else "; finished"))
-        self.state_panel.refresh()
+                        + ("; cancelled" if cancelled else f"; stopped: {error}" if error
+                           else "; finished"))
+        if cancelled or error:
+            with contextlib.suppress(KeyError, OSError):
+                self.reg.set_install_stopped(name, "cancelled" if cancelled else "failed",
+                                             "" if cancelled else str(error))
+        self._restatus(name)
+        if cancelled:
+            self.status.setText(f"Install into {name} cancelled. The prefix is kept: Update "
+                                "all carries the install on, or remove the prefix.")
+            return
         if error:
             box = message_box(self, QMessageBox.Icon.Warning, "Install not finished",
                               f"{error}\n\nThe prefix is kept. Retry carries on where it "
@@ -5293,6 +5475,7 @@ class ManagerWindow(QMainWindow):
             return
         with contextlib.suppress(KeyError):     # renamed or forgotten meanwhile
             self.reg.set_install_pending(name, None)
+        self._restatus(name)
         self._default_if_none(name)
         self._maybe_offer_carry()            # settings go in before Affinity first starts
         box = message_box(self, QMessageBox.Icon.Information, "Affinity is installed",
@@ -5561,8 +5744,9 @@ class ManagerWindow(QMainWindow):
             # A slot: anything escaping it aborts the process, and this one
             # runs at the end of an eleven-gigabyte copy.
             try:
-                self._busy_done(f"{operation} {'failed' if error else 'finished'}",
-                                owner=prefix)
+                ended = ("cancelled" if result == INSTALL_CANCELLED
+                         else "failed" if error else "finished")
+                self._busy_done(f"{operation} {ended}", owner=prefix)
                 on_done(result, error)
             except Exception as exc:
                 prefixlog.write(prefix, f"{operation}: reporting failed: {exc}")

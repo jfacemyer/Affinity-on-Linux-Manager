@@ -141,3 +141,28 @@ def test_new_stops_applying_once_the_prefix_exists(tmp_path):
     entry = {"state": prefixstate.NEW}
     s = prefixstate.classify(tmp_path, entry=entry, facts=facts())
     assert s.name == prefixstate.READY
+
+
+def test_an_install_running_reads_installing_and_paused_when_paused(tmp_path):
+    entry = {"state": prefixstate.WORKING, "operation": "Install"}
+    assert prefixstate.classify(tmp_path, entry=entry, facts=facts()).label == "Installing"
+    entry["paused"] = True
+    assert prefixstate.classify(tmp_path, entry=entry, facts=facts()).label == "Install paused"
+
+
+def test_a_stopped_install_needs_attention_and_says_why(tmp_path):
+    pending = {"options": {}, "skip": [], "stopped": {"reason": "failed", "detail": "no network"}}
+    entry = {"install_pending": pending}
+    s = prefixstate.classify(tmp_path, entry=entry, facts=facts(has_affinity=False))
+    assert s.name == prefixstate.STOPPED and s.label == "Install failed" and s.needs_attention
+    assert "no network" in s.detail and "Update all" in s.suggestion
+    # Cancelled during the Wine download: no drive_c yet, still not "Not a Wine prefix".
+    pending["stopped"] = {"reason": "cancelled", "detail": ""}
+    s = prefixstate.classify(tmp_path, entry=entry, facts=facts(is_prefix=False))
+    assert s.label == "Install cancelled"
+
+
+def test_an_install_killed_with_the_manager_reads_interrupted(tmp_path):
+    entry = {"state": prefixstate.INCOMPLETE, "operation": "Install", "install_pending": {}}
+    s = prefixstate.classify(tmp_path, entry=entry, facts=facts())
+    assert s.name == prefixstate.INCOMPLETE and s.label == "Install interrupted"

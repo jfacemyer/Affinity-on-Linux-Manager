@@ -560,7 +560,7 @@ def test_a_new_install_takes_the_chosen_wine_build(wine_env):
     steps = []
     checks.install_new(env.ctx, on_step=lambda c, what: steps.append((c.key, what)))
     assert (env.prefix / "Affinity-on-Linux-Wine").resolve() == (env.store_wine / "11.22-r2").resolve()
-    assert steps == [("wine", "start"), ("wine", "done")]
+    assert steps == [("wine", "start"), ("wine", "check"), ("wine", "done")]
 
 
 def test_a_wine_build_not_listed_is_refused(wine_env):

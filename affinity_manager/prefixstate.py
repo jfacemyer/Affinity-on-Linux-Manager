@@ -30,6 +30,7 @@ NOT_A_PREFIX = "not-a-prefix"
 NO_WINE = "no-wine"
 NO_AFFINITY = "no-affinity"
 INCOMPLETE = "incomplete"
+STOPPED = "install-stopped"
 WORKING = "working"
 RUNNING = "running"
 READY = "ready"
@@ -40,7 +41,7 @@ READY = "ready"
 # NO_WINE and NO_AFFINITY above INCOMPLETE and WORKING while the function has
 # always put the unfinished-operation states first, on purpose. test_prefixstate
 # now reads the order out of the function and pins them together.
-ORDER = (NEW, MISSING, NOT_A_PREFIX, INCOMPLETE, WORKING, NO_WINE, NO_AFFINITY,
+ORDER = (NEW, MISSING, STOPPED, NOT_A_PREFIX, INCOMPLETE, WORKING, NO_WINE, NO_AFFINITY,
          RUNNING, READY)
 
 LABELS = {
@@ -50,6 +51,7 @@ LABELS = {
     NO_WINE: "No Wine build",
     NO_AFFINITY: "Affinity not installed",
     INCOMPLETE: "Unfinished",
+    STOPPED: "Install stopped",
     WORKING: "Working",
     RUNNING: "Running",
     READY: "Ready",
@@ -77,7 +79,7 @@ class State:
 
     @property
     def needs_attention(self) -> bool:
-        return self.name in (MISSING, NOT_A_PREFIX, NO_WINE, NO_AFFINITY, INCOMPLETE)
+        return self.name in (MISSING, NOT_A_PREFIX, NO_WINE, NO_AFFINITY, INCOMPLETE, STOPPED)
 
     @property
     def needs_setup(self) -> bool:
@@ -107,6 +109,24 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
                      f"Nothing at {path}.",
                      "Remove it from the list, or point the entry at where it moved to.")
 
+    # A new prefix's install that stopped -- cancelled, failed -- and is not
+    # running now. Before NOT_A_PREFIX: one cancelled during the Wine download
+    # has no drive_c yet, and "not a Wine prefix" is no help there.
+    pending = entry.get("install_pending")
+    if isinstance(pending, dict) and entry.get("state") not in (WORKING, INCOMPLETE):
+        stopped = pending.get("stopped") or {}
+        reason = stopped.get("reason") if isinstance(stopped, dict) else None
+        label = {"cancelled": "Install cancelled", "failed": "Install failed"}.get(
+            reason or "", LABELS[STOPPED])
+        why = stopped.get("detail") if isinstance(stopped, dict) else None
+        return State(STOPPED, label,
+                     ("The install was cancelled before it finished." if reason == "cancelled"
+                      else f"The install stopped: {why}" if why
+                      else "The install did not finish."),
+                     "Select it and use Update all to carry the install on from where it "
+                     "stopped (the steps already done are not done again), or remove it.",
+                     last_operation="Install")
+
     if not facts.get("is_prefix"):
         return State(NOT_A_PREFIX, LABELS[NOT_A_PREFIX],
                      f"{path} has no drive_c and dosdevices.",
@@ -121,7 +141,9 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
     # since the AppImage does them without the manager.
     if entry.get("state") == INCOMPLETE or facts.get("appimage_interrupted"):
         appimage_cut = entry.get("state") != INCOMPLETE
-        return State(INCOMPLETE, LABELS[INCOMPLETE],
+        return State(INCOMPLETE,
+                     "Install interrupted" if not appimage_cut and operation == "Install"
+                     else LABELS[INCOMPLETE],
                      facts["appimage_interrupted"] if appimage_cut
                      else _interrupted_detail(operation),
                      "Open AppImage… to finish or undo it. Nothing is lost either "
@@ -131,9 +153,13 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
                      last_operation="Upgrade" if appimage_cut else operation)
 
     if entry.get("state") == WORKING:
-        return State(WORKING, LABELS[WORKING],
-                     f"{operation or 'An operation'} is running.",
-                     None, last_operation=operation)
+        label, detail = LABELS[WORKING], f"{operation or 'An operation'} is running."
+        if operation == "Install":
+            if entry.get("paused"):
+                label, detail = "Install paused", "The install is paused; Resume carries it on."
+            else:
+                label, detail = "Installing", "Affinity is being installed into it."
+        return State(WORKING, label, detail, None, last_operation=operation)
 
     if not facts.get("wine_builds") and facts.get("appimage") != "linked":
         return State(NO_WINE, LABELS[NO_WINE],

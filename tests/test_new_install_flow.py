@@ -15,10 +15,20 @@ def flow(window, monkeypatch):
     import AffinityLinuxManager as app
     qapp = QApplication.instance() or QApplication([])
     calls = []
-    w.state_panel = types.SimpleNamespace(set_banner=lambda t: calls.append(("banner", t)),
-                                          refresh=lambda: calls.append(("refresh",)),
-                                          set_busy=lambda b: calls.append(("busy", b)))
-    for name in ("install_prefix", "_install_step", "_installed", "_run_task"):
+    w.state_panel = types.SimpleNamespace(
+        set_banner=lambda t: calls.append(("banner", t)),
+        refresh=lambda: calls.append(("refresh",)),
+        set_busy=lambda b: calls.append(("busy", b)),
+        begin_install=lambda path, skip: calls.append(("begin",)),
+        end_install=lambda: calls.append(("end",)),
+        install_step=lambda key, word="Installing", pct=-1: calls.append(("row", key, word)),
+        install_activity=lambda word, pct=-1: calls.append(("activity", word, pct)),
+        set_install_state=lambda state, title="": calls.append(("state", state)),
+        set_install_line=lambda text: None,
+        installing=lambda: False)
+    w._restatus = lambda name: None
+    for name in ("install_prefix", "_install_step", "_installed", "_run_task", "_install_log",
+                 "_install_activity", "_install_pause", "_install_paused", "_install_cancel"):
         setattr(w, name, types.MethodType(getattr(app.ManagerWindow, name), w))
     w._refuse = lambda exc: calls.append(("refused", str(exc)))
     w._default_if_none = lambda n: calls.append(("default", n))
@@ -140,3 +150,87 @@ def test_the_choices_outlive_a_failure_and_update_all_carries_on_with_them(flow,
     flow.wait("Affinity is installed")
     assert runs[1][0]["affinity_installer"] == own and runs[1][1] == {"webview2"}
     assert "install_pending" not in registry.Registry(flow.w.reg.path).by_name("Managed")
+
+
+def test_cancel_stops_between_steps_without_a_box_and_the_list_says_so(flow, monkeypatch):
+    """Cancel is taken at the next step boundary; the prefix is kept, with
+    its stop recorded, and no "not finished" box is shown for it."""
+    import threading
+
+    from affinity_manager import prefixstate
+    started = threading.Event()
+    go_on = threading.Event()
+
+    def install_new(ctx, skip, on_step):
+        for c in (comp("wine", "Wine"), comp("affinity", "Affinity")):
+            ctx.checkpoint()
+            on_step(c, "start")
+            if c.key == "wine":
+                started.set()
+                go_on.wait(5)          # the step runs on while Cancel is asked for
+            on_step(c, "done")
+        return []
+    monkeypatch.setattr(flow.app.setup_checks, "install_new", install_new)
+    monkeypatch.setattr(flow.app.QMessageBox, "question",
+                        lambda *a, **k: flow.app.QMessageBox.StandardButton.Yes)
+    flow.w.install_prefix("Managed", {}, set())
+    assert started.wait(5)
+    flow.w._install_cancel()
+    assert ("state", "cancelling") in flow.calls
+    go_on.set()
+    from PyQt6.QtCore import QCoreApplication
+    deadline = time.time() + 10
+    while flow.w.lock.held is not None and time.time() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+    assert flow.w.lock.held is None
+    assert not any(c[0] == "box" for c in flow.calls)
+    assert not any(c[:2] == ("row", "affinity") for c in flow.calls)   # never started
+    entry = flow.w.reg.by_name("Managed")
+    assert entry["install_pending"]["stopped"]["reason"] == "cancelled"
+    state = prefixstate.classify(entry["path"], entry=entry, facts={"exists": True, "is_prefix": True})
+    assert state.label == "Install cancelled" and state.needs_attention
+
+
+def test_pause_waits_at_the_next_step_and_resume_carries_on(flow, monkeypatch):
+    import threading
+    first_done = threading.Event()
+    go_on = threading.Event()
+    ran = []
+
+    def install_new(ctx, skip, on_step):
+        for c in (comp("wine", "Wine"), comp("affinity", "Affinity")):
+            ctx.checkpoint()
+            ran.append(c.key)
+            on_step(c, "start")
+            if c.key == "wine":
+                first_done.set()
+                go_on.wait(5)
+            on_step(c, "done")
+        return []
+    monkeypatch.setattr(flow.app.setup_checks, "install_new", install_new)
+    flow.answers.append("Close")
+    flow.w.install_prefix("Managed", {}, set())
+    assert first_done.wait(5)
+    flow.w._install_pause()
+    assert ("state", "pausing") in flow.calls
+    go_on.set()
+    from PyQt6.QtCore import QCoreApplication
+    deadline = time.time() + 5
+    while ("state", "paused") not in flow.calls and time.time() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+    assert ("state", "paused") in flow.calls and ran == ["wine"]
+    assert flow.w.reg.by_name("Managed").get("paused") is True
+    flow.w._install_pause()                     # Resume
+    flow.wait("Affinity is installed")
+    assert ran == ["wine", "affinity"]
+    assert "paused" not in flow.w.reg.by_name("Managed")
+
+
+def test_log_lines_name_what_a_step_is_doing():
+    import AffinityLinuxManager as app
+    assert app.install_activity("Getting Wine 12.0-rc1-r2") == "Downloading"
+    assert app.install_activity("Running winetricks dotnet48 (this can take several minutes)") == "Installing"
+    assert app.install_activity("Updating the prefix for this Wine (wineboot)") == "Setting up"
+    assert app.install_activity("Set Wine's renderer to Vulkan") is None

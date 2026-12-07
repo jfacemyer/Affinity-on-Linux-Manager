@@ -9,6 +9,14 @@ run checks.fix through its usual operation lock (fix_requested); the panel
 does no changing itself. A component that cannot install itself from the
 manager yet shows its button switched off, saying so.
 
+While a new prefix installs, the panel showing it is in install mode
+(begin_install): Pause and Cancel replace the header's buttons, a status
+area above the rows says what is happening, with a thick bar for the whole
+install, rows still to come read To-do rather than Missing, and the row being
+worked on shows what it is doing with a spinner and a thin bar of its own.
+No row has a button. The window drives all of it; end_install puts the
+ordinary words and buttons back.
+
 A prefix made by or from an AppImage gets one more row, AppImage: where it
 came from, the install kept from its last upgrade, and an interrupted
 upgrade. Its menu asks the window to upgrade, go back, delete the kept
@@ -20,7 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QRect, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QApplication,
@@ -29,7 +37,9 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMenu,
+    QProgressBar,
     QPushButton,
+    QStyledItemDelegate,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -51,6 +61,46 @@ ACTIONS = {State.OUTDATED: "Update", State.MISSING: "Install", State.BROKEN: "Re
 SYSTEM_COLORS = {"ok": "#2E9D5B", "warn": "#B07800", "bad": "#D0342C", "dim": "#808080",
                  "blue_text": ""}
 NOT_YET = "The manager cannot set this up yet."
+TO_DO = ("◌", "To-do")
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+# The row being worked on keeps its progress here: a fraction, or -1 for
+# work whose length cannot be told (a bar that moves rather than fills).
+PROGRESS_ROLE = Qt.ItemDataRole.UserRole + 1
+
+# Install mode's states, as set_install_state takes them.
+RUNNING, PAUSING, PAUSED, CANCELLING = "running", "pausing", "paused", "cancelling"
+
+
+class RowProgress(QStyledItemDelegate):
+    """A thin bar along the bottom of the row being worked on, across every
+    column: each cell paints its own share of it."""
+
+    HEIGHT = 3
+
+    def __init__(self, panel: StatePanel):
+        super().__init__(panel.tree)
+        self.panel = panel
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        value = index.siblingAtColumn(0).data(PROGRESS_ROLE)
+        if value is None or painter is None:
+            return
+        viewport = self.panel.tree.viewport()
+        width = viewport.width() if viewport is not None else option.rect.width()
+        cell = option.rect
+        strip = QRect(cell.left(), cell.bottom() - self.HEIGHT + 1, cell.width(), self.HEIGHT)
+        colors = self.panel._colors()
+        track = QColor(colors.get("dim") or "#808080")
+        track.setAlpha(60)
+        painter.fillRect(strip, track)
+        if value < 0:                      # no telling how far: a moving block
+            span = max(40, width // 5)
+            start = int((self.panel._tick * 12) % (width + span)) - span
+            fill = QRect(start, strip.top(), span, self.HEIGHT)
+        else:
+            fill = QRect(0, strip.top(), int(width * min(1.0, float(value))), self.HEIGHT)
+        painter.fillRect(fill.intersected(strip), QColor(colors.get("ok") or "#2E9D5B"))
 
 _running: set[QThread] = set()
 
@@ -159,6 +209,9 @@ class CheckThread(QThread):
 class StatePanel(QFrame):
     fix_requested = pyqtSignal(object)  # ty: ignore[missing-argument] -- a list of keys, or None for all
     start_requested = pyqtSignal()  # ty: ignore[missing-argument] -- the stubs mark arguments required
+    pause_requested = pyqtSignal()  # ty: ignore[missing-argument] -- Pause, or Resume when paused
+    cancel_requested = pyqtSignal()  # ty: ignore[missing-argument]
+    release_requested = pyqtSignal()  # ty: ignore[missing-argument] -- the lock's Release
     # "resume", "upgrade", "switch", "remove-previous" or "locate"
     appimage_requested = pyqtSignal(str)  # ty: ignore[missing-argument]
     # (component key, choice key, payload): one of a row's own choices
@@ -172,6 +225,17 @@ class StatePanel(QFrame):
         self._appimage: AppImageFacts | None = None
         self.reports: Path | None = None      # where Start and check keeps its results
         self.busy = False                     # an operation holds the manager's lock
+        # Install mode (begin_install): the prefix being installed into, what
+        # is left out, the row being worked on and what it is doing.
+        self._install: Path | None = None
+        self._install_skip: set[str] = set()
+        self._install_state = RUNNING
+        self._current: str | None = None
+        self._activity = ("", -1)
+        self._tick = 0
+        self._spin = QTimer(self)
+        self._spin.setInterval(100)
+        self._spin.timeout.connect(self._animate)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
@@ -194,9 +258,50 @@ class StatePanel(QFrame):
         self.update_all.setToolTip("Install, repair or update everything listed that the manager can.")
         self.update_all.setEnabled(False)
         self.update_all.clicked.connect(lambda: self.fix_requested.emit(None))
-        for b in (self.check_button, self.start_button, self.update_all):
+        self.pause_button = QPushButton("Pause")
+        self.pause_button.setToolTip("Stop after the step that is running, and wait there.")
+        self.pause_button.clicked.connect(self.pause_requested.emit)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setToolTip("Stop the install. The prefix is kept; Update all carries "
+                                      "the install on later.")
+        self.cancel_button.clicked.connect(self.cancel_requested.emit)
+        for b in (self.check_button, self.start_button, self.update_all,
+                  self.pause_button, self.cancel_button):
             head.addWidget(b)
+        self.pause_button.hide()
+        self.cancel_button.hide()
         lay.addLayout(head)
+
+        # Install mode's status area, above the rows: the operation and its
+        # clock (the line the window's lock bar shows otherwise), the step,
+        # then the whole install's bar at the bottom.
+        self.install_box = QFrame()
+        self.install_box.setObjectName("installBox")
+        box = QVBoxLayout(self.install_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        top = QHBoxLayout()
+        self.install_line = QLabel("")
+        self.install_line.setWordWrap(True)
+        bold = QFont(self.install_line.font())
+        bold.setBold(True)
+        self.install_line.setFont(bold)
+        top.addWidget(self.install_line, 1)
+        self.release_button = QPushButton("Release")
+        self.release_button.setToolTip("Stop waiting for this operation, if it has stopped "
+                                       "without saying so. It does not stop the work.")
+        self.release_button.clicked.connect(self.release_requested.emit)
+        top.addWidget(self.release_button)
+        box.addLayout(top)
+        self.step_label = QLabel("")
+        self.step_label.setWordWrap(True)
+        box.addWidget(self.step_label)
+        self.install_bar = QProgressBar()
+        self.install_bar.setTextVisible(False)
+        self.install_bar.setFixedHeight(12)
+        box.addWidget(self.install_bar)
+        self.install_box.hide()
+        lay.addWidget(self.install_box)
 
         self.banner = QLabel("")
         self.banner.setObjectName("cautionText")
@@ -227,6 +332,7 @@ class StatePanel(QFrame):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         header.setStretchLastSection(False)
+        self.tree.setItemDelegate(RowProgress(self))
         self.tree.itemDoubleClicked.connect(self._more_about)
         lay.addWidget(self.tree, 1)
         self.hide()
@@ -241,6 +347,7 @@ class StatePanel(QFrame):
             return
         self.title.setText(name)
         self._prefix = Path(path)
+        self._show_install_mode()
         self._results = []
         self._appimage = None
         self.tree.clear()
@@ -319,6 +426,135 @@ class StatePanel(QFrame):
             self.update_all.setEnabled(False)
             self.start_button.setEnabled(False)
 
+    # ── install mode ─────────────────────────────────────────────────────────
+
+    def installing(self) -> bool:
+        """Whether this panel is showing the prefix being installed into."""
+        return self._install is not None and self._install == self._prefix
+
+    def begin_install(self, path, skip=()) -> None:
+        self._state_title = ""
+        self._install = Path(path)
+        self._install_skip = set(skip)
+        self._install_state = RUNNING
+        self._current = None
+        self._activity = ("", -1)
+        self._show_install_mode()
+
+    def end_install(self) -> None:
+        self._install = None
+        self._current = None
+        self._spin.stop()
+        self._show_install_mode()
+        self.refresh()
+
+    def install_step(self, key: str | None, word: str = "Installing", pct: int = -1) -> None:
+        """The row being worked on, and what it is doing: a word and a
+        percentage, or -1 when there is no telling."""
+        self._current = key
+        self._activity = (word, pct)
+        if key is not None and not self._spin.isActive():
+            self._spin.start()
+        if self._results:
+            self._fill()
+
+    def install_activity(self, word: str, pct: int = -1) -> None:
+        if self._current is None:
+            return
+        self._activity = (word, pct)
+        self._paint_current()
+
+    def set_install_line(self, text: str) -> None:
+        """The operation and its clock: "Installing into X (2m 10s) -- ..."."""
+        self.install_line.setText(text)
+
+    def set_install_state(self, state: str, step_title: str = "") -> None:
+        """RUNNING, PAUSING, PAUSED or CANCELLING; the buttons and the
+        status line say which, and why a pause or cancel waits."""
+        self._install_state = state
+        self._state_title = step_title or getattr(self, "_state_title", "")
+        self.pause_button.setText({PAUSED: "Resume", PAUSING: "Pausing…"}.get(state, "Pause"))
+        self.pause_button.setEnabled(state in (RUNNING, PAUSED))
+        self.cancel_button.setEnabled(state != CANCELLING)
+        self.cancel_button.setText("Cancelling…" if state == CANCELLING else "Cancel")
+        self._show_step_line(step_title)
+        if self._results:
+            self._fill()
+
+    def _show_step_line(self, step_title: str = "") -> None:
+        title = step_title or self._current_title() or getattr(self, "_state_title", "")
+        state = self._install_state
+        if state == PAUSING:
+            text = (f"Pausing after {title} finishes. A step is never stopped halfway: "
+                    "leaving Wine's setup half done can break the prefix." if title else
+                    "Pausing before the next step.")
+        elif state == PAUSED:
+            text = ("Paused" + (f" after {title}" if title else "") + ". Nothing is running "
+                    "now. Resume carries on from here; Cancel stops the install.")
+        elif state == CANCELLING:
+            text = (f"Cancelling after {title} finishes. A step is never stopped halfway "
+                    "(a download stops at once): leaving Wine's setup half done can break "
+                    "the prefix." if title else "Cancelling…")
+        else:
+            word, pct = self._activity
+            text = (f"{title}: {word.lower()}" + (f" {pct}%" if pct >= 0 else "") + "…"
+                    if title and word else title)
+        self.step_label.setText(text)
+
+    def _current_title(self) -> str:
+        for comp, _st in self._results or []:
+            if getattr(comp, "key", None) == self._current:
+                return comp.title
+        return ""
+
+    def _show_install_mode(self) -> None:
+        on = self.installing()
+        for b in (self.check_button, self.start_button, self.update_all):
+            b.setVisible(not on)
+        for b in (self.pause_button, self.cancel_button):
+            b.setVisible(on)
+        self.install_box.setVisible(on)
+        self.summary.setVisible(not on)
+        if on:
+            self.set_install_state(self._install_state)
+        elif self._spin.isActive() and self._install is None:
+            self._spin.stop()
+
+    def _overall(self) -> tuple[int, int]:
+        rows = [(comp, st) for comp, st in self._results or []
+                if isinstance(st, Status) and getattr(comp, "key", None) not in self._install_skip]
+        return sum(1 for _, st in rows if st.state is State.OK), len(rows)
+
+    def _row_for(self, key: str | None):
+        if key is None:
+            return None
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if item is not None and item.data(0, Qt.ItemDataRole.UserRole) == key:
+                return item
+        return None
+
+    def _paint_current(self) -> None:
+        item = self._row_for(self._current)
+        word, pct = self._activity
+        if item is not None:
+            glyph = SPINNER[self._tick % len(SPINNER)]
+            if self._install_state in (PAUSED,):
+                glyph = "⏸"
+            item.setText(0, f"{glyph} {word}" + (f" {pct}%" if pct >= 0 else ""))
+            item.setData(0, PROGRESS_ROLE, pct / 100 if pct >= 0 else -1)
+        if self.installing():
+            self._show_step_line()
+
+    def _animate(self) -> None:
+        if not self.installing() or self._current is None:
+            return
+        self._tick += 1
+        self._paint_current()
+        viewport = self.tree.viewport()
+        if viewport is not None:
+            viewport.update()
+
     def set_banner(self, text: str) -> None:
         """A line that must not be missed, such as Serif's setup window
         waiting for a click; empty hides it."""
@@ -351,6 +587,7 @@ class StatePanel(QFrame):
 
     def _fill(self) -> None:
         c = self._colors()
+        installing = self.installing()
         self.tree.clear()
         bold = QFont(self.tree.font())
         bold.setBold(True)
@@ -370,16 +607,25 @@ class StatePanel(QFrame):
                 color_key = COLOR_KEYS[st.state]
                 if st.state is State.OK and st.advice:
                     glyph, word, color_key = "▲", st.advice, "warn"
+                if installing and comp.key == self._current:
+                    glyph, word, color_key = SPINNER[0], self._activity[0], "blue"
+                elif installing and st.state is not State.OK:
+                    # Not missing: not got to yet, or switched off for this install.
+                    glyph, word = ("–", "Left out") if comp.key in self._install_skip else TO_DO
+                    color_key = "dim"
                 detail = st.detail + (f" → {st.available}" if st.available else "")
                 item = QTreeWidgetItem([f"{glyph} {word}", comp.title, detail, ""])
+                item.setData(0, Qt.ItemDataRole.UserRole, comp.key)
                 item.setData(1, Qt.ItemDataRole.UserRole, comp.title)
-                color = QColor(c[color_key])
+                color = QColor(c.get(color_key) or c.get("blue_text") or SYSTEM_COLORS["ok"])
                 item.setForeground(0, color)
                 item.setFont(0, bold)
                 tip = comp.summary + "\nDouble-click for more."
                 item.setToolTip(1, tip)
                 item.setToolTip(2, detail)
                 self.tree.addTopLevelItem(item)
+                if installing:
+                    continue                    # no buttons while installing
                 # An optional piece that is not installed has a button, but is
                 # no problem, and Update all leaves it out.
                 optional = st.state is State.OFF
@@ -402,7 +648,7 @@ class StatePanel(QFrame):
                     widgets.append(button)
                 widgets += self._choice_buttons(comp, st)
                 self._place(item, widgets)
-        problems += self._fill_appimage(c, bold)
+        problems += 0 if installing else self._fill_appimage(c, bold)
         counted = [st for _, st in self._results if st.state is not State.OFF]
         ok = sum(1 for st in counted if st.state is State.OK)
         total = len(counted)
@@ -424,6 +670,12 @@ class StatePanel(QFrame):
         self.start_button.setEnabled(has_affinity and not self.busy)
         self.update_all.setText(f"Update all ({fixable})" if fixable else "Update all")
         self.update_all.setEnabled(fixable > 0 and not self.busy)
+        if installing:
+            done, total = self._overall()
+            self.install_bar.setRange(0, max(1, total))
+            self.install_bar.setValue(done)
+            self.install_bar.setToolTip(f"{done} of {total} done")
+            self._paint_current()
 
     @staticmethod
     def _row_button(label: str, tip: str) -> QPushButton:

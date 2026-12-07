@@ -82,20 +82,34 @@ class Context:
     # The one line the window shows while a step runs: how far a download
     # has got, or what the user has to do now. "" clears it.
     note: Callable[[str], None] = lambda _text: None
+    # Between steps: may wait (the install is paused) or raise Cancelled.
+    # Steps never call it halfway: stopping a Wine setup in the middle can
+    # leave the prefix broken.
+    checkpoint: Callable[[], None] = lambda: None
+    # What the running step is doing, for its row: a word ("Downloading")
+    # and a percentage, or -1 when there is no telling how far it has got.
+    activity: Callable[[str, int], None] = lambda _word, _pct: None
 
 
 def download_note(ctx: Context, what: str) -> Callable[[int, int], None]:
     """A download's progress for ctx.note, at most once per whole percent
-    (a download reports every megabyte, and each report crosses threads)."""
+    (a download reports every megabyte, and each report crosses threads).
+
+    A download is the one place a step may stop halfway: it raises
+    Cancelled when the user cancels, and the partial file is deleted by the
+    download itself, so nothing of it is left in the prefix."""
     shown = [-1]
 
     def progress(done: int, total: int) -> None:
+        if ctx.cancelled():
+            raise Cancelled(f"The download of {what} was cancelled.")
         if total <= 0:
             return
         pct = min(100, done * 100 // total)
         if pct != shown[0]:
             shown[0] = pct
             ctx.note(f"Downloading {what}: {done >> 20} of {total >> 20} MB")
+            ctx.activity("Downloading", pct)
     return progress
 
 
