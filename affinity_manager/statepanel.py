@@ -47,7 +47,16 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import affinityupdate, appimage, appimagerun, helpwindow, installlog, probe, ui
+from . import (
+    affinityupdate,
+    appimage,
+    appimagerun,
+    helpwindow,
+    installlog,
+    opener,
+    probe,
+    ui,
+)
 from .setup import checks
 from .setup.engine import Context, State, Status, survey
 
@@ -161,6 +170,18 @@ class AppImageFacts:
         if self.snapshots:
             lines.append(f"{self.snapshots} settings snapshot(s): see Snapshots… in Backup / Snapshot….")
         return "\n".join(lines) + "\nDouble-click for more."
+
+
+def row_tooltip(title: str, summary: str, note: str = "") -> str:
+    """A row's hover text: its one line, what the piece is and why Affinity
+    needs it (the lead of its section in help/components.md), and where to
+    read more. Rich text, so Qt wraps it."""
+    lead, project, _url = helpwindow.about(title)
+    parts = [f"<b>{summary}</b>"] if summary else []
+    parts += [p for p in (lead, note) if p]
+    more = "Double-click for the whole section; right-click for links"
+    parts.append(f"<i>{more}" + (f", including {project}'s project page" if project else "") + ".</i>")
+    return "<p>" + "</p><p>".join(parts) + "</p>"
 
 
 def appimage_facts(prefix) -> AppImageFacts | None:
@@ -355,6 +376,8 @@ class StatePanel(QFrame):
         header.setStretchLastSection(False)
         self.tree.setItemDelegate(RowProgress(self))
         self.tree.itemDoubleClicked.connect(self._more_about)
+        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._links_menu)
         lay.addWidget(self.tree, 1)
         self.hide()
 
@@ -439,6 +462,24 @@ class StatePanel(QFrame):
             return
         self._results = results
         self._fill()
+
+    def _links_menu(self, pos) -> None:
+        """Right-click on a row: its help section here or online, and the
+        project the piece comes from."""
+        item = self.tree.itemAt(pos)
+        title = item.data(1, Qt.ItemDataRole.UserRole) if item is not None else None
+        if not title:
+            return
+        _lead, project, url = helpwindow.about(title)
+        menu = QMenu(self)
+        menu.addAction(f"About {title}", lambda: helpwindow.show(
+            self.window(), "components.md", helpwindow.slug(title)))
+        menu.addAction("Read it online", lambda: opener.open_url(helpwindow.online("components.md", title)))
+        if url:
+            menu.addSeparator()
+            menu.addAction(f"Project page: {project}", lambda: opener.open_url(url))
+        viewport = self.tree.viewport()
+        menu.exec(viewport.mapToGlobal(pos) if viewport is not None else pos)
 
     def _more_about(self, item, _column) -> None:
         title = item.data(1, Qt.ItemDataRole.UserRole)
@@ -704,8 +745,10 @@ class StatePanel(QFrame):
                 color = QColor(c.get(color_key) or c.get("blue_text") or SYSTEM_COLORS["ok"])
                 item.setForeground(0, color)
                 item.setFont(0, bold)
-                tip = comp.summary + ("\nThis comes with the AppImage; an upgrade from a newer "
-                                      "AppImage changes it." if owned else "") + "\nDouble-click for more."
+                tip = row_tooltip(comp.title, comp.summary,
+                                  "This comes with the AppImage; an upgrade from a newer "
+                                  "AppImage changes it." if owned else "")
+                item.setToolTip(0, tip)
                 item.setToolTip(1, tip)
                 item.setToolTip(2, detail)
                 self.tree.addTopLevelItem(item)
@@ -857,7 +900,8 @@ class StatePanel(QFrame):
         item.setData(1, Qt.ItemDataRole.UserRole, APPIMAGE)
         item.setForeground(0, QColor(c[key]))
         item.setFont(0, bold)
-        item.setToolTip(1, facts.tooltip())
+        item.setToolTip(1, row_tooltip(APPIMAGE, "", facts.tooltip().replace("\n", "<br>")
+                                       .replace("<br>Double-click for more.", "")))
         item.setToolTip(2, detail)
         self.tree.addTopLevelItem(item)
 

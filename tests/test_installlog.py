@@ -108,3 +108,15 @@ def test_the_log_window_lists_runs_newest_first_with_their_steps():
     dialog.list.setCurrentRow(1)
     step = dialog.steps.topLevelItem(0)
     assert step.text(1) == "Wine" and step.text(3) == "30s"
+
+
+def test_every_row_has_a_description_and_the_hover_tip_shows_it():
+    from affinity_manager import helpwindow
+    for c in checks.components():
+        lead, _project, url = helpwindow.about(c.title)
+        assert 60 < len(lead) < 450, c.title          # a paragraph, not a section
+        assert not url or url.startswith("https://")
+    assert helpwindow.about("vkd3d-proton")[2] == "https://github.com/HansKristian-Work/vkd3d-proton"
+    tip = statepanel.row_tooltip("Wine", "The Wine build this prefix runs on.")
+    assert "Wine runs Windows programs" in tip and "Affinity on Linux Wine Builder" in tip
+    assert helpwindow.online("components.md", "Core fonts").endswith("components.md#core-fonts")

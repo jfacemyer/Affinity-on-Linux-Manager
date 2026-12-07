@@ -1,10 +1,14 @@
 # Components
 
-Every row of the state panel, in the order it is installed.
+Every row of the state panel, in the order it is installed. Each section starts with what the piece is and why Affinity needs it; hover over a row in the state panel to read that part, double-click it for the whole section, or right-click it for links.
 
 ## Wine and Windows
 
 ### Wine
+
+Wine runs Windows programs on Linux by answering their calls to Windows with Linux code; there is no Windows inside. This build is Wine with the Affinity patch set: fixes for Affinity's drawing, windows, file dialogs, pen tablets and speed that upstream Wine does not have yet.
+
+Project: [Affinity on Linux Wine Builder](https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder)
 
 The Wine build this prefix runs on. Builds live once in the manager's shared store, and each prefix links to one, so three prefixes on the same build hold one copy. A newer revision of the same Wine is an in-place **Update**.
 
@@ -12,49 +16,65 @@ The Wine build this prefix runs on. Builds live once in the manager's shared sto
 
 ### .NET Framework 4.8
 
-Affinity 3 is a .NET Framework 4.8 application. The manager installs Microsoft's own .NET with winetricks; Wine's built-in Mono does not count. It is the longest step, about five minutes.
+Affinity's interface is written for Microsoft's .NET Framework 4.8 (WPF), the version Windows 10 and 11 ship with, so Affinity cannot start without it. Wine's built-in Mono runs simpler .NET programs, but not Affinity.
+
+Project: [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)
+
+The manager installs Microsoft's own .NET with winetricks. It is the longest step, about five minutes.
 
 ### Visual C++ runtime
 
-Microsoft's Visual C++ runtime, used by Affinity's native code.
+Microsoft's Visual C++ 2015-2022 runtime: the shared library code (msvcp140, vcruntime140 and others) that programs written in C++ load when they start. Affinity's drawing engine is C++, so it needs this runtime, as it does on Windows.
+
+Project: [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
 
 ### MSXML
 
-Microsoft's XML libraries (MSXML 3 and 6), which Affinity installs have always included.
+Microsoft's XML libraries, MSXML 3 and 6, which Windows programs use to read and write XML. Wine has its own versions; Microsoft's are what Affinity installs on Linux have always added, to match Windows, where they are part of the system.
 
 ### Core fonts
 
-Tahoma, Arial and the other fonts Affinity's interface uses. Without them, or without their registrations, bold text falls back to narrow fonts.
+Tahoma, Arial, Times New Roman and the other Microsoft core fonts. Affinity's interface is drawn in them, and Windows programs find a font by its entry in the registry, so each needs its file and its registration. Without them, bold text in the interface falls back to narrow fonts.
 
 ### Windows version
 
-The Windows version Wine reports. Affinity is tested on Windows 11, and the manager writes Windows 11 into the prefix. Installing .NET leaves the prefix on Windows 7; the manager puts Windows 11 back.
+The Windows version Wine tells programs they are running on. Some programs, Affinity's installer among them, change what they do or refuse to run depending on it.
+
+Affinity is tested on Windows 11, and the manager writes Windows 11 into the prefix. Installing .NET leaves the prefix on Windows 7; the manager puts Windows 11 back.
 
 ### Wine renderer
 
-How Wine draws: Vulkan (the default the manager sets) or OpenGL. Affinity's drawing needs one of these two. **Change renderer** switches between them with Affinity closed; it takes effect at the next start, and the prefix's menu entries are rewritten to match. Try OpenGL only if Affinity draws badly on Vulkan with your driver.
+Affinity draws with Direct3D, Windows' graphics interface, and Wine turns that into calls to your graphics driver through Vulkan (the default the manager sets) or OpenGL. Affinity's drawing needs one of these two.
+
+**Change renderer** switches between them with Affinity closed; it takes effect at the next start, and the prefix's menu entries are rewritten to match. Try OpenGL only if Affinity draws badly on Vulkan with your driver.
 
 ### GPU
 
-The graphics card Affinity runs on: the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
+The graphics card Affinity draws its canvas on and runs its GPU filters on. Most computers have one; on a computer with two, this is where to choose.
+
+It is the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
 
 On a laptop whose screen runs on the integrated GPU while a separate, faster one sits idle, the row says **Faster GPU** and offers it with one click. That is only a suggestion: the manager never switches GPUs by itself.
 
 ### Interface size
 
-How large Affinity draws its interface, as Windows DPI (96 is 100%). A new install sets it from the desktop's scale (150% scaling gives 144, which is 150%), read from the main screen; with screens at different scales, the main one counts.
+How large Affinity draws its interface, as Windows DPI (96 is 100%). Wine does not follow the desktop's scaling by itself, so on a high-resolution screen Affinity would be drawn tiny without it.
+
+A new install sets it from the desktop's scale (150% scaling gives 144, which is 150%), read from the main screen; with screens at different scales, the main one counts.
 
 When the size differs from the desktop's, the row says **Differs**, which is a suggestion rather than a problem: **Match desktop** sets it to the desktop's in one click. **More**, or **Change size** when it already matches, picks a size by hand from 100% to 300%; a size picked by hand is remembered as chosen, and the row stops suggesting the desktop's. Affinity has to be closed to change it, and the new size shows the next time it starts.
 
 ### WinRT metadata
 
-Windows Runtime descriptions that let a running Affinity receive a double-clicked document and the Canva sign-in.
+Windows Runtime metadata (the .winmd files): descriptions of Windows' newer system interfaces, which .NET programs read before they can call them. Affinity uses them to hand a document opened from the file manager to the Affinity already running, and to receive the Canva sign-in from the browser. Wine does not include them, so the manager adds them.
 
 ## Affinity
 
 ### Affinity
 
-Affinity itself. Installing it opens Serif's own setup window once: click **Install**, then **Close**. If that window crashes before installing anything, the manager can install the package inside it directly, after asking.
+Affinity itself: Designer, Photo and Publisher in one app, Affinity 3 by Canva, installed with Serif's own installer, as on Windows.
+
+Installing it opens Serif's own setup window once: click **Install**, then **Close**. If that window crashes before installing anything, the manager can install the package inside it directly, after asking.
 
 Once a day the manager asks Serif's download server which release it is serving (a few small reads, not the whole installer); offline, it says nothing. When a newer Affinity is out, this row says **Update**. That is a suggestion, not a problem, and Update all leaves it out, because an update is a backup, a large download and a click in Serif's setup window.
 
@@ -66,34 +86,58 @@ Affinity's own updater works too. The next time the manager checks the prefix it
 
 ### WebView2
 
-Microsoft's WebView2 draws Affinity's Help window. Affinity works without it, but Help stays empty.
+Microsoft's WebView2: the Edge browser engine that Windows programs build in to show web pages inside their own windows. Affinity draws its Help window with it. Affinity works without it, but Help stays empty.
+
+Project: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2)
 
 ## Affinity on Linux add-ons
 
 ### vkd3d-proton
 
-vkd3d-proton runs Affinity's Direct3D 12 drawing on Vulkan, on your GPU. Its files sit next to Affinity.exe; Repair puts them back, for example after an Affinity update.
+vkd3d-proton translates Direct3D 12, the Windows graphics interface Affinity draws its canvas with, into Vulkan, so the canvas is drawn on your GPU. It is the translation Valve's Proton uses for Windows games.
+
+Project: [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton)
+
+Its files sit next to Affinity.exe; Repair puts them back, for example after an Affinity update.
 
 ### Affinity on Linux loader
 
-The Affinity on Linux loader applies fixes to Affinity's own code as it starts. Nothing in Affinity's files is changed. Plugins made for AffinityPluginLoader, the loader it replaced, are kept in `aol/apl-plugins` when it is replaced; from version 1.1.0 the loader runs them there, through its compatibility layer.
+The Affinity on Linux loader applies fixes to Affinity's own code as it starts: it patches a few of Affinity's .NET methods in memory, for things that behave differently under Wine and that Wine cannot fix from outside. Nothing in Affinity's files is changed. It continues Noah Curoe's AffinityPluginLoader and WineFix, and it runs plugins too.
+
+Project: [Affinity on Linux loader](https://github.com/jfacemyer/AffinityOnLinuxLoader)
+
+Plugins made for AffinityPluginLoader, the loader it replaced, are kept in `aol/apl-plugins` when it is replaced; from version 1.1.0 the loader runs them there, through its compatibility layer.
 
 ### Document title
 
-The Affinity Document Title plugin. Affinity names its window only "Affinity", so the active document's name shows only on its tab; this shows it in the menu bar as well, between the menus and the window buttons. It is optional: a new prefix gets it unless you leave it out under Options, and the panel's Install button adds it later. If it cannot be downloaded during an install, the install carries on without it. Turn it off in Affinity's Preferences. Up to version 1.0.2 the loader's own fixes showed the title, so on a prefix where they did, the manager installs it with the loader update to keep it.
+The Affinity Document Title plugin, run by the loader. Affinity names its window only "Affinity", so the active document's name shows only on its tab; this shows it in the menu bar as well, between the menus and the window buttons.
+
+It is optional: a new prefix gets it unless you leave it out under Options, and the panel's Install button adds it later. If it cannot be downloaded during an install, the install carries on without it. Turn it off in Affinity's Preferences. Up to version 1.0.2 the loader's own fixes showed the title, so on a prefix where they did, the manager installs it with the loader update to keep it.
+
+Project: [Affinity Document Title](https://github.com/jfacemyer/AffinityDocumentTitle)
 
 ### Launcher
 
-The program the menu entry runs. It starts Affinity with the loader, opens documents from the file manager in the running Affinity, and completes the Canva sign-in. It comes in the loader's release, so the two always have the same version; the row puts it back when an Affinity update removes it.
+The program the menu entry runs, affinity-on-linux.exe. It starts Affinity with the loader, opens documents from the file manager in the running Affinity, and completes the Canva sign-in. It comes in the loader's release, so the two always have the same version; the row puts it back when an Affinity update removes it.
+
+Project: [Affinity on Linux loader](https://github.com/jfacemyer/AffinityOnLinuxLoader)
 
 ### OpenCL
 
-GPU compute for some of Affinity's filters. On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch. The row shows on or off and why; when it is off because no OpenCL driver is installed, it names the driver for the GPU Affinity runs on (Intel's compute runtime, ROCm or Mesa's rusticl for AMD, NVIDIA's own).
+OpenCL lets programs run calculations on the GPU. Affinity uses it to speed up live filters and adjustments; without it they run on the CPU, more slowly.
+
+On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch. The row shows on or off and why; when it is off because no OpenCL driver is installed, it names the driver for the GPU Affinity runs on (Intel's compute runtime, ROCm or Mesa's rusticl for AMD, NVIDIA's own).
 
 ## AppImage
 
 ### AppImage
 
-Shown only for a prefix made by an Affinity AppImage, or installed from one with **Install from AppImage…**. It says which AppImage the install came from, whether it runs from the AppImage file or is self-contained, and whether the install from before the last upgrade is kept to go back to.
+An Affinity AppImage is one file that installs Affinity and runs it, carrying its own Wine and fixes. This row is shown only for a prefix made by one, or installed from one with **Install from AppImage…**.
+
+Project: [Affinity on Linux AppImage](https://github.com/jfacemyer/Affinity-on-Linux-AppImage)
+
+It says which AppImage the install came from, whether it runs from the AppImage file or is self-contained, and whether the install from before the last upgrade is kept to go back to.
 
 **Manage** upgrades the install from a newer AppImage, keeping the current one to go back to; goes back to the kept install, which swaps the two so the newer one is kept in its place; deletes the kept install to free its space; and points the manager at the AppImage file again after it was moved. **Not found** means the AppImage an install runs from has moved: use **Locate the AppImage…**. **Interrupted** means an upgrade stopped part way: **Finish or undo** completes it, or puts the install back as it was. The install's settings snapshots are under **Snapshots…** in **Backup / Snapshot…**.
+
+An install that **runs from its AppImage** gets Wine and the fixes from the AppImage, and the AppImage's next upgrade replaces them, so its rows above are shown but not changed: no row buttons, no Update all, and the Wine row reads **In the AppImage**. **Manage as a regular prefix…** hands it to the manager: the recommended Wine is linked in, the install becomes self-contained and no longer needs the AppImage, its menu entries are rewritten, and from then on the manager updates and repairs it like any other prefix. Settings, sign-in and the kept install are not touched, and upgrading it from an AppImage later still works, copying that AppImage's Wine in. When the AppImage it runs from is lost, **Manage** offers three ways out: locate it, upgrade from another AppImage, or manage it as a regular prefix.

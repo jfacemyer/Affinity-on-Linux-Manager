@@ -32,6 +32,40 @@ PAGES = [
 ]
 
 
+ONLINE = "https://github.com/jfacemyer/Affinity-on-Linux-Manager/blob/main/help/"
+
+
+def online(page: str, heading: str = "") -> str:
+    """The page on GitHub, at the heading: the same text, for sharing."""
+    return ONLINE + page + (f"#{slug(heading)}" if heading else "")
+
+
+_sections: dict[str, tuple[str, str, str]] | None = None
+
+
+def about(heading: str, page: str = "components.md") -> tuple[str, str, str]:
+    """A section's lead paragraph, as HTML, and its project's name and address
+    ("Project: [name](url)"), or "" for each that it does not have."""
+    global _sections
+    if _sections is None:
+        _sections = {}
+        try:
+            text = (HELP_DIR / page).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        for part in re.split(r"^### ", text, flags=re.MULTILINE)[1:]:
+            title, _, body = part.partition("\n")
+            paras = [x.strip() for x in body.strip().split("\n\n") if x.strip()]
+            lead = next((x for x in paras if not x.startswith(("Project:", "-", "#"))), "")
+            m = next((re.match(r"Project: \[([^\]]+)\]\(([^)]+)\)", x) for x in paras
+                      if x.startswith("Project:")), None)
+            html = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", lead.replace("&", "&amp;")
+                          .replace("<", "&lt;"))
+            html = re.sub(r"`([^`]+)`", r"\1", html)
+            _sections[title.strip()] = (html, m[1] if m else "", m[2] if m else "")
+    return _sections.get(heading, ("", "", ""))
+
+
 def slug(heading: str) -> str:
     """GitHub's anchor for a heading: lower case, punctuation dropped,
     spaces to hyphens. "When it refuses" -> "when-it-refuses"."""
