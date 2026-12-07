@@ -18,6 +18,22 @@
       }
     },
     {
+      "id": "12.0-rc1-r3",
+      "version": "12.0-rc1",
+      "revision": 3,
+      "recommended": false,
+      "opencl": "works",
+      "url": "https://github.com/jfacemyer/Affinity-Wine-Builder/releases/download/12.0-rc1-r3/ElementalWarrior-wine-12.0-rc1.tar.xz",
+      "sha256": "e8bca9558432d1a6260e2fe643ea4e7a4e861236a7e91135931f0ea6d238fcee",
+      "size": 112095760,
+      "top": "ElementalWarrior-wine-12.0-rc1",
+      "note": "Wine 12.0 release candidate, for testing: maximized windows fill the space below the panel; maximize, resize and file dialog fixes",
+      "fingerprint": {
+        "lib/wine/x86_64-unix/ntdll.so": "fe9b8a4c485bb114f0b714ad8e526c06f29d5e32a4077165e846cc8f36a31822",
+        "lib/wine/x86_64-unix/win32u.so": "808377c99ff505da09ee9c0262c3d34e408eefa182ac22209b0a5b7976f63732"
+      }
+    },
+    {
       "id": "12.0-rc1-r2",
       "version": "12.0-rc1",
       "revision": 2,
