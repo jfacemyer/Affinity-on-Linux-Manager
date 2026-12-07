@@ -48,7 +48,8 @@ def test_no_browser_shows_the_address(qapp, monkeypatch):
 
 def test_the_shout_out_links_ryzendew_and_noah_and_opens_them(qapp, monkeypatch):
     for url in ("https://github.com/ryzendew", "https://ko-fi.com/tlv",
-                "https://paypal.me/gamedev1909", "https://github.com/noahc3/AffinityPluginLoader"):
+                "https://paypal.me/gamedev1909", "https://github.com/noahc3/AffinityPluginLoader",
+                "https://github.com/ElementalWarrior"):
         assert f'href="{url}"' in app.SPONSOR_TEXT
     assert "Huge shout-out" in app.SPONSOR_TEXT and "spiritual precursor" in app.SPONSOR_TEXT
     opened = []

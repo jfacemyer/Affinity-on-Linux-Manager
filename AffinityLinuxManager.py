@@ -321,6 +321,9 @@ showed that Affinity can run well on Linux, and got a great many people
 started. Please consider supporting him for his work too, on
 <a href="https://ko-fi.com/tlv">Ko-fi</a> or
 <a href="https://paypal.me/gamedev1909">PayPal</a>.</p>
+<p>To <a href="https://github.com/ElementalWarrior">ElementalWarrior</a>, whose
+Wine fork first got Affinity running on Linux, and is still the base of the
+Affinity Wine builds.</p>
 <p>And to Noah Curoe, whose
 <a href="https://github.com/noahc3/AffinityPluginLoader">AffinityPluginLoader</a>
 and WineFix the loader grew from.</p>
