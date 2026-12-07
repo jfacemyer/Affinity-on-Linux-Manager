@@ -3580,12 +3580,13 @@ class SettingsDialog(SizedDialog):
             "manager was started with its curl command.")
         form.addRow("", self.menu_entry)
 
-        self.reset_layout = QPushButton("Reset window layout")
+        self.reset_layout = QPushButton("Reset Manager Window Layout")
         self.reset_layout.setObjectName("actionButton")
         self.reset_layout.setToolTip(
-            "Forget the window's size and position, the column widths, the "
-            "sizes of dialogs, the selected prefix and the folders file "
-            "choosers open in. Nothing else is changed.")
+            "Forget the manager window's size and position, the column widths, "
+            "the sizes of its dialogs, the selected prefix and the folders file "
+            "choosers open in. Affinity's own layout and everything else are not "
+            "changed.")
         self.reset_layout.clicked.connect(self._reset_layout)
         form.addRow("Layout", self.reset_layout)
 
@@ -3653,7 +3654,7 @@ class SettingsDialog(SizedDialog):
             reset()
         uistate.reset()
         self._user_sized = False          # or this dialog saves its own size back
-        self.reset_layout.setText("Window layout reset")
+        self.reset_layout.setText("Manager Window Layout reset")
         self.reset_layout.setEnabled(False)
 
     def _pick_backups(self):
@@ -5035,7 +5036,7 @@ class ManagerWindow(QMainWindow):
         uistate.put_bytes("state-split", self.state_split.saveState())
 
     def reset_layout(self):
-        """Settings' "Reset window layout": back to how a first start looks."""
+        """Settings' "Reset Manager Window Layout": back to how a first start looks."""
         uistate.reset()
         self.showNormal()
         self.resize(*self.DEFAULT_SIZE)
