@@ -1402,6 +1402,9 @@ def components() -> list[Check]:
     W, A, X = WINE_AND_WINDOWS, AFFINITY, ADD_ONS
     return [
         WineCheck("wine", "Wine", "The Wine build this prefix runs on.", group=W),
+        # Set as soon as Wine has made the prefix, before .NET's and Serif's
+        # setup windows open (install_new), so it is shown where it happens.
+        DpiCheck("dpi", "Interface size", "How large Affinity draws its interface.", group=W),
         DotNetCheck("dotnet48", ".NET Framework 4.8", "Affinity 3 is a .NET 4.8 application.",
                     requires=("wine",), group=W),
         VcRuntimeCheck("vcrun2022", "Visual C++ runtime",
@@ -1415,7 +1418,6 @@ def components() -> list[Check]:
         RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.",
                       requires=("wine",), group=W),
         GpuCheck("gpu", "GPU", "The graphics card Affinity runs on.", group=W),
-        DpiCheck("dpi", "Interface size", "How large Affinity draws its interface.", group=W),
         WinMetadataCheck("winmetadata", "WinRT metadata",
                          "What lets a running Affinity receive documents and the Canva sign-in.",
                          requires=("wine",), group=W),

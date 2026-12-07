@@ -14,6 +14,14 @@ The Wine build this prefix runs on. Builds live once in the manager's shared sto
 
 **Change Wine** lists every build the manager offers, the one in use ticked. A newer revision of the same Wine changes in place. Another Wine version, or an older build, changes **a copy** unless you say otherwise: the manager clones the prefix, then changes the copy, so the prefix you work in stays as it is; once the copy works, Make Default on it. Changing the prefix itself takes a second yes. Either way the prefix is updated for the new Wine (wineboot) and anything the change breaks is set up again. **Undo** in the same menu points the prefix back at the Wine it ran before; that build stays in the store until Clean removes it, and if Clean already has, Undo downloads it again. Affinity has to be closed.
 
+### Interface size
+
+How large Affinity draws its interface, as Windows DPI (96 is 100%). Wine does not follow the desktop's scaling by itself, so on a high-resolution screen Affinity would be drawn tiny without it.
+
+A new install takes the size under **Options** in New prefix: by default the desktop's scale (150% scaling gives 144, which is 150%), read from the main screen, or, when settings are copied from another prefix whose size differs, that prefix's. It is set as soon as Wine has made the prefix, so the setup windows that follow (.NET's, Serif's) open at that size.
+
+When the size differs from the desktop's, the row says **Differs**, which is a suggestion rather than a problem: **Match desktop** sets it to the desktop's in one click. **More**, or **Change size** when it already matches, picks a size by hand from 100% to 300%; a size picked by hand is remembered as chosen, and the row stops suggesting the desktop's. Affinity has to be closed to change it, and the new size shows the next time it starts.
+
 ### .NET Framework 4.8
 
 Affinity's interface is written for Microsoft's .NET Framework 4.8 (WPF), the version Windows 10 and 11 ship with, so Affinity cannot start without it. Wine's built-in Mono runs simpler .NET programs, but not Affinity.
@@ -55,14 +63,6 @@ The graphics card Affinity draws its canvas on and runs its GPU filters on. Most
 It is the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
 
 On a laptop whose screen runs on the integrated GPU while a separate, faster one sits idle, the row says **Faster GPU** and offers it with one click. That is only a suggestion: the manager never switches GPUs by itself.
-
-### Interface size
-
-How large Affinity draws its interface, as Windows DPI (96 is 100%). Wine does not follow the desktop's scaling by itself, so on a high-resolution screen Affinity would be drawn tiny without it.
-
-A new install sets it from the desktop's scale (150% scaling gives 144, which is 150%), read from the main screen; with screens at different scales, the main one counts.
-
-When the size differs from the desktop's, the row says **Differs**, which is a suggestion rather than a problem: **Match desktop** sets it to the desktop's in one click. **More**, or **Change size** when it already matches, picks a size by hand from 100% to 300%; a size picked by hand is remembered as chosen, and the row stops suggesting the desktop's. Affinity has to be closed to change it, and the new size shows the next time it starts.
 
 ### WinRT metadata
 
