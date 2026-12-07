@@ -806,3 +806,24 @@ def test_upgrade_dialog_bold_is_markup_and_the_rest_is_escaped():
     assert cli._rich(line) == ("<b>Keep the old install</b> so you can go back to it: "
                                "5.0G on disk &amp; &lt;more&gt;.")
     assert cli._rich("<b>not ours</b>") == "&lt;b&gt;not ours&lt;/b&gt;"
+
+
+def test_an_upgrade_carries_the_canva_sign_in(env):
+    """The sign-in is in Wine's credential store in user.reg, which the new
+    install gets from the image: it has to be carried over on its own."""
+    from affinity_manager import regfile, signincopy
+    tmp, home = env
+    old, new, P, profile = _two(tmp, home)
+    key = signincopy.CRED_KEY + r"\\Generic: com.canva.affinity.SessionToken/urn:x/0"
+    reg = P / "user.reg"
+    regfile.set_values(reg, signincopy.CRED_KEY, {
+        '"EncryptionKey"': signincopy._hex_entry('"EncryptionKey"', b"AAAAAAAA")})
+    regfile.add_values(reg, key, {
+        '"Password"': signincopy._hex_entry('"Password"', signincopy.rc4(b"AAAAAAAA", b"token")),
+        '"Type"': '"Type"=dword:00000001\n'})
+    notes = appimage.upgrade(appimage.plan_upgrade(new, P))
+    assert "Your Canva sign-in was carried over" in notes
+    dest = P / "user.reg"
+    dkey = signincopy._encryption_key(dest)
+    entry = regfile.read_values(dest, key)['"Password"']
+    assert signincopy.rc4(dkey, signincopy._hex_data(entry)) == b"token"

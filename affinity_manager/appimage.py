@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import liveness, maintenance, prefsseed, probe, regfile, snapshots
+from . import liveness, maintenance, prefsseed, probe, regfile, signincopy, snapshots
 
 ENV_PREFIX = "AFFINITY_APPIMAGE_PREFIX"
 IMAGE_MANIFEST = "affinity-appimage.json"   # inside the image, beside AppRun
@@ -906,6 +906,13 @@ def upgrade(plan: UpgradePlan, progress=None) -> list[str]:
         _copy_users(users, new / "drive_c" / "users")
         notes += _adopt_profile(P, new)
     notes += _carry_fonts(P, new)
+    # The Canva sign-in is in Wine's credential store (user.reg), not in the
+    # profile folder, and the new install's user.reg is the image's.
+    try:
+        if signincopy.copy(P, new):
+            notes.append("Your Canva sign-in was carried over")
+    except OSError as exc:
+        notes.append(f"The Canva sign-in could not be carried over ({exc}): sign in again")
     letters = prefsseed.drive_letters(P)
     if letters and prefsseed.is_initialised(new):
         notes += prefsseed.import_drive_letters(new, letters)

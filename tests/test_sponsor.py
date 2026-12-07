@@ -2,7 +2,6 @@
 with a button to his GitHub Sponsors page, then a shout-out to ryzendew's
 projects, the Manager's precursor, with his support links (Joshua's request,
 2026-12-07), and to Noah Curoe's AffinityPluginLoader."""
-from pathlib import Path
 
 import pytest
 from PyQt6.QtWidgets import QApplication

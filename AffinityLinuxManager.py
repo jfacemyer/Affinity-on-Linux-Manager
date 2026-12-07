@@ -5644,9 +5644,22 @@ class ManagerWindow(QMainWindow):
                               if unpacked else f"It runs from {image}."], error)
             if not error:
                 self._default_if_none(name)
+                self._offer_copy_into_new(name)
 
         self._run_task(name, "Install from AppImage",
                        f"Installing {name} from {image.name}", work, done)
+
+    def _offer_copy_into_new(self, name):
+        """A new install from an AppImage starts with the image's empty
+        settings: offer the Copy settings dialog (settings, drive letters,
+        the Canva sign-in), as a new prefix's install does, when another
+        prefix has settings to copy."""
+        entry = self.reg.by_name(name)
+        if entry is None:
+            return
+        path = Path(entry["path"]).expanduser()
+        if prefsseed.sources(_settings_source_dirs(self.reg), exclude=path):
+            self.offer_settings_copy(entry)
 
     def plan_backup(self, entry, parent=None):
         """Ask where and what to back up; the plan, or None if cancelled."""
