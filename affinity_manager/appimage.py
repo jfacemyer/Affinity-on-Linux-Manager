@@ -926,8 +926,9 @@ def upgrade(plan: UpgradePlan, progress=None) -> list[str]:
         _copy_users(users, new / "drive_c" / "users")
         notes += _adopt_profile(P, new)
     notes += _carry_fonts(P, new)
-    # The Canva sign-in is in Wine's credential store (user.reg), not in the
-    # profile folder, and the new install's user.reg is the image's.
+    # The Canva sign-in is in Wine's credential store (user.reg) and tied to
+    # Affinity's Machine ID (system.reg), and the new install's registry is
+    # the image's. signincopy carries both, and the account record with them.
     try:
         if signincopy.copy(P, new):
             notes.append("Your Canva sign-in was carried over")

@@ -1209,8 +1209,10 @@ class CarrySettingsDialog(SizedDialog):
         layout.addWidget(QLabel("<b>Canva sign-in</b>"))
         self.sign_in = QCheckBox("Copy the Canva sign-in, so Affinity starts signed in")
         self.sign_in.setToolTip(
-            "Affinity keeps the sign-in in Wine's credential store, not with its "
-            "settings. It is copied for this prefix and replaces any sign-in it had.")
+            "Affinity keeps the sign-in outside its settings: in Wine's credential "
+            "store, its account record and its Machine ID, which the record is tied "
+            "to. All three are copied for this prefix; what it had is set aside, "
+            "not deleted.")
         layout.addWidget(self.sign_in)
         self.sign_in_note = QLabel("")
         self.sign_in_note.setWordWrap(True)

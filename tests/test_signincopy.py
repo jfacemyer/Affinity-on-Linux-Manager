@@ -69,3 +69,74 @@ def test_nothing_to_copy_from_a_prefix_that_is_not_signed_in(tmp_path):
     before = (dst / "user.reg").read_text()
     assert signincopy.copy(src, dst) == 0
     assert (dst / "user.reg").read_text() == before
+
+
+def _common(prefix, user="me"):
+    d = prefix / "drive_c" / "users" / user / "AppData" / "Roaming" / "Affinity" / "Common" / "3.0"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def test_the_account_record_travels_with_the_sign_in(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir(), dst.mkdir()
+    _reg(src, b"AAAAAAAA", [(TOKEN, b"tok")])
+    _reg(dst, b"BBBBBBBB", [])
+    (_common(src) / "cs.dat").write_bytes(b"account")
+    (_common(src) / "cs.json").write_text("{}")
+    (_common(dst) / "cs.dat").write_bytes(b"signed out")
+    signincopy.copy(src, dst)
+    common = _common(dst)
+    assert (common / "cs.dat").read_bytes() == b"account" and (common / "cs.json").read_text() == "{}"
+    aside = [f for f in common.iterdir() if f.name.startswith("cs.dat.before-copy-")]
+    assert len(aside) == 1 and aside[0].read_bytes() == b"signed out"      # kept, not deleted
+    signincopy.copy(src, dst)                                              # again: nothing more set aside
+    assert len([f for f in common.iterdir() if ".before-copy-" in f.name]) == 1
+
+
+def test_no_account_record_moves_without_a_sign_in(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir(), dst.mkdir()
+    _reg(src, b"AAAAAAAA", [])
+    _reg(dst, b"BBBBBBBB", [])
+    (_common(src) / "cs.dat").write_bytes(b"account")
+    assert signincopy.copy(src, dst) == 0
+    assert not (_common(dst) / "cs.dat").exists()
+
+
+def _sysreg(prefix, machine_id=None):
+    lines = ["WINE REGISTRY Version 2\n", ";; All keys relative to \\\\Machine\n", "\n"]
+    if machine_id:
+        lines += [f"[{signincopy.MACHINE_KEY}] 1796215959\n", "#time=1dd825c0305065c\n",
+                  f'"Machine ID"="{machine_id}"\n', "\n"]
+    (prefix / "system.reg").write_text("".join(lines), encoding="latin-1")
+
+
+def test_affinitys_machine_id_travels_with_the_account_record(tmp_path):
+    # cs.dat is tied to it: without it Affinity logs "Hardware ID mismatch"
+    # and asks for the sign-in again (2026-12-07).
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir(), dst.mkdir()
+    _reg(src, b"AAAAAAAA", [(TOKEN, b"tok")])
+    _reg(dst, b"BBBBBBBB", [])
+    _sysreg(src, "source-id")
+    _sysreg(dst, "own-id")
+    _common(dst)                                     # a prefix Affinity has started
+    (_common(src) / "cs.dat").write_bytes(b"account")
+    signincopy.copy(src, dst)
+    assert signincopy.machine_id(dst) == '"Machine ID"="source-id"'
+    aside = list(_common(dst).glob("machine-id.before-copy-*"))
+    assert len(aside) == 1 and "own-id" in aside[0].read_text()       # kept, not lost
+
+
+def test_a_destination_without_a_machine_id_gets_the_sources(tmp_path):
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    src.mkdir(), dst.mkdir()
+    _reg(src, b"AAAAAAAA", [(TOKEN, b"tok")])
+    _reg(dst, b"BBBBBBBB", [])
+    _sysreg(src, "source-id")
+    _sysreg(dst)                                     # Affinity never started there
+    (_common(src) / "cs.dat").write_bytes(b"account")
+    signincopy.copy(src, dst)
+    assert signincopy.machine_id(dst) == '"Machine ID"="source-id"'
+    assert not list(_common(dst).glob("machine-id.before-copy-*"))

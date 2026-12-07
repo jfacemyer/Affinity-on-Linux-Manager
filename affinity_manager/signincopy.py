@@ -13,18 +13,42 @@ Only the Canva entries move; any other credential in the destination is left
 as it is, and so is its EncryptionKey (a prefix without one gets one, as Wine
 would make it). Edits user.reg, so the destination's Wine must not be running:
 the wineserver writes the registry back from memory when it exits.
+
+The credentials alone are not enough (measured 2026-12-07). A new prefix
+holding byte-identical, still-valid tokens opened on the sign-in page, and
+its Affinity never logged a "User context". Three things have to travel:
+
+- the credentials (above);
+- Affinity's session record, Common/<version>/cs.dat with cs.json, which
+  names the signed-in account;
+- Affinity's own "Machine ID" (HKLM/Software/Serif/Affinity), made at first
+  start. cs.dat is tied to it: with the record but the destination's own ID,
+  libacs logs "Hardware ID mismatch after deserialising session data!",
+  throws the session away and asks again. Windows' MachineGuid is not part
+  of it (tried alone, and with the record: still asked).
+
+With all three, the destination started signed in. Whatever the destination
+had is set aside, never deleted: its record renamed .before-copy-<stamp>,
+and its Machine ID written beside them as machine-id.before-copy-<stamp>, so
+that putting the old record back can bring its ID back with it.
 """
 
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
-from . import regfile
+from . import prefsseed, regfile
 
 CRED_KEY = r"Software\\Wine\\Credential Manager"
 CANVA = "Generic: com.canva.affinity."
 KEY_SIZE = 8
+# Affinity's record of the signed-in account, in Roaming/Affinity/Common/<version>.
+ACCOUNT_FILES = ("cs.dat", "cs.json")
+# Affinity's own machine identity, which cs.dat is tied to. In system.reg.
+MACHINE_KEY = r"Software\\Serif\\Affinity"
+MACHINE_VALUE = '"Machine ID"'
 
 
 def rc4(key: bytes, data: bytes) -> bytes:
@@ -109,6 +133,76 @@ def _drop_sections(path: Path, keys: list[str]) -> None:
     tmp.replace(path)
 
 
+def account_dir(prefix) -> Path | None:
+    """The Common/<version> folder holding a prefix's account record (the
+    newest, if several Windows users or versions have one)."""
+    users = Path(prefix).expanduser() / "drive_c" / "users"
+    found = sorted(users.glob("*/AppData/Roaming/Affinity/Common/*/cs.dat"),
+                   key=lambda f: f.stat().st_mtime) if users.is_dir() else []
+    return found[-1].parent if found else None
+
+
+def machine_id(prefix) -> str | None:
+    """Affinity's Machine ID line in a prefix's system.reg, or None."""
+    reg = Path(prefix).expanduser() / "system.reg"
+    if not reg.is_file():
+        return None
+    entry = regfile.read_values(reg, MACHINE_KEY).get(MACHINE_VALUE)
+    return entry.rstrip("\r\n") if entry else None
+
+
+def copy_machine_id(source_prefix, dest_prefix, aside_dir: Path | None = None) -> bool:
+    """Give the destination the source's Machine ID; True if it changed. A
+    different ID the destination had is written to aside_dir (its account
+    folder) first. A source Affinity never started has none: nothing moves."""
+    theirs = machine_id(source_prefix)
+    reg = Path(dest_prefix).expanduser() / "system.reg"
+    if theirs is None or not reg.is_file():
+        return False
+    mine = machine_id(dest_prefix)
+    if mine == theirs:
+        return False
+    if mine and aside_dir is not None:
+        aside_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d-%H%M%S")
+        (aside_dir / f"machine-id.before-copy-{stamp}").write_text(
+            f"[HKLM\\{MACHINE_KEY}]\n{mine}\n")
+    regfile.set_values(reg, MACHINE_KEY, {MACHINE_VALUE: theirs + "\n"})
+    return True
+
+
+def copy_account(source_prefix, dest_prefix) -> list[str]:
+    """Carry Affinity's account record (ACCOUNT_FILES) into the destination's
+    Common/<version>; the names of the files carried. A destination file that
+    differs is renamed aside first; an identical one is left alone."""
+    src = account_dir(source_prefix)
+    if src is None:
+        return []
+    settings = prefsseed.destination_for(dest_prefix, src.name)
+    dst = settings.parent.parent.parent / "Common" / settings.parent.name
+    stamp = time.strftime("%Y-%m-%d-%H%M%S")
+    carried = []
+    for name in ACCOUNT_FILES:
+        f = src / name
+        if not f.is_file():
+            continue
+        data = f.read_bytes()
+        target = dst / name
+        if target.is_file() and target.read_bytes() == data:
+            carried.append(name)
+            continue
+        if target.exists():
+            target.rename(target.with_name(f"{name}.before-copy-{stamp}"))
+        dst.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        carried.append(name)
+    if carried:
+        copy_machine_id(source_prefix, dest_prefix, dst)
+    return carried
+
+
 def copy(source_prefix, dest_prefix) -> int:
     """Carry the Canva sign-in from source_prefix into dest_prefix, replacing
     any Canva sign-in the destination had. Returns how many entries were
@@ -145,4 +239,6 @@ def copy(source_prefix, dest_prefix) -> int:
             assert plain is not None
             carried['"Password"'] = _hex_entry('"Password"', rc4(dst_key, plain))  # ...and encrypted again
         regfile.add_values(dst, key, carried)
+    if entries:
+        copy_account(source_prefix, dest_prefix)
     return len(entries)
