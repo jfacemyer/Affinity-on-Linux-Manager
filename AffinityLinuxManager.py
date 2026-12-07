@@ -418,7 +418,7 @@ class SponsorDialog(SizedDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Sponsor this work")
+        self.setWindowTitle("Support the Affinity on Linux Manager project")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(12)
@@ -4374,7 +4374,7 @@ class ManagerWindow(QMainWindow):
         top_layout.addWidget(title)
         top_layout.addStretch(1)
 
-        sponsor_button = self._primary(QPushButton("Sponsor My Work on This Project"))
+        sponsor_button = self._primary(QPushButton("Support the Affinity on Linux Manager project"))
         # The accent style's padding is sized for the 44 px action buttons; in
         # the top bar it clips the text, so it gets the bar's own padding.
         sponsor_button.setStyleSheet("padding: 4px 16px;")
