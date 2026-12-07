@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import affinityupdate, commands, gpus, liveness, probe, regfile, renderer
-from . import affinity_setup, store, winerun
+from . import affinity_setup, prefetch, store, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
 
@@ -1556,7 +1556,16 @@ def install_new(ctx: Context, *, skip: Collection[str] = (),
             except InstallError as exc:
                 ctx.log(f"Interface size not set yet: {exc}")
 
-    done = fix(ctx, None, include_updates=False, include_optional=True, skip=skip, on_step=step)
+    # The install's downloads, one after another in the background while
+    # the steps run (prefetch). Only when asked: the window asks; a test or
+    # a script that did not gets no network traffic it did not expect.
+    queue = prefetch.start(ctx, skip) if ctx.options.get("prefetch") else None
+    try:
+        done = fix(ctx, None, include_updates=False, include_optional=True, skip=skip,
+                   on_step=step)
+    finally:
+        if queue is not None:
+            queue.stop()
     by_key = {c.key: c for c in components()}
     st = by_key["affinity"].status(ctx)
     if st.state is not State.OK:

@@ -5669,7 +5669,8 @@ class ManagerWindow(QMainWindow):
                                        note=steps.note.emit, cancelled=control.cancelled,
                                        checkpoint=control.checkpoint,
                                        activity=steps.activity.emit,
-                                       options={"base": registry.base_dir(), **options})
+                                       options={"base": registry.base_dir(), "prefetch": True,
+                                                **options})
             try:
                 return setup_checks.install_new(ctx, skip=skip, on_step=on_step)
             except setup_engine.Cancelled:

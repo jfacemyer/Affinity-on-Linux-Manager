@@ -30,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import probe
-from . import winerun
+from . import store, winerun
 from .engine import Context, InstallError, download_note
 
 DOWNLOAD_URL = "https://downloads.affinity.studio/Affinity%20x64.exe"
@@ -144,12 +144,40 @@ def choose_installer(ctx: Context) -> tuple[Path, bool]:
     if match:
         ctx.log(f"Using the kept installer for Affinity {match[0]}")
         return match[1], False
-    ctx.log("Downloading Affinity (about 650 MB)")
-    dest = kept_dir() / ".current-download.exe"
+    dest = current_download()
     try:
-        return download(DOWNLOAD_URL, dest, download_note(ctx, "Affinity")), True
+        with store.claimed(str(dest), download_note(ctx, "Affinity")) as report:
+            if _prefetched.pop(str(dest), False) and dest.is_file():
+                ctx.log("Using Affinity's installer, downloaded in the background")
+                return dest, True
+            ctx.log("Downloading Affinity (about 650 MB)")
+            return download(DOWNLOAD_URL, dest, report), True
     finally:
         ctx.note("")
+
+
+# The installer prefetch fetched in this process, until a step takes it. A
+# .current-download.exe from any other time is downloaded again: it may be
+# an older release.
+_prefetched: dict[str, bool] = {}
+
+
+def current_download() -> Path:
+    return kept_dir() / ".current-download.exe"
+
+
+def prefetch_installer(ctx: Context, progress) -> bool:
+    """Download Affinity's installer ahead of its step, unless the install
+    names its own or a kept one is the current release. True if fetched."""
+    if isinstance(ctx.options.get("affinity_installer"), (str, Path)) or kept_current():
+        return False
+    dest = current_download()
+    with store.claimed(str(dest), progress) as report:
+        if _prefetched.get(str(dest)) and dest.is_file():
+            return False
+        download(DOWNLOAD_URL, dest, report)
+        _prefetched[str(dest)] = True
+    return True
 
 
 def keep(installer: Path, version: str | None) -> None:

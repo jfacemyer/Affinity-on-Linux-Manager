@@ -27,9 +27,11 @@ import shutil
 import stat
 import subprocess
 import tarfile
+import threading
 import time
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager
 from pathlib import Path
 
 from .. import probe, registry
@@ -82,6 +84,57 @@ def is_present(art: Artifact, base: Path | None = None) -> bool:
 
 
 # ── downloading ──────────────────────────────────────────────────────────────
+#
+# An install downloads its pieces in the background while its steps run
+# (prefetch), so a step can reach a file that is still arriving. Each file
+# is claimed while it is fetched: a second caller waits for the first,
+# shown the first one's progress (and still able to cancel), and then finds
+# the file there. Nothing is ever downloaded twice at once.
+
+_claims_lock = threading.Lock()
+_claims: dict[str, threading.Lock] = {}
+_progress: dict[str, tuple[int, int]] = {}
+
+
+@contextmanager
+def claimed(key: str, progress: Progress | None = None) -> Generator[Progress]:
+    """Hold the one claim on a download (key: its target path). Yields the
+    progress callback to fetch with, which also tells waiters how far it is."""
+    with _claims_lock:
+        lock = _claims.setdefault(key, threading.Lock())
+    while not lock.acquire(timeout=0.25):
+        got = _progress.get(key)
+        if progress is not None and got:
+            progress(*got)              # may raise Cancelled: nothing held yet
+
+    def report(done: int, total: int) -> None:
+        _progress[key] = (done, total)
+        if progress is not None:
+            progress(done, total)
+    try:
+        yield report
+    finally:
+        _progress.pop(key, None)
+        lock.release()
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _drop_stale_partials(target: Path) -> None:
+    """A download a manager that has gone left half-written."""
+    for stale in target.parent.glob(f"{target.name}.partial-*"):
+        pid = stale.name.rsplit("-", 1)[-1]
+        if pid.isdigit() and int(pid) != os.getpid() and not _pid_alive(int(pid)):
+            stale.unlink(missing_ok=True)
+
 
 def _default_fetch(url: str, dest: Path, progress: Progress | None, total: int) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": "AffinityOnLinuxManager"})
@@ -100,8 +153,19 @@ def download(art: Artifact, progress: Progress | None = None, fetch=_default_fet
     folder = cache_dir()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{art.sha256[:16]}-{art.file_name}"
+    with claimed(str(target), progress) as report:
+        return _download(art, target, report, fetch)
+
+
+def is_downloaded(art: Artifact) -> bool:
+    """In the download cache already (not checked against its hash here)."""
+    return (cache_dir() / f"{art.sha256[:16]}-{art.file_name}").is_file()
+
+
+def _download(art: Artifact, target: Path, progress: Progress, fetch) -> Path:
     if target.is_file() and sha256_of(target) == art.sha256:
         return target
+    _drop_stale_partials(target)
     partial = target.with_name(f"{target.name}.partial-{os.getpid()}")
     try:
         fetch(art.url, partial, progress, art.size)
