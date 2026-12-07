@@ -289,11 +289,8 @@ class SizedDialog(QDialog):
 
 
 SPONSOR_TEXT = """
-<p>Affinity on Linux is a community effort. These are the parts jfacemyer
-builds and maintains, and what a sponsorship supports.</p>
-
 <h3>Affinity on Linux Manager</h3>
-<p><b>Written by jfacemyer.</b> This app: several Affinity installs side by
+<p>This app: several Affinity installs side by
 side, the Default your desktop opens, settings snapshots, backups and safe
 upgrades, and installs from an AppImage.</p>
 
@@ -313,6 +310,18 @@ WineFix.</p>
 the launcher that opens documents from your file manager and completes the
 Canva sign-in, font repairs, the loader and these Wine builds, and keeping it
 current with each Affinity and Wine release.</p>
+
+<h3>Huge shout-out</h3>
+<p>To <a href="https://github.com/ryzendew">ryzendew</a>, whose
+<a href="https://github.com/ryzendew/Linux-Affinity-Installer">Affinity on Linux
+installer</a> and Wine builds are the spiritual precursor to this Manager: they
+showed that Affinity can run well on Linux, and got a great many people
+started. Please consider supporting him for his work too, on
+<a href="https://ko-fi.com/tlv">Ko-fi</a> or
+<a href="https://paypal.me/gamedev1909">PayPal</a>.</p>
+<p>And to Noah Curoe, whose
+<a href="https://github.com/noahc3/AffinityPluginLoader">AffinityPluginLoader</a>
+and WineFix the loader grew from.</p>
 """
 
 
@@ -411,8 +420,11 @@ class SignInDialog(SizedDialog):
 
 
 class SponsorDialog(SizedDialog):
-    """What a sponsorship pays for: the projects, and jfacemyer's part in each.
-    The installer it hosts keeps its own Donate button for ryzendew."""
+    """What a sponsorship pays for: the projects, and jfacemyer's part in each,
+    then a shout-out to ryzendew's projects, the Manager's precursor, with his
+    own support links, and to Noah Curoe's AffinityPluginLoader. Links open
+    with xdg-open, like the button (Qt's own route went to the portal and
+    opened nothing on Plasma)."""
 
     FIT_MIN_WIDTH = 560
 
@@ -427,13 +439,15 @@ class SponsorDialog(SizedDialog):
         text.setWordWrap(True)
         text.setTextFormat(Qt.TextFormat.RichText)
         text.setMaximumWidth(560)
+        text.setOpenExternalLinks(False)
+        text.linkActivated.connect(self.open_link)
         layout.addWidget(text)
 
         row = QHBoxLayout()
         row.addStretch(1)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
-        self.sponsor = QPushButton("Open GitHub Sponsors")
+        self.sponsor = QPushButton("Support jfacemyer on GitHub Sponsors")
         self.sponsor.setObjectName("actionButton")
         self.sponsor.setProperty("class", "primary")
         self.sponsor.setToolTip(SPONSOR_URL)
@@ -442,6 +456,11 @@ class SponsorDialog(SizedDialog):
         row.addWidget(close)
         row.addWidget(self.sponsor)
         layout.addLayout(row)
+
+    def open_link(self, url):
+        if not opener.open_url(url):
+            QMessageBox.information(self, "Open link",
+                                    f"Couldn't open a browser. The address is:\n{url}")
 
     def open_page(self):
         if not opener.open_url(SPONSOR_URL):

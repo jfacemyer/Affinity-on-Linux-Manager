@@ -1,6 +1,7 @@
 """The top bar's Sponsor button opens a window describing jfacemyer's work,
-with a button to his GitHub Sponsors page. Only his: the manager is his work,
-so ryzendew's links stay in the installer's own Donate dialog."""
+with a button to his GitHub Sponsors page, then a shout-out to ryzendew's
+projects, the Manager's precursor, with his support links (Joshua's request,
+2026-12-07), and to Noah Curoe's AffinityPluginLoader."""
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ def test_the_window_names_the_projects(qapp):
                  "Affinity on Linux loader", "Affinity on Linux installer"):
         assert name in app.SPONSOR_TEXT
     d = app.SponsorDialog()
-    assert d.sponsor.text() == "Open GitHub Sponsors"
+    assert d.sponsor.text() == "Support jfacemyer on GitHub Sponsors"
 
 
 def test_its_button_opens_the_page(qapp, monkeypatch):
@@ -45,6 +46,12 @@ def test_no_browser_shows_the_address(qapp, monkeypatch):
     assert told and app.SPONSOR_URL in told[0]
 
 
-def test_no_ryzendew_links_in_the_manager_window():
-    source = Path(app.__file__).read_text()
-    assert "ko-fi.com/tlv" not in source and "gamedev1909" not in source
+def test_the_shout_out_links_ryzendew_and_noah_and_opens_them(qapp, monkeypatch):
+    for url in ("https://github.com/ryzendew", "https://ko-fi.com/tlv",
+                "https://paypal.me/gamedev1909", "https://github.com/noahc3/AffinityPluginLoader"):
+        assert f'href="{url}"' in app.SPONSOR_TEXT
+    assert "Huge shout-out" in app.SPONSOR_TEXT and "spiritual precursor" in app.SPONSOR_TEXT
+    opened = []
+    monkeypatch.setattr(app.opener, "open_url", lambda url: opened.append(str(url)) or True)
+    app.SponsorDialog().open_link("https://ko-fi.com/tlv")
+    assert opened == ["https://ko-fi.com/tlv"]
