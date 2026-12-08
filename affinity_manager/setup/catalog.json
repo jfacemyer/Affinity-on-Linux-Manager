@@ -18,6 +18,22 @@
       }
     },
     {
+      "id": "12.0-rc1-r4",
+      "version": "12.0-rc1",
+      "revision": 4,
+      "recommended": false,
+      "opencl": "works",
+      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/12.0-rc1-r4/ElementalWarrior-wine-12.0-rc1.tar.xz",
+      "sha256": "33fd8c4937327848dcbf28a6067ffb92fa75ac068ed088d67a73831b360ae4ca",
+      "size": 112091400,
+      "top": "ElementalWarrior-wine-12.0-rc1",
+      "note": "Wine 12.0 release candidate, for testing: maximized Affinity lines up with the monitor on either monitor; maximize, resize and file dialog fixes",
+      "fingerprint": {
+        "lib/wine/x86_64-unix/ntdll.so": "fe9b8a4c485bb114f0b714ad8e526c06f29d5e32a4077165e846cc8f36a31822",
+        "lib/wine/x86_64-unix/win32u.so": "c1a8fcc3f84a7b2b7e031454b1ea61b130f609f1c56b3fc17ce610ffbd32ca3b"
+      }
+    },
+    {
       "id": "12.0-rc1-r3",
       "version": "12.0-rc1",
       "revision": 3,
