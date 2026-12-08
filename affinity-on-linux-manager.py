@@ -30,6 +30,10 @@ branch before it is released:
 
     curl -fsSL <repo>/raw/<branch>/affinity-on-linux-manager.py | \
         AFFINITY_MANAGER_REPO=<repo> AFFINITY_MANAGER_BRANCH=<branch> python3
+
+AFFINITY_MANAGER_TEST_CATALOG names a file of Wine builds to offer besides the
+published ones, so a build can be tried before it is published (see
+affinity_manager/setup/catalog.py).
 """
 
 from __future__ import annotations

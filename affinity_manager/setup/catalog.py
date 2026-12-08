@@ -8,17 +8,27 @@ that was tested with it -- never as whatever a download page says today.
 
 Every question the user is asked about Wine, every check and every update
 notice reads this one table; there is no second list in the code to drift.
+
+A Wine build can be tried before it is published: AFFINITY_MANAGER_TEST_CATALOG
+names a JSON file whose "wine" entries are added to the shipped ones, for that
+run only. Its entries may point at a file on this computer (file:///...), are
+never the recommended build, and cannot replace a shipped one. Everything else
+works as for a published build: the download is checked against its SHA-256,
+and a prefix moved to it is recognized by its fingerprint once the same
+tarball is published under the same id.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 CATALOG = Path(__file__).with_name("catalog.json")
 SCHEMA = 1
+TEST_CATALOG = "AFFINITY_MANAGER_TEST_CATALOG"
 
 _SHA = re.compile(r"[0-9a-f]{64}")
 
@@ -96,12 +106,17 @@ def _require(cond: bool, message: str) -> None:
         raise CatalogError(message)
 
 
-def _fields(kind: str, raw: dict) -> dict:
-    """The validated common fields of one entry."""
+def _fields(kind: str, raw: dict, local: bool = False) -> dict:
+    """The validated common fields of one entry. A local (test) entry may
+    also name a file on this computer."""
     where = f"{kind} {raw.get('id', '?')}"
     for key in ("id", "version", "url", "sha256", "size"):
         _require(key in raw, f"{where}: missing {key}")
-    _require(raw["url"].startswith("https://"), f"{where}: the URL must be https")
+    if local:
+        _require(raw["url"].startswith(("https://", "file:///")),
+                 f"{where}: the URL must be https or file:///")
+    else:
+        _require(raw["url"].startswith("https://"), f"{where}: the URL must be https")
     _require(bool(_SHA.fullmatch(raw["sha256"])), f"{where}: sha256 is not 64 hex digits")
     _require(isinstance(raw["size"], int) and raw["size"] > 0, f"{where}: size must be a positive integer")
     files = raw.get("files", {})
@@ -114,19 +129,21 @@ def _fields(kind: str, raw: dict) -> dict:
             "files": dict(files), "note": raw.get("note", "")}
 
 
+def _wine(raw: dict, local: bool = False) -> WineBuild:
+    fingerprint = raw.get("fingerprint", {})
+    for path, sha in fingerprint.items():
+        _require(bool(_SHA.fullmatch(sha)), f"wine {raw.get('id')}: bad fingerprint for {path}")
+    _require(raw.get("opencl", "works") in ("works", "off"),
+             f"wine {raw.get('id')}: opencl must be 'works' or 'off'")
+    return WineBuild(**_fields("wine", raw, local), revision=int(raw.get("revision", 0)),
+                     recommended=bool(raw.get("recommended")),
+                     opencl=raw.get("opencl", "works"),
+                     fingerprint=dict(fingerprint))
+
+
 def parse(data: dict) -> Catalog:
     _require(data.get("schema") == SCHEMA, f"catalog schema {data.get('schema')!r}, expected {SCHEMA}")
-    builds: list[WineBuild] = []
-    for raw in data.get("wine", []):
-        fingerprint = raw.get("fingerprint", {})
-        for path, sha in fingerprint.items():
-            _require(bool(_SHA.fullmatch(sha)), f"wine {raw.get('id')}: bad fingerprint for {path}")
-        _require(raw.get("opencl", "works") in ("works", "off"),
-                 f"wine {raw.get('id')}: opencl must be 'works' or 'off'")
-        builds.append(WineBuild(**_fields("wine", raw), revision=int(raw.get("revision", 0)),
-                                recommended=bool(raw.get("recommended")),
-                                opencl=raw.get("opencl", "works"),
-                                fingerprint=dict(fingerprint)))
+    builds = [_wine(raw) for raw in data.get("wine", [])]
     _require(bool(builds), "no Wine builds")
     _require(sum(w.recommended for w in builds) == 1, "exactly one Wine build must be recommended")
     ids = [w.id for w in builds]
@@ -147,5 +164,36 @@ def parse(data: dict) -> Catalog:
     return Catalog(wine=tuple(builds), pieces=pieces)
 
 
-def load(path: Path = CATALOG) -> Catalog:
-    return parse(json.loads(path.read_text(encoding="utf-8")))
+def with_test_builds(cat: Catalog, data: dict) -> Catalog:
+    """cat with a test catalog's Wine builds added (see the module's note)."""
+    _require(data.get("schema") == SCHEMA,
+             f"test catalog schema {data.get('schema')!r}, expected {SCHEMA}")
+    _require(set(data) <= {"schema", "wine"}, "a test catalog can only add Wine builds")
+    shipped = {w.id for w in cat.wine}
+    added: list[WineBuild] = []
+    for raw in data.get("wine", []):
+        _require(not raw.get("recommended"),
+                 f"test wine {raw.get('id')}: a test build is never the recommended one")
+        build = _wine(raw, local=True)
+        _require(build.id not in shipped and all(build.id != w.id for w in added),
+                 f"test wine {build.id}: that id is already in the catalog")
+        added.append(build)
+    return Catalog(wine=cat.wine + tuple(added), pieces=cat.pieces)
+
+
+def load(path: Path = CATALOG, environ=None) -> Catalog:
+    """The catalog, plus the test catalog AFFINITY_MANAGER_TEST_CATALOG names
+    when this is the shipped one."""
+    cat = parse(json.loads(path.read_text(encoding="utf-8")))
+    extra = (os.environ if environ is None else environ).get(TEST_CATALOG, "").strip()
+    if extra and path == CATALOG:
+        test = Path(extra).expanduser()
+        try:
+            data = json.loads(test.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise CatalogError(f"{TEST_CATALOG} {test}: {exc}") from exc
+        try:
+            cat = with_test_builds(cat, data if isinstance(data, dict) else {})
+        except CatalogError as exc:
+            raise CatalogError(f"{TEST_CATALOG} {test}: {exc}") from exc
+    return cat

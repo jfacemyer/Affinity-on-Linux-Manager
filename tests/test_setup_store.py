@@ -116,6 +116,72 @@ def test_a_release_candidate_is_never_an_update_for_another_version():
     assert shipped is not None and not shipped.recommended
 
 
+def trial_build(**extra):
+    build = {"id": "11.22-r4", "version": "11.22", "revision": 4,
+             "url": "file:///home/someone/w.tar.xz", "sha256": "c" * 64, "size": 1}
+    build.update(extra)
+    return {"schema": 1, "wine": [build]}
+
+
+def test_a_test_catalog_adds_a_build_before_it_is_published():
+    cat = catalog.with_test_builds(catalog.parse(good_catalog()), trial_build())
+    r3, r4 = cat.wine_by_id("11.22-r3"), cat.wine_by_id("11.22-r4")
+    assert r3 is not None and r4 is not None
+    assert cat.newer_revision(r3) == r4 and r4.url.startswith("file:///")
+    assert cat.recommended_wine().id == "11.22-r3"
+
+
+@pytest.mark.parametrize("test, message", [
+    (trial_build(recommended=True), "never the recommended"),
+    (trial_build(id="11.22-r3"), "already in the catalog"),
+    (trial_build(url="http://e.org/w"), "https or file"),
+    (trial_build(url="file:w.tar.xz"), "https or file"),
+    (dict(trial_build(), pieces={}), "only add Wine builds"),
+    (dict(trial_build(), schema=2), "schema"),
+])
+def test_a_test_catalog_cannot_change_what_ships(test, message):
+    with pytest.raises(catalog.CatalogError, match=message):
+        catalog.with_test_builds(catalog.parse(good_catalog()), test)
+
+
+def test_the_shipped_catalog_never_names_a_local_file():
+    data = good_catalog()
+    data["wine"][1]["url"] = "file:///home/someone/w.tar.xz"
+    with pytest.raises(catalog.CatalogError, match="must be https"):
+        catalog.parse(data)
+
+
+def test_load_adds_the_test_catalog_only_when_asked(tmp_path):
+    test = tmp_path / "test.json"
+    test.write_text(json.dumps(trial_build(id="99.0-r1", version="99.0")), encoding="utf-8")
+    assert catalog.load(environ={}).wine_by_id("99.0-r1") is None
+    with_test = catalog.load(environ={catalog.TEST_CATALOG: str(test)})
+    assert with_test.wine_by_id("99.0-r1") is not None
+    assert len(with_test.wine) == len(catalog.load(environ={}).wine) + 1
+    test.write_text("{", encoding="utf-8")
+    with pytest.raises(catalog.CatalogError, match=catalog.TEST_CATALOG):
+        catalog.load(environ={catalog.TEST_CATALOG: str(test)})
+
+
+def test_a_test_build_downloads_from_a_local_file(env, tmp_path, monkeypatch):
+    import urllib.request
+
+    def local_only(request, timeout=None):
+        url = request.full_url if isinstance(request, urllib.request.Request) else request
+        assert url.startswith("file:///"), url
+        return urllib.request.build_opener().open(request, timeout=timeout)
+    monkeypatch.setattr(urllib.request, "urlopen", local_only)
+    data = wine_tar()
+    local = tmp_path / "w.tar.xz"
+    local.write_bytes(data)
+    cat = catalog.with_test_builds(catalog.parse(good_catalog()), trial_build(
+        url=local.as_uri(), sha256=sha(data), size=len(data)))
+    build = cat.wine_by_id("11.22-r4")
+    assert build is not None
+    got = store.download(build)                     # the real fetch, no network
+    assert got.read_bytes() == data and got.parent == store.cache_dir()
+
+
 # ── downloading ──────────────────────────────────────────────────────────────
 
 def test_a_download_is_verified_and_cached(env):
