@@ -131,6 +131,21 @@ def test_a_test_catalog_adds_a_build_before_it_is_published():
     assert cat.recommended_wine().id == "11.22-r3"
 
 
+def test_a_build_under_test_is_never_the_recommended_one():
+    data = good_catalog()
+    data["wine"][1]["testing"] = True
+    r2 = catalog.parse(data).wine_by_id("11.22-r2")
+    assert r2 is not None and r2.testing
+    data["wine"][0]["testing"] = True
+    with pytest.raises(catalog.CatalogError, match="under test is never the recommended"):
+        catalog.parse(data)
+
+
+def test_every_build_from_a_test_catalog_is_under_test():
+    cat = catalog.with_test_builds(catalog.parse(good_catalog()), trial_build())
+    assert [w.testing for w in cat.wine] == [False, False, True]
+
+
 @pytest.mark.parametrize("test, message", [
     (trial_build(recommended=True), "never the recommended"),
     (trial_build(id="11.22-r3"), "already in the catalog"),

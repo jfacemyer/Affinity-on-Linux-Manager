@@ -2847,6 +2847,8 @@ REPORT_PROJECTS = (
      "The document's name in Affinity's menu bar."),
     ("Affinity AppImage", "jfacemyer/Affinity-on-Linux-AppImage",
      "The one-file AppImage: its first start, upgrades and going back."),
+    ("A build you are testing", "jfacemyer/Affinity-on-Linux-Testing",
+     "A Wine build, loader or manager marked \"for testing\" that you were asked to try."),
 )
 
 

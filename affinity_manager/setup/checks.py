@@ -199,7 +199,8 @@ class WineCheck(Check):
         if previous is None and previous_path:
             previous = Path(previous_path).name
         return {"changeable": changeable, "current": current, "previous": previous,
-                "builds": [(w.id, w.version, w.revision, w.recommended) for w in cat.wine]}
+                "builds": [(w.id, w.version, w.revision, w.recommended, w.testing)
+                           for w in cat.wine]}
 
     def choices(self, status: Status) -> list[Choice]:
         v = status.values
@@ -210,7 +211,7 @@ class WineCheck(Check):
         # Newest first: the catalog's own order mixed versions, and 11.21 sat
         # where a 12 was expected (2026-12-07).
         builds = sorted(v["builds"], key=lambda b: (wine_version_key(b[1]), b[2]), reverse=True)
-        for build_id, version, revision, recommended in builds:
+        for build_id, version, revision, recommended, testing in builds:
             if current is None:
                 kind = "version"
             elif build_id == current[0]:
@@ -219,7 +220,8 @@ class WineCheck(Check):
                 kind = "revision"
             else:
                 kind = "version"        # another Wine version, or an older revision
-            out.append(Choice(f"Wine {build_id}" + (", recommended" if recommended else ""),
+            tag = ", recommended" if recommended else ", for testing" if testing else ""
+            out.append(Choice(f"Wine {build_id}{tag}",
                               "build", {"id": build_id, "kind": kind, "from": v.get("current")},
                               checked=kind == "same", enabled=kind != "same"))
         if v.get("previous"):
@@ -279,7 +281,8 @@ class WineCheck(Check):
             return Status(State.OUTDATED, f"{label} ({where}); to move to Wine {rec.id}, use "
                           "Change Wine, which changes a copy unless you say otherwise", action=False)
         if build is None or goal.id != build.id:
-            return Status(State.OUTDATED, f"{label} ({where})", available=goal.id)
+            return Status(State.OUTDATED, f"{label} ({where})",
+                          available=goal.id + (", for testing" if goal.testing else ""))
         if not shared:
             # The same build the store has: sharing it frees this copy (about
             # 800 MB) and changes nothing about how Wine runs.

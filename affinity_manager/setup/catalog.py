@@ -16,6 +16,11 @@ never the recommended build, and cannot replace a shipped one. Everything else
 works as for a published build: the download is checked against its SHA-256,
 and a prefix moved to it is recognized by its fingerprint once the same
 tarball is published under the same id.
+
+A build out for outside testing is marked "testing": true. It is offered like
+any other, and the manager says it is for testing wherever it names it (Change
+Wine, an update offer, Manager Files). A build under test is never the
+recommended one, and every build from a test catalog counts as under test.
 """
 
 from __future__ import annotations
@@ -67,6 +72,7 @@ class WineBuild(Artifact):
     revision: int = 0
     recommended: bool = False
     opencl: str = "works"    # "works", or "off": turned off at launch (it deadlocks)
+    testing: bool = False    # out for testing: said wherever the build is named
     # A few files' SHA-256, enough to recognize this build in a prefix that
     # holds its own unpacked copy and whose folder name says only "11.22".
     fingerprint: dict[str, str] = field(default_factory=dict)
@@ -135,9 +141,13 @@ def _wine(raw: dict, local: bool = False) -> WineBuild:
         _require(bool(_SHA.fullmatch(sha)), f"wine {raw.get('id')}: bad fingerprint for {path}")
     _require(raw.get("opencl", "works") in ("works", "off"),
              f"wine {raw.get('id')}: opencl must be 'works' or 'off'")
+    testing = local or bool(raw.get("testing"))
+    _require(not (testing and raw.get("recommended")),
+             f"wine {raw.get('id')}: a build under test is never the recommended one")
     return WineBuild(**_fields("wine", raw, local), revision=int(raw.get("revision", 0)),
                      recommended=bool(raw.get("recommended")),
                      opencl=raw.get("opencl", "works"),
+                     testing=testing,
                      fingerprint=dict(fingerprint))
 
 

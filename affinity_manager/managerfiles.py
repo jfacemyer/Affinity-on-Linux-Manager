@@ -91,8 +91,8 @@ def inventory(prefixes: Iterable[Path], catalog: Catalog | None, base: Path | No
                                  "still being written" if alive else ""))
                 continue
             build = offered.get(d.name)
-            note = ("recommended" if build is not None and build.recommended
-                    else "offered" if build is not None else "no longer offered")
+            note = ("no longer offered" if build is None else "recommended" if build.recommended
+                    else "offered for testing" if build.testing else "offered")
             users = store.users(d.name, prefixes, base)
             if users:
                 out.append(Entry(WINE, f"Wine {d.name}", d, maintenance._du(d),

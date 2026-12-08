@@ -794,6 +794,23 @@ def test_a_newer_revision_is_a_revision_change(three_wines):
     assert kinds == {"11.22-r3": "revision", "11.22-r2": "same", "11.21-r6": "version"}
 
 
+def test_a_build_under_test_says_so_where_it_is_offered(wine_env):
+    env = wine_env
+    old = env.ctx.options["catalog"]
+    raw = [{"id": w.id, "version": w.version, "revision": w.revision, "recommended": w.recommended,
+            "url": w.url, "sha256": w.sha256, "size": w.size, "top": w.top} for w in old.wine]
+    trial = dict(raw[0], id="11.22-r4", revision=4, recommended=False, testing=True)
+    cat = catalog.parse({"schema": 1, "wine": [*raw, trial], "pieces": {}})
+    object.__setattr__(cat, "pieces", old.pieces)
+    env.ctx.options["catalog"] = cat
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    assert link.resolve() == (env.store_wine / "11.22-r3").resolve()     # the fixture's
+    st = _wine(env).status(env.ctx)
+    assert st.state is State.OUTDATED and st.available == "11.22-r4, for testing"
+    labels = [c.label for c in _wine(env).choices(st) if c.key == "build"]
+    assert labels == ["Wine 11.22-r4, for testing", "Wine 11.22-r3, recommended", "Wine 11.22-r2"]
+
+
 def test_undo_fetches_the_build_again_when_clean_removed_it(three_wines):
     env = three_wines
     link = env.prefix / "Affinity-on-Linux-Wine"
@@ -875,8 +892,8 @@ def test_change_wine_lists_the_newest_first_whatever_the_catalog_order():
     wine = next(c for c in checks.components() if c.key == "wine")
     st = Status(State.OK, "Wine 11.22-r4", values={
         "changeable": True, "current": "11.22-r4", "previous": None,
-        "builds": [("11.22-r4", "11.22", 4, True), ("12.0-rc1-r3", "12.0-rc1", 3, False),
-                   ("12.0-rc1-r2", "12.0-rc1", 2, False), ("11.22-r3", "11.22", 3, False),
-                   ("11.21-r6", "11.21", 6, False)]})
+        "builds": [("11.22-r4", "11.22", 4, True, False), ("12.0-rc1-r3", "12.0-rc1", 3, False, False),
+                   ("12.0-rc1-r2", "12.0-rc1", 2, False, False), ("11.22-r3", "11.22", 3, False, False),
+                   ("11.21-r6", "11.21", 6, False, False)]})
     assert [c.payload["id"] for c in wine.choices(st)] == [
         "12.0-rc1-r3", "12.0-rc1-r2", "11.22-r4", "11.22-r3", "11.21-r6"]
