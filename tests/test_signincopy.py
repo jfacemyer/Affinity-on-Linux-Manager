@@ -140,3 +140,33 @@ def test_a_destination_without_a_machine_id_gets_the_sources(tmp_path):
     signincopy.copy(src, dst)
     assert signincopy.machine_id(dst) == '"Machine ID"="source-id"'
     assert not list(_common(dst).glob("machine-id.before-copy-*"))
+
+
+def test_an_exported_sign_in_goes_into_another_prefix_as_from_the_prefix(tmp_path):
+    # Snapshots and settings backups keep the sign-in this way (2026-12-09).
+    src, kept, dst = tmp_path / "src", tmp_path / "kept", tmp_path / "dst"
+    src.mkdir(), dst.mkdir()
+    _reg(src, b"AAAAAAAA", [(TOKEN, b"tok"), (OTHER, b"not Canva's")])
+    _reg(dst, b"BBBBBBBB", [])
+    _sysreg(src, "source-id")
+    _sysreg(dst, "own-id")
+    _common(dst)                                     # a prefix Affinity has started
+    (_common(src) / "cs.dat").write_bytes(b"account")
+    (_common(src) / "cs.json").write_text("{}")
+    assert signincopy.export(src, kept) == 1
+    assert signincopy._subkeys(kept / "user.reg") == [TOKEN]           # only Canva's
+    assert not regfile.read_values(kept / "user.reg", OTHER)
+    for f in (kept / "user.reg", kept / "system.reg", _common(kept) / "cs.dat"):
+        assert f.stat().st_mode & 0o777 == 0o600
+    assert signincopy.copy(kept, dst) == 1
+    assert _secret(dst, TOKEN, b"BBBBBBBB") == b"tok"
+    assert (_common(dst) / "cs.dat").read_bytes() == b"account"
+    assert signincopy.machine_id(dst) == '"Machine ID"="source-id"'
+
+
+def test_nothing_is_exported_from_a_prefix_that_is_not_signed_in(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _reg(src, b"AAAAAAAA", [])
+    assert signincopy.export(src, tmp_path / "kept") == 0
+    assert not (tmp_path / "kept").exists()

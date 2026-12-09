@@ -2888,7 +2888,8 @@ COPY_KINDS = (
      "changes it, so it is not something to fall back to.",
      "The prefix's full size, in the base directory"),
     ("snapshot", "Snapshot",
-     "Just the settings: preferences, workspaces, shortcuts, recent files.",
+     ("Just the settings: preferences, workspaces, shortcuts, recent files, and the "
+      "Canva sign-in."),
      "Before changing settings. Restores into the same or another prefix.",
      "A few MB, kept by the manager"),
 )

@@ -31,6 +31,14 @@ With all three, the destination started signed in. Whatever the destination
 had is set aside, never deleted: its record renamed .before-copy-<stamp>,
 and its Machine ID written beside them as machine-id.before-copy-<stamp>, so
 that putting the old record back can bring its ID back with it.
+
+Snapshots, and so settings and program backups, keep the sign-in too:
+export() writes the three things into a folder laid out like a prefix (a
+user.reg holding only the Canva entries and their EncryptionKey, a system.reg
+holding only the Machine ID, and the account record under drive_c), and
+copy() reads that folder as it reads a prefix. The entries stay encrypted as
+they were, with their key beside them: no more and no less protected than in
+the prefix they came from.
 """
 
 from __future__ import annotations
@@ -203,9 +211,62 @@ def copy_account(source_prefix, dest_prefix) -> list[str]:
     return carried
 
 
+def _preamble(path: Path) -> str:
+    """A registry file's lines before its first key: Wine's header."""
+    out = []
+    for line in regfile._lines(path):
+        if regfile._is_header(line):
+            break
+        out.append(line)
+    return "".join(out) or "WINE REGISTRY Version 2\n\n"
+
+
+def _private(path: Path, text: str | bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_text(text, encoding=regfile.ENCODING)
+    os.chmod(path, 0o600)
+
+
+def export(prefix, folder) -> int:
+    """Write a prefix's Canva sign-in into folder, laid out like a prefix, so
+    that copy(folder, another prefix) puts it back. Returns how many entries
+    were written; 0, and nothing written, when the prefix is not signed in.
+    The prefix is only read: its Wine may be running."""
+    src = _user_reg(prefix)
+    key = _encryption_key(src)
+    keys = _subkeys(src)
+    if key is None or not keys:
+        return 0
+    folder = Path(folder)
+    user = folder / "user.reg"
+    _private(user, _preamble(src))
+    regfile.add_values(user, CRED_KEY, {'"EncryptionKey"': _hex_entry('"EncryptionKey"', key)})
+    for k in keys:
+        regfile.add_values(user, k, regfile.read_values(src, k))
+    theirs = machine_id(prefix)
+    system = Path(prefix).expanduser() / "system.reg"
+    if theirs is not None:
+        _private(folder / "system.reg", _preamble(system))
+        regfile.add_values(folder / "system.reg", MACHINE_KEY, {MACHINE_VALUE: theirs + "\n"})
+    record = account_dir(prefix)
+    if record is not None:
+        users = Path(prefix).expanduser() / "drive_c" / "users"
+        target = folder / "drive_c" / "users" / record.relative_to(users)
+        for name in ACCOUNT_FILES:
+            f = record / name
+            if f.is_file():
+                _private(target / name, f.read_bytes())
+                os.utime(target / name, (f.stat().st_atime, f.stat().st_mtime))
+    return len(keys)
+
+
 def copy(source_prefix, dest_prefix) -> int:
-    """Carry the Canva sign-in from source_prefix into dest_prefix, replacing
-    any Canva sign-in the destination had. Returns how many entries were
+    """Carry the Canva sign-in from source_prefix (a prefix, or a folder
+    export() wrote) into dest_prefix, replacing any Canva sign-in the
+    destination had. Returns how many entries were
     carried (0 when the source is not signed in). The destination's Wine must
     not be running; the source's may (it is only read)."""
     src, dst = _user_reg(source_prefix), _user_reg(dest_prefix)

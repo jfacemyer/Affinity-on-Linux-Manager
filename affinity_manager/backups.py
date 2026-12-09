@@ -6,7 +6,7 @@ somebody discovers, after an upgrade, that what they kept cannot bring back
 what they lost.
 
   Snapshot  Just the settings -- preferences, workspaces, shortcuts, recent
-            files. A few megabytes, kept by the manager. For undoing a
+            files, the Canva sign-in. A few megabytes, kept by the manager. For undoing a
             settings change.
 
   Clone     A second prefix, registered and launchable. For experimenting

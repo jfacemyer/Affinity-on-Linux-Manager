@@ -1,7 +1,8 @@
 """Named, dated copies of a prefix's configuration.
 
 A snapshot is the prefix's own settings, not the prefix: the `Settings`
-directory, the loose `.dat` files beside it, and `sess.db`. Tens of kilobytes
+directory, the loose `.dat` files beside it, `sess.db`, and the Canva sign-in
+(which lives in the registry, not with the settings; see signincopy). Tens of kilobytes
 against several gigabytes, which is what makes it something you take before
 every risky change rather than once a year.
 
@@ -26,7 +27,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import maintenance, prefsseed, registry
+from . import maintenance, prefsseed, registry, signincopy
 
 # Parts of a snapshot that are not in Affinity/<version>. Underscored, so they
 # can never collide with anything Affinity puts in its version folder -- and so
@@ -34,7 +35,8 @@ from . import maintenance, prefsseed, registry
 PART_COMMON = "_common"     # Common/<version>: presets, styles, font history
 PART_PROFILE = "_profile"   # the Windows user's Favorites and Links
 PART_FONTS = "_fonts"       # font files and their registrations
-PARTS = (PART_COMMON, PART_PROFILE, PART_FONTS)
+PART_SIGNIN = "_signin"     # the Canva sign-in (signincopy.export)
+PARTS = (PART_COMMON, PART_PROFILE, PART_FONTS, PART_SIGNIN)
 
 # Left out of _common although it is configuration. The AI models are 554 MB
 # in the prefix this was written against, Affinity downloads them again when a
@@ -294,6 +296,11 @@ def _take_parts(source: prefsseed.Settings, prefix: Path, staging: Path) -> list
         took = True
     if took:
         parts.append(PART_FONTS)
+
+    # The sign-in is not in the settings folders at all (see signincopy), so
+    # a snapshot without it restored Affinity's settings signed out.
+    if signincopy.export(prefix, staging / PART_SIGNIN):
+        parts.append(PART_SIGNIN)
     return parts
 
 
@@ -386,6 +393,8 @@ class RestorePlan:
                 "between prefixes -- but check it is the one you meant.")
         if self.snapshot.version != "unknown":
             lines.append(f"Affinity version folder: {self.snapshot.version}.")
+        if PART_SIGNIN in self.snapshot.parts:
+            lines.append("It holds a Canva sign-in, which replaces the one there, if any.")
         lines += self.snapshot.notes
         return lines
 
@@ -563,6 +572,18 @@ def _restore_parts(snap: Path, prefix: Path, version_dir: Path) -> list[str]:
                              "it stops. Restore again once nothing is running.")
             else:
                 notes += regfile.add_font_registrations(prefix, regs)
+
+    if (snap / PART_SIGNIN).is_dir():
+        if liveness.scan(prefix).state != liveness.QUIET:
+            notes.append("Canva sign-in not restored: Wine is running in this prefix, "
+                         "and would overwrite the change when it stops. Restore again "
+                         "once nothing is running.")
+        else:
+            try:
+                if signincopy.copy(snap / PART_SIGNIN, prefix):
+                    notes.append("Canva sign-in restored")
+            except OSError as exc:
+                notes.append(f"Canva sign-in not restored: {exc}")
     return notes
 
 

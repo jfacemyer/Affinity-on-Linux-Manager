@@ -829,6 +829,39 @@ def test_an_upgrade_carries_the_canva_sign_in(env):
     assert signincopy.rc4(dkey, signincopy._hex_data(entry)) == b"token"
 
 
+def test_a_snapshot_keeps_the_canva_sign_in_and_a_restore_brings_it_back(env):
+    """Settings and program backups are snapshots: without this they came back
+    signed out, although the backup window says they keep the sign-in."""
+    from affinity_manager import regfile, signincopy
+    tmp, home = env
+    _old, _new, P, _profile = _two(tmp, home)
+    key = signincopy.CRED_KEY + r"\\Generic: com.canva.affinity.SessionToken/urn:x/0"
+    reg = P / "user.reg"
+    regfile.set_values(reg, signincopy.CRED_KEY, {
+        '"EncryptionKey"': signincopy._hex_entry('"EncryptionKey"', b"AAAAAAAA")})
+    regfile.add_values(reg, key, {
+        '"Password"': signincopy._hex_entry('"Password"', signincopy.rc4(b"AAAAAAAA", b"token")),
+        '"Type"': '"Type"=dword:00000001\n'})
+    snap = appimage.take_snapshot(P, "signed in")
+    assert snapshots.PART_SIGNIN in snap.parts
+    other = make_prefix(tmp / "other")
+    profile_other = other / "drive_c" / "users" / "joe" / "AppData" / "Roaming" / "Affinity"
+    (profile_other / "Affinity" / "3.0" / "Settings").mkdir(parents=True)
+    plan = snapshots.plan_restore(snap, "Other", other)
+    assert any("Canva sign-in" in line for line in plan.describe())
+    notes = snapshots.restore(plan, snapshot_first=False)
+    assert "Canva sign-in restored" in notes
+    dkey = signincopy._encryption_key(other / "user.reg")
+    data = signincopy._hex_data(regfile.read_values(other / "user.reg", key)['"Password"'])
+    assert dkey is not None and data is not None and signincopy.rc4(dkey, data) == b"token"
+
+
+def test_a_snapshot_of_a_prefix_not_signed_in_has_no_sign_in(env):
+    tmp, home = env
+    _old, _new, P, _profile = _two(tmp, home)
+    assert snapshots.PART_SIGNIN not in appimage.take_snapshot(P, "plain").parts
+
+
 def test_an_install_can_be_managed_as_a_regular_prefix_and_still_upgraded(env):
     tmp, home = env
     _old, new, P, _profile = _two(tmp, home)
