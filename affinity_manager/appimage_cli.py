@@ -231,6 +231,9 @@ def _desktop(image, P, ui) -> None:
                     ui.info(_markup("\n".join(notes)))
             else:
                 appimagedefault.keep(P, holder)
+        if appimagedefault.holder(P).kind == appimagedefault.OTHER:
+            for note in appimagedefault.own_entry(P, image.root, image.path):
+                print(note, file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 -- reported; Affinity starts regardless
         print(f"Could not set up opening documents with this AppImage: {exc}",
               file=sys.stderr)
@@ -257,6 +260,10 @@ def _prepare(image, P, args, ui) -> int:
         return _first_install(image, P, ui)
 
     appimage.remember_image(P, image.path)
+    # Before an upgrade is offered, so the upgrade carries the folders made
+    # here as they are (links into the home among them).
+    for note in appimage.repair_profile(P):
+        print(note, file=sys.stderr)
     relation = appimage.compare(image, inst)
     if relation == "older" and not args.quiet_older:
         pick = ui.choose(_markup(

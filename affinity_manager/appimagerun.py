@@ -99,6 +99,13 @@ def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
                           f"result.{hint}" + (f"\n\n{chr(10).join(tail)}" if tail else ""))
     if isinstance(result, dict) and result.get("error"):
         raise ImageFailed(result["error"])
+    if command in ("install", "upgrade") and isinstance(result, dict):
+        # The image's own code may be older than this: 3.3.3-4 to 3.3.3-6
+        # make no Windows profile folders, and every file dialog in the
+        # install then crashes Affinity (discussion #252).
+        notes = appimage.repair_profile(prefix)
+        if notes:
+            result["notes"] = list(result.get("notes") or []) + notes
     return result
 
 

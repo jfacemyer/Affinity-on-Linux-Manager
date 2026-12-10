@@ -27,6 +27,9 @@ from affinity_manager import (
 @pytest.fixture
 def host(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))     # winprofile links into it
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path / "Manager")
     monkeypatch.setattr(desktopentry, "refresh_menu", lambda: None)
     monkeypatch.setattr(desktopentry, "find_icon", lambda: None)
@@ -146,3 +149,83 @@ def test_with_nobody_to_ask_nothing_is_written(host):
     u = types.SimpleNamespace(mode="none")
     appimage_cli._desktop(host.image, host.P, u)
     assert not defaultentry.main_entry().exists()
+
+
+# ── its own menu entry while another install is the Default (#252) ──────────
+
+
+def own(host):
+    return appimagedefault.own_entry_path(host.P)
+
+
+def test_keeping_the_other_default_still_gives_the_appimage_a_menu_entry(host):
+    manager_default(host, "Work")
+    u, _ = ui(1)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert defaultentry.current() == "Work"
+    text = own(host).read_text()
+    assert "Name=Affinity — Affinity AppImage" in text
+    assert str(host.image.path) in text and "MimeType" not in text
+    assert f"{desktopentry.MARKER}={appimagedefault.NAME}" in text
+    assert defaultentry.main_entry().read_text().count("Exec=wine x %F") == 1
+
+
+def test_the_entry_is_made_on_a_later_start_too(host):
+    """An install that answered "keep" before this was fixed: no question
+    now, and the entry is made."""
+    manager_default(host, "Work")
+    appimagedefault.keep(host.P, appimagedefault.holder(host.P))
+    u, asked = ui(0)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert asked == [] and own(host).is_file()
+
+
+def test_a_deleted_entry_is_not_put_back_and_a_moved_appimage_rewrites_it(host):
+    manager_default(host, "Work")
+    u, _ = ui(1)
+    appimage_cli._desktop(host.image, host.P, u)
+    own(host).unlink()
+    appimage_cli._desktop(host.image, host.P, u)
+    assert not own(host).exists()
+
+    appimagedefault._mark(host.P, **{appimagedefault.OWN_ENTRY: None})
+    appimage_cli._desktop(host.image, host.P, u)
+    moved = host.tmp / "Applications" / "Affinity.AppImage"
+    moved.parent.mkdir()
+    host.image.path.rename(moved)
+    host.image.path = moved
+    appimage.remember_image(host.P, moved)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert str(moved) in own(host).read_text()
+
+
+def test_somebody_elses_file_under_that_name_is_left_alone(host):
+    manager_default(host, "Work")
+    own(host).write_text("[Desktop Entry]\nName=Mine\n")
+    u, _ = ui(1)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert own(host).read_text() == "[Desktop Entry]\nName=Mine\n"
+
+
+def test_becoming_the_default_removes_its_own_entry(host):
+    manager_default(host, "Work")
+    u, _ = ui(1)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert own(host).is_file()
+    appimagedefault.make_default(host.P, host.image.root)
+    assert not own(host).exists()
+    assert defaultentry.current() == appimagedefault.NAME
+    # And back once another install takes the Default again.
+    manager_default(host, "Work")
+    appimage_cli._desktop(host.image, host.P, u)
+    assert own(host).is_file()
+
+
+def test_no_entry_of_its_own_while_it_is_the_default_or_nobody_is(host):
+    u, _ = ui(0)
+    appimage_cli._desktop(host.image, host.P, u)            # nobody: takes it
+    assert defaultentry.current() == appimagedefault.NAME and not own(host).exists()
+    defaultentry.main_entry().unlink()
+    defaultentry.url_handler().unlink()
+    appimage_cli._desktop(host.image, host.P, u)            # taken away by hand
+    assert not own(host).exists()
