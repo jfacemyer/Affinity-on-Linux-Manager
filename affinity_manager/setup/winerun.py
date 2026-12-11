@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import liveness, regfile
+from .. import hosttools, liveness, regfile
 from . import stallwatch, store
 from .engine import Context, InstallError
 
@@ -213,6 +213,7 @@ def stop_unless_affinity(ctx: Context, what: str) -> None:
 
 def winetricks(ctx: Context, verb: str, script: Path) -> None:
     """One winetricks verb, from a quiet prefix, retried once."""
+    hosttools.require(hosttools.FOR_WINETRICKS, InstallError)
     temp_dir(ctx.prefix)
     what = f"winetricks {verb}"
     stop_unless_affinity(ctx, what)

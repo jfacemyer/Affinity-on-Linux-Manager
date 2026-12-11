@@ -82,6 +82,7 @@ from affinity_manager import (
     defaultentry,
     desktopentry,
     helpwindow,
+    hosttools,
     discover,
     keyguard,
     liveness,
@@ -2155,13 +2156,41 @@ class NewPrefixDialog(SizedDialog):
         self.ok.setToolTip("Make the prefix and install everything into it.")
         self.ok.setObjectName("okButton")
 
+        # Programs the install needs from the computer itself (hosttools):
+        # said here, with the command that installs them, rather than after
+        # ten minutes of .NET, when winetricks stops without them.
+        self.tools_box = QWidget()
+        tools_layout = QVBoxLayout(self.tools_box)
+        tools_layout.setContentsMargins(0, 0, 0, 0)
+        self.tools_text = QLabel("")
+        self.tools_text.setObjectName("cautionText")
+        self.tools_text.setWordWrap(True)
+        tools_layout.addWidget(self.tools_text)
+        tools_row = QHBoxLayout()
+        self.tools_command = QLineEdit()
+        self.tools_command.setReadOnly(True)
+        self.tools_command.setToolTip("Select it and copy it into a terminal.")
+        tools_row.addWidget(self.tools_command, 1)
+        copy = QPushButton("Copy")
+        copy.setToolTip("Copy the command, to paste into a terminal.")
+        copy.clicked.connect(self._copy_tools_command)
+        tools_row.addWidget(copy)
+        again = QPushButton("Check again")
+        again.setToolTip("Look again, after installing them.")
+        again.clicked.connect(self._check_tools)
+        tools_row.addWidget(again)
+        tools_layout.addLayout(tools_row)
+        self.tools_copy = copy
+
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(self.tools_box)
         layout.addWidget(self.note)
         layout.addWidget(buttons)
 
         self.result_entry = None
-        self._name_changed(self.name.text())
+        self.tools_missing: list = []
+        self._check_tools()
 
         thread = TaskThread(lambda progress: release.current())
         thread.done.connect(self._release_known)
@@ -2263,14 +2292,39 @@ class NewPrefixDialog(SizedDialog):
         else:
             self.will_install.setText("Affinity: checking the current release…")
 
+    def _copy_tools_command(self):
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.tools_command.text())
+
+    def _check_tools(self):
+        """Show what the computer lacks for an install, and hold Install
+        until it is there."""
+        self.tools_missing = hosttools.missing()
+        if self.tools_missing:
+            run = hosttools.command(self.tools_missing, hosttools.family())
+            self.tools_text.setText(
+                f"Install {hosttools.names(self.tools_missing)} first: the install needs "
+                + ("them" if len(self.tools_missing) > 1 else "it") + " and cannot finish "
+                "without. " + ("Run this in a terminal, then press Check again:" if run else
+                               "Install with your distribution's package manager, then press "
+                               "Check again."))
+            self.tools_command.setText(run or "")
+            self.tools_command.setVisible(bool(run))
+            self.tools_copy.setVisible(bool(run))
+        self.tools_box.setVisible(bool(self.tools_missing))
+        self._name_changed(self.name.text())
+
     def _name_changed(self, text):
         try:
             registry.validate_name(text)
             valid = True
         except registry.InvalidName:
             valid = False
-        self.ok.setEnabled(valid)
-        self.ok.setToolTip("" if valid else "The name is not usable — see the "
+        tools = not getattr(self, "tools_missing", [])
+        self.ok.setEnabled(valid and tools)
+        self.ok.setToolTip("Install what is named above first." if valid and not tools else
+                           "" if valid else "The name is not usable — see the "
                            "line under Directory.")
         if valid:
             path = registry.path_for(text)

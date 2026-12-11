@@ -29,7 +29,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import probe
+from .. import hosttools, probe
 from . import store, winerun
 from .engine import Context, InstallError, download_note
 
@@ -213,9 +213,7 @@ MSI_QUESTION = (
 
 
 def install_from_msi(ctx: Context, installer: Path) -> None:
-    if not shutil.which("7z"):
-        raise InstallError("Installing Affinity from its MSI package needs 7z (7-Zip). "
-                           "Install it, then try again.")
+    hosttools.require((hosttools.SEVEN_ZIP,), InstallError)
     for stale in ctx.prefix.glob(".affinity-msi-*"):
         shutil.rmtree(stale, ignore_errors=True)
     # In the prefix: /tmp may be RAM, and the MSI is about 640 MB.
