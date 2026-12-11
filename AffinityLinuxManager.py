@@ -5049,8 +5049,8 @@ class ManagerWindow(QMainWindow):
             "for Affinity in this prefix")
         self.default_button = self._action(
             "Make Default", self.make_default_selected,
-            "The menu's Affinity entry, double-clicked documents and the Canva "
-            "sign-in all go to this prefix")
+            "The menu's Affinity entry and double-clicked documents both go to this "
+            "prefix. (The Canva sign-in goes to whichever Affinity asked for it.)")
         self.menu_button = self._action(
             "Add to menu", self.toggle_menu_selected,
             "A menu entry named after this prefix, beside the Default one. It "

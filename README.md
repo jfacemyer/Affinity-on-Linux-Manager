@@ -65,7 +65,8 @@ installs everything into it itself, one step at a time: the Wine build, the
 Windows components, Affinity, vkd3d-proton, the Affinity on Linux loader and
 the launcher. Each row of the state panel turns OK as its step finishes. An
 install that stops keeps the prefix, and **Retry** carries on from the step that
-failed. When it finishes, the new prefix becomes the Default if there is none.
+failed. When it finishes, the new prefix becomes the Default, unless
+**Make this new prefix the Default** was unticked.
 
 **Find prefixes** takes over prefixes already on the machine, such as an
 installer's `~/.AffinityLinux`, wherever they are, with each one's size and the
@@ -75,11 +76,15 @@ takes over one the search did not reach.
 
 ### The Default
 
-Your application menu's **Affinity** entry, double-clicking an Affinity
-document in your file manager, and the Canva sign-in can each start only one
-prefix. That prefix is the **Default**. **Make Default** moves all three to the
-selected prefix in one step, and shows what will change first. Installs made in
-the manager leave the Default alone until you choose.
+Your application menu's **Affinity** entry and double-clicking an Affinity
+document in your file manager can each start only one prefix. That prefix is
+the **Default**. **Make Default** moves both to the selected prefix in one
+step, and shows what will change first. A new install takes the Default unless
+you untick that in New prefix.
+
+The Canva sign-in does not depend on the Default: when the browser hands it
+back, it goes to whichever Affinity asked for it, in any prefix the manager
+lists, even with the manager closed.
 
 Making a Default also teaches your desktop the Affinity document types and
 installs a thumbnailer, so file managers show each document's own preview. In
