@@ -4043,7 +4043,9 @@ class InstallAppImageDialog(SizedDialog):
     """Install Affinity from an AppImage, into a prefix with a name.
 
     The AppImage carries a finished prefix, so this is a copy rather than an
-    installer run: a few minutes, no downloads. Two kinds, said plainly,
+    installer run. The newest AppImage is downloaded by default (Joshua,
+    2026-12-11: "the point of the manager is to make all things easy"); one
+    already on disk is the other choice. Two kinds of install, said plainly,
     because they behave differently later."""
 
     FIT_MIN_WIDTH = 640
@@ -4057,17 +4059,38 @@ class InstallAppImageDialog(SizedDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
+        source = appimagefetch.DEFAULT
+        self.download = QRadioButton("Download the newest")
+        self.download.setToolTip(f"The newest Affinity on Linux AppImage, from {source.page}")
+        self.download_note = QLabel(
+            f"From <a href='{source.page}'>Affinity on Linux's releases</a>, about 1.7 GB, "
+            f"into {html.escape(str(appimagefetch.default_folder(None)))}; checked against "
+            "its published checksum before it is used.")
+        self.download_note.setOpenExternalLinks(True)
+        self.download_note.setWordWrap(True)
+        self.download_note.setObjectName("cardCaption")
+        self.have = QRadioButton("One I already have:")
+        self.download.setChecked(True)
         self.image = QLineEdit()
         found = appimagerun.candidates()
         if found:
             self.image.setText(str(found[0]))
+        self.image.textEdited.connect(lambda _t: self.have.setChecked(True))
+        self.image.textChanged.connect(self._update)
         browse = QPushButton("Browse…")
         browse.setToolTip("Choose the Affinity AppImage to install from.")
         browse.clicked.connect(self._browse_image)
+        image_box = QVBoxLayout()
+        image_box.addWidget(self.download)
+        image_box.addWidget(self.download_note)
         image_row = QHBoxLayout()
+        image_row.addWidget(self.have)
         image_row.addWidget(self.image, 1)
         image_row.addWidget(browse)
-        form.addRow("AppImage", image_row)
+        image_box.addLayout(image_row)
+        form.addRow("AppImage", image_box)
+        for w in (self.download, self.have):
+            w.toggled.connect(self._update)
 
         self.name = QLineEdit(reg.suggest_name())
         self.name.textChanged.connect(self._update)
@@ -4130,6 +4153,7 @@ class InstallAppImageDialog(SizedDialog):
         if chosen:
             uistate.remember_dir("appimage", chosen)
             self.image.setText(chosen)
+            self.have.setChecked(True)
             self._update()
 
     def _browse_folder(self):
@@ -4156,16 +4180,17 @@ class InstallAppImageDialog(SizedDialog):
         target = self.target()
         if not problem and target.exists():
             problem = f"{target} already exists."
-        if not problem and not Path(self.image.text()).expanduser().is_file():
-            problem = "Choose the AppImage to install from."
+        if not problem and self.have.isChecked() and not Path(self.image.text()).expanduser().is_file():
+            problem = "Choose the AppImage to install from, or download the newest."
         self.target_label.setText(
             f"<span style='color:#E5484D'>{html.escape(problem)}</span>" if problem
             else f"The prefix will be {html.escape(str(target))}")
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(not problem)
 
     def chosen(self):
-        return (Path(self.image.text()).expanduser(), self.name.text().strip(),
-                self.target(), self.unpacked.isChecked())
+        """(image, or None to download the newest; name; target; self-contained)."""
+        image = Path(self.image.text()).expanduser() if self.have.isChecked() else None
+        return image, self.name.text().strip(), self.target(), self.unpacked.isChecked()
 
 
 class ManagerWindow(QMainWindow):
@@ -6046,12 +6071,29 @@ class ManagerWindow(QMainWindow):
         image, name, target, unpacked = dialog.chosen()
         args = ["--unpacked"] if unpacked else []
 
-        def work(progress):
-            result = appimagerun.manage(image, target, "install", *args,
-                                        progress=lambda pct, _t: progress(int(pct)))
-            return result
+        def work(progress, note):
+            nonlocal image
+            share = 0
+            if image is None:
+                note("Looking for the newest AppImage")
+                release = appimagefetch.newest(appimagefetch.DEFAULT)
+                folder = appimagefetch.default_folder(None)
+                note(f"Downloading {release.name}")
+                share = 40          # of the bar: the download, then the install
+
+                def got(done, total):
+                    if total:
+                        progress(int(share * done / total))
+                image = appimagefetch.download(release, folder, got)
+                note(f"Downloaded {image}")
+            note(f"Installing from {image.name}")
+            return appimagerun.manage(
+                image, target, "install", *args,
+                progress=lambda pct, _t: progress(share + int(pct) * (100 - share) // 100))
 
         def done(result, error):
+            if error:
+                prefixlog.write(name, f"Install from AppImage: {error}")
             if not error:
                 try:
                     self.reg.add(name, target)
@@ -6069,7 +6111,8 @@ class ManagerWindow(QMainWindow):
                 self._offer_copy_into_new(name)
 
         self._run_task(name, "Install from AppImage",
-                       f"Installing {name} from {image.name}", work, done)
+                       f"Installing {name} from " + (image.name if image else "the newest AppImage"),
+                       work, done, noted=True)
 
     def _offer_copy_into_new(self, name):
         """A new install from an AppImage starts with the image's empty

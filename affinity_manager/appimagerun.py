@@ -94,7 +94,8 @@ def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
         hint = ""
         if "--manage" in err or "unrecognized" in err or proc.returncode == 127:
             hint = (" This AppImage may be too old: only AppImages built after "
-                    "3.3.1 can install and upgrade from the manager.")
+                    "3.3.1 can install and upgrade from the manager. Install from "
+                    "AppImage's Download the newest gets one that can.")
         raise ImageFailed(f"{Path(image).name} exited {proc.returncode} without a "
                           f"result.{hint}" + (f"\n\n{chr(10).join(tail)}" if tail else ""))
     if isinstance(result, dict) and result.get("error"):
