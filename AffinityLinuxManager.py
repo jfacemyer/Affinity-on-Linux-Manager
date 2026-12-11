@@ -2974,6 +2974,7 @@ class StepSignal(QObject):
     log = pyqtSignal(str)  # ty: ignore[missing-argument]
     activity = pyqtSignal(str, int)  # ty: ignore[missing-argument]
     paused = pyqtSignal(bool)  # ty: ignore[missing-argument]
+    background = pyqtSignal(str)  # ty: ignore[missing-argument]
 
 
 # A cancelled install's result: not a failure, so no "not finished" box.
@@ -5013,7 +5014,18 @@ class ManagerWindow(QMainWindow):
         self.status = QLabel("")
         self.status.setObjectName("statusText")
         self.status.setWordWrap(True)
-        status_row_layout.addWidget(self.status, 1)
+        # Under it, what goes on at the same time: an install's background
+        # downloads, while the status line above says which step runs.
+        self.background_status = QLabel("")
+        self.background_status.setObjectName("statusText")
+        self.background_status.setWordWrap(True)
+        self.background_status.hide()
+        status_lines = QVBoxLayout()
+        status_lines.setContentsMargins(0, 0, 0, 0)
+        status_lines.setSpacing(2)
+        status_lines.addWidget(self.status)
+        status_lines.addWidget(self.background_status)
+        status_row_layout.addLayout(status_lines, 1)
 
         self.progress = QProgressBar()
         self.progress.setObjectName("busyBar")
@@ -5733,6 +5745,7 @@ class ManagerWindow(QMainWindow):
         steps.log.connect(lambda line: self._install_log(line))
         steps.activity.connect(lambda word, pct: self._install_activity(word, pct))
         steps.paused.connect(lambda paused: self._install_paused(paused))
+        steps.background.connect(lambda text: self._show_background(text))
 
         def log(line):
             notes.append(line)
@@ -5750,6 +5763,7 @@ class ManagerWindow(QMainWindow):
                                        note=steps.note.emit, cancelled=control.cancelled,
                                        checkpoint=control.checkpoint,
                                        activity=steps.activity.emit,
+                                       background=steps.background.emit,
                                        options={"base": registry.base_dir(), "prefetch": True,
                                                 **options})
             try:
@@ -5786,6 +5800,11 @@ class ManagerWindow(QMainWindow):
             self.state_panel.set_banner("")
             self.state_panel.install_step(None)
             self.state_panel.refresh()
+
+    def _show_background(self, text):
+        """The second status line: what downloads beside the running step."""
+        self.background_status.setText(text)
+        self.background_status.setVisible(bool(text))
 
     def _install_log(self, line):
         word = install_activity(line)
@@ -5871,6 +5890,7 @@ class ManagerWindow(QMainWindow):
         self._install_run = None
         self.state_panel.set_banner("")
         self.state_panel.end_install()
+        self._show_background("")
         prefixlog.write(name, "Install: " + ("; ".join(notes) or "nothing to do")
                         + ("; cancelled" if cancelled else f"; stopped: {error}" if error
                            else "; finished"))

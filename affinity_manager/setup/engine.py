@@ -89,6 +89,9 @@ class Context:
     # What the running step is doing, for its row: a word ("Downloading")
     # and a percentage, or -1 when there is no telling how far it has got.
     activity: Callable[[str, int], None] = lambda _word, _pct: None
+    # What downloads in the background beside the steps (prefetch), for the
+    # window's status line: one line, "" when nothing does.
+    background: Callable[[str], None] = lambda _text: None
 
 
 def download_note(ctx: Context, what: str) -> Callable[[int, int], None]:

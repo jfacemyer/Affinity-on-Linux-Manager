@@ -135,3 +135,23 @@ def test_an_install_that_names_its_own_installer_prefetches_none(cache, monkeypa
     monkeypatch.setattr(affinity_setup, "download", lambda *a, **k: pytest.fail("downloaded"))
     ctx = Context(prefix=cache, options={"affinity_installer": str(cache / "mine.exe")})
     assert affinity_setup.prefetch_installer(ctx, None) is False
+
+
+def test_the_queue_says_what_it_fetches_and_how_far_it_has_got(cache):
+    lines = []
+    q = prefetch.Queue(Context(prefix=cache, log=lambda line: None, background=lines.append),
+                       [("Wine 12.0-rc1-r5", lambda progress: [progress(n << 20, 200 << 20)
+                                                               for n in (0, 1, 2, 2, 200)]),
+                        ("Affinity's installer", lambda progress: progress(30 << 20, 0))])
+    q.start()
+    q.thread.join(5)
+    # Once a whole percent: 1 MB of 200 is still 0 %, and is not sent again.
+    assert lines == [
+        "Downloading in the background: Wine 12.0-rc1-r5 (1 more after it)",
+        "Downloading in the background: Wine 12.0-rc1-r5, 0 of 200 MB (1 more after it)",
+        "Downloading in the background: Wine 12.0-rc1-r5, 2 of 200 MB (1 more after it)",
+        "Downloading in the background: Wine 12.0-rc1-r5, 200 of 200 MB (1 more after it)",
+        "Downloading in the background: Affinity's installer",
+        "Downloading in the background: Affinity's installer, 30 MB so far",
+        "",
+    ]

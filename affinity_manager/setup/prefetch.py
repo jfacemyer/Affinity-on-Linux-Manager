@@ -14,6 +14,10 @@ are fetched by winetricks into its own cache when their steps run.
 
 A failure here is not the install's: it is noted, and the step downloads the
 piece itself as before. Cancelling the install stops the queue at once.
+
+What it is fetching, and how far it has got, goes to ctx.background: the
+window shows it under the step, so the two things going on at once are both
+in sight.
 """
 
 from __future__ import annotations
@@ -77,6 +81,9 @@ class Queue:
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, name="prefetch", daemon=True)
         self.fetched: list[str] = []
+        self._current = ""
+        self._left = 0
+        self._shown = -1
 
     def start(self) -> Queue:
         if self.work:
@@ -93,19 +100,43 @@ class Queue:
     def _progress(self, done: int, total: int) -> None:
         if self._stop.is_set() or self.ctx.cancelled():
             raise Stopped
+        # At most once a whole percent (or, with no size known, every 10 MB):
+        # each report crosses to the window's thread.
+        mark = done * 100 // total if total > 0 else (done >> 20) // 10
+        if mark != self._shown:
+            self._shown = mark
+            self.ctx.background(line(self._current, done, total, self._left))
 
     def _run(self) -> None:
-        for name, job in self.work:
-            if self._stop.is_set() or self.ctx.cancelled():
-                return
-            try:
-                job(self._progress)
-                self.fetched.append(name)
-            except (Stopped, Cancelled):
-                return
-            except Exception as exc:     # noqa: BLE001 -- the step fetches it itself
-                self.ctx.log(f"Background download of {name} did not finish ({exc}); "
-                             "its step downloads it")
+        try:
+            for n, (name, job) in enumerate(self.work):
+                if self._stop.is_set() or self.ctx.cancelled():
+                    return
+                self._current, self._left, self._shown = name, len(self.work) - n - 1, -1
+                self.ctx.background(line(name, 0, 0, self._left))
+                try:
+                    job(self._progress)
+                    self.fetched.append(name)
+                except (Stopped, Cancelled):
+                    return
+                except Exception as exc:     # noqa: BLE001 -- the step fetches it itself
+                    self.ctx.log(f"Background download of {name} did not finish ({exc}); "
+                                 "its step downloads it")
+        finally:
+            self.ctx.background("")
+
+
+def line(name: str, done: int, total: int, left: int) -> str:
+    """The status line: "Downloading in the background: Affinity's installer,
+    312 of 650 MB (2 more after it)"."""
+    text = f"Downloading in the background: {name}"
+    if total > 0:
+        text += f", {done >> 20} of {total >> 20} MB"
+    elif done > 0:
+        text += f", {done >> 20} MB so far"
+    if left:
+        text += f" ({left} more after it)"
+    return text
 
 
 def start(ctx: Context, skip: Collection[str] = ()) -> Queue:
