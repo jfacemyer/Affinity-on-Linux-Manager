@@ -28,7 +28,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import (
+    QEvent,
+    QObject,
+    QProcess,
+    QProcessEnvironment,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    pyqtSignal,
+)
 from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -76,6 +86,7 @@ from affinity_manager import (
     defaultentry,
     desktopentry,
     helpwindow,
+    hosttools,
     discover,
     keyguard,
     liveness,
@@ -92,6 +103,7 @@ from affinity_manager import (
     probe,
     release,
     renderer,
+    report as report_mod,
     selfentry,
     selfupdate,
     signin,
@@ -2198,13 +2210,41 @@ class NewPrefixDialog(SizedDialog):
         self.ok.setToolTip("Make the prefix and install everything into it.")
         self.ok.setObjectName("okButton")
 
+        # Programs the install needs from the computer itself (hosttools):
+        # said here, with the command that installs them, rather than after
+        # ten minutes of .NET, when winetricks stops without them.
+        self.tools_box = QWidget()
+        tools_layout = QVBoxLayout(self.tools_box)
+        tools_layout.setContentsMargins(0, 0, 0, 0)
+        self.tools_text = QLabel("")
+        self.tools_text.setObjectName("cautionText")
+        self.tools_text.setWordWrap(True)
+        tools_layout.addWidget(self.tools_text)
+        tools_row = QHBoxLayout()
+        self.tools_command = QLineEdit()
+        self.tools_command.setReadOnly(True)
+        self.tools_command.setToolTip("Select it and copy it into a terminal.")
+        tools_row.addWidget(self.tools_command, 1)
+        copy = QPushButton("Copy")
+        copy.setToolTip("Copy the command, to paste into a terminal.")
+        copy.clicked.connect(self._copy_tools_command)
+        tools_row.addWidget(copy)
+        again = QPushButton("Check again")
+        again.setToolTip("Look again, after installing them.")
+        again.clicked.connect(self._check_tools)
+        tools_row.addWidget(again)
+        tools_layout.addLayout(tools_row)
+        self.tools_copy = copy
+
         layout = QVBoxLayout(self)
         layout.addLayout(form)
+        layout.addWidget(self.tools_box)
         layout.addWidget(self.note)
         layout.addWidget(buttons)
 
         self.result_entry = None
-        self._name_changed(self.name.text())
+        self.tools_missing: list = []
+        self._check_tools()
 
         thread = TaskThread(lambda progress: release.current())
         thread.done.connect(self._release_known)
@@ -2309,14 +2349,39 @@ class NewPrefixDialog(SizedDialog):
         else:
             self.will_install.setText("Affinity: checking the current release…")
 
+    def _copy_tools_command(self):
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.tools_command.text())
+
+    def _check_tools(self):
+        """Show what the computer lacks for an install, and hold Install
+        until it is there."""
+        self.tools_missing = hosttools.missing()
+        if self.tools_missing:
+            run = hosttools.command(self.tools_missing, hosttools.family())
+            self.tools_text.setText(
+                f"Install {hosttools.names(self.tools_missing)} first: the install needs "
+                + ("them" if len(self.tools_missing) > 1 else "it") + " and cannot finish "
+                "without. " + ("Run this in a terminal, then press Check again:" if run else
+                               "Install with your distribution's package manager, then press "
+                               "Check again."))
+            self.tools_command.setText(run or "")
+            self.tools_command.setVisible(bool(run))
+            self.tools_copy.setVisible(bool(run))
+        self.tools_box.setVisible(bool(self.tools_missing))
+        self._name_changed(self.name.text())
+
     def _name_changed(self, text):
         try:
             registry.validate_name(text)
             valid = True
         except registry.InvalidName:
             valid = False
-        self.ok.setEnabled(valid)
-        self.ok.setToolTip("" if valid else "The name is not usable — see the "
+        tools = not getattr(self, "tools_missing", [])
+        self.ok.setEnabled(valid and tools)
+        self.ok.setToolTip("Install what is named above first." if valid and not tools else
+                           "" if valid else "The name is not usable — see the "
                            "line under Directory.")
         if valid:
             path = registry.path_for(text)
@@ -2908,14 +2973,20 @@ REPORT_PROJECTS = (
 )
 
 
-def report_url(repo: str, facts: dict) -> str:
+def report_url(repo: str, facts: dict, *, title: str = "", what: str = "",
+               attached: str = "") -> str:
     """A new issue on repo, its body started with what helps to know; the
-    user reads it and sends it himself."""
+    user reads it and sends it himself. attached names the report file he
+    is to drag in (a link cannot attach it)."""
     import urllib.parse
-    lines = ["**What happened**", "", "", "**What you expected**", "", "", "**Steps**", "", "",
-             "**System**"] + [f"- {k}: {v}" for k, v in facts.items() if v]
-    return (f"https://github.com/{repo}/issues/new?"
-            + urllib.parse.urlencode({"body": "\n".join(lines)}))
+    lines = ["**What happened**", "", what, "", "**What you expected**", "", "", "**Steps**", "",
+             "", "**System**"] + [f"- {k}: {v}" for k, v in facts.items() if v]
+    if attached:
+        lines += ["", f"**Logs**: drag `{attached}` from the file manager into this box."]
+    query = {"body": "\n".join(lines)}
+    if title:
+        query = {"title": title, **query}
+    return f"https://github.com/{repo}/issues/new?" + urllib.parse.urlencode(query)
 
 
 def system_facts() -> dict:
@@ -2927,7 +2998,47 @@ def system_facts() -> dict:
                 distro = line.split("=", 1)[1].strip().strip('"')
     desktop = " ".join(p for p in (os.environ.get("XDG_CURRENT_DESKTOP", ""),
                                    os.environ.get("XDG_SESSION_TYPE", "")) if p)
-    return {"Manager": __version__, "Distribution": distro, "Desktop": desktop}
+    # Which build: a branch run says "manager @ dac2d6a0fe5c".
+    source = os.environ.get("AFFINITY_MANAGER_SOURCE", "").strip()
+    return {"Manager": __version__ + (f" ({source})" if source else ""),
+            "Distribution": distro, "Desktop": desktop}
+
+
+class ReportDialog(SizedDialog):
+    """Report a problem, before anything is gathered: where it goes, and
+    whether the selected prefix's logs go with it."""
+    FIT_MIN_WIDTH = 560
+
+    def __init__(self, parent, project: str, prefix_name: str | None):
+        super().__init__(parent)
+        self.setWindowTitle("Report a problem")
+        self.setModal(True)
+        ui.apply(self)
+        lay = QVBoxLayout(self)
+        intro = QLabel(f"A new issue for <b>{project}</b> opens in your browser, with your "
+                       "system filled in. You describe the problem there and send it yourself.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.include = QCheckBox(f"Attach the logs of {prefix_name}" if prefix_name
+                                 else "Attach the manager's logs")
+        self.include.setChecked(True)
+        lay.addWidget(self.include)
+        how = QLabel(
+            "The logs go into one text file in your Downloads folder. Your home folder, "
+            "user name, computer name, email addresses and anything like a sign-in code "
+            "are taken out. The file manager then opens with the file selected: drag it "
+            "into the issue's text box. You can read it first.")
+        how.setObjectName("descriptionLabel")
+        how.setWordWrap(True)
+        lay.addWidget(how)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok is not None:
+            ok.setText("Open the issue page")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
 
 
 COPY_KINDS = (
@@ -3030,6 +3141,7 @@ class StepSignal(QObject):
     log = pyqtSignal(str)  # ty: ignore[missing-argument]
     activity = pyqtSignal(str, int)  # ty: ignore[missing-argument]
     paused = pyqtSignal(bool)  # ty: ignore[missing-argument]
+    background = pyqtSignal(str)  # ty: ignore[missing-argument]
 
 
 # A cancelled install's result: not a failure, so no "not finished" box.
@@ -4766,21 +4878,51 @@ class ManagerWindow(QMainWindow):
             layout.addWidget(button)
         return card
 
-    def report_problem(self, repo):
-        """A new issue on one project, with the system and the selected
-        prefix's Affinity and Wine filled in (no paths, no names)."""
+    def report_problem(self, repo, *, entry=None, title="", what=""):
+        """A new issue on one project, with the system and the prefix's
+        Affinity and Wine filled in (no paths, no names), and, if he agrees,
+        a report file of its logs to drag into it (report_mod)."""
+        project = next((label for label, r, _what in REPORT_PROJECTS if r == repo), repo)
+        entry = entry or self.selected_entry()
+        dialog = ReportDialog(self, project, entry["name"] if entry else None)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
         facts = system_facts()
-        entry = self.selected_entry()
-        if entry:
+        path = Path(entry["path"]).expanduser() if entry else None
+        if path is not None:
             with contextlib.suppress(Exception):
-                info = probe.describe(Path(entry["path"]).expanduser())
+                info = probe.describe(path)
                 facts["Affinity"] = info.get("affinity_version") or ""
                 facts["Wine"] = info.get("wine") or ""
-        url = report_url(repo, facts)
+        attached = None
+        if dialog.include.isChecked():
+            try:
+                text = report_mod.gather(facts, path, entry["name"] if entry else None, what=what)
+                attached = report_mod.write(text)
+            except OSError as exc:
+                QMessageBox.warning(self, "Report a problem",
+                                    f"The report file could not be written: {exc}\n\n"
+                                    "The issue page opens without it.")
+        url = report_url(repo, facts, title=title, what=what,
+                         attached=attached.name if attached else "")
         if not opener.open_url(url):
             QMessageBox.information(self, "Report a problem",
                                     f"Couldn't open a browser. The address is:\n"
                                     f"https://github.com/{repo}/issues/new")
+        if attached is None:
+            return
+        opener.show_file(attached)
+        box = message_box(self, QMessageBox.Icon.Information, "Report a problem",
+                          f"The issue page is open in your browser, and the report is "
+                          f"selected in the file manager:\n\n{attached}\n\n"
+                          "Drag it into the issue's text box, where it says \"Paste, drop, "
+                          "or click to add files\", then describe what happened and press "
+                          "Create.")
+        read = box.addButton("Read the report", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is read:
+            opener.open_url(QUrl.fromLocalFile(str(attached)))
 
     def open_sponsor_page(self):
         """The Sponsor window: the work, then the way to GitHub Sponsors."""
@@ -5069,7 +5211,18 @@ class ManagerWindow(QMainWindow):
         self.status = QLabel("")
         self.status.setObjectName("statusText")
         self.status.setWordWrap(True)
-        status_row_layout.addWidget(self.status, 1)
+        # Under it, what goes on at the same time: an install's background
+        # downloads, while the status line above says which step runs.
+        self.background_status = QLabel("")
+        self.background_status.setObjectName("statusText")
+        self.background_status.setWordWrap(True)
+        self.background_status.hide()
+        status_lines = QVBoxLayout()
+        status_lines.setContentsMargins(0, 0, 0, 0)
+        status_lines.setSpacing(2)
+        status_lines.addWidget(self.status)
+        status_lines.addWidget(self.background_status)
+        status_row_layout.addLayout(status_lines, 1)
 
         self.progress = QProgressBar()
         self.progress.setObjectName("busyBar")
@@ -5794,6 +5947,7 @@ class ManagerWindow(QMainWindow):
         steps.log.connect(lambda line: self._install_log(line))
         steps.activity.connect(lambda word, pct: self._install_activity(word, pct))
         steps.paused.connect(lambda paused: self._install_paused(paused))
+        steps.background.connect(lambda text: self._show_background(text))
 
         def log(line):
             notes.append(line)
@@ -5811,6 +5965,7 @@ class ManagerWindow(QMainWindow):
                                        note=steps.note.emit, cancelled=control.cancelled,
                                        checkpoint=control.checkpoint,
                                        activity=steps.activity.emit,
+                                       background=steps.background.emit,
                                        options={"base": registry.base_dir(), "prefetch": True,
                                                 **options})
             try:
@@ -5847,6 +6002,11 @@ class ManagerWindow(QMainWindow):
             self.state_panel.set_banner("")
             self.state_panel.install_step(None)
             self.state_panel.refresh()
+
+    def _show_background(self, text):
+        """The second status line: what downloads beside the running step."""
+        self.background_status.setText(text)
+        self.background_status.setVisible(bool(text))
 
     def _install_log(self, line):
         word = install_activity(line)
@@ -5929,9 +6089,11 @@ class ManagerWindow(QMainWindow):
         for obj in getattr(self, "_install_signals", ()):
             obj.deleteLater()
         self._install_signals = ()
+        step = (getattr(self, "_install_run", None) or {}).get("title") or ""
         self._install_run = None
         self.state_panel.set_banner("")
         self.state_panel.end_install()
+        self._show_background("")
         prefixlog.write(name, "Install: " + ("; ".join(notes) or "nothing to do")
                         + ("; cancelled" if cancelled else f"; stopped: {error}" if error
                            else "; finished"))
@@ -5950,6 +6112,8 @@ class ManagerWindow(QMainWindow):
                               "stopped; the steps already done are not done again.")
             retry = box.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
             remove = box.addButton("Remove this prefix…", QMessageBox.ButtonRole.DestructiveRole)
+            report = box.addButton("Report this…", QMessageBox.ButtonRole.ActionRole)
+            report.setToolTip("Open an issue about it, with this prefix's logs to attach")
             box.addButton(QMessageBox.StandardButton.Close)
             box.exec()
             if box.clickedButton() is retry:
@@ -5957,6 +6121,12 @@ class ManagerWindow(QMainWindow):
             elif box.clickedButton() is remove:
                 self._select_name(name)
                 self.delete_selected()
+            elif box.clickedButton() is report:
+                self.report_problem(report_mod.manager_repo(selfupdate.repo()),
+                                    entry=self.reg.by_name(name),
+                                    title=f"Install stopped{' at ' + step if step else ''}: "
+                                          f"{str(error)[:80]}",
+                                    what=f"Installing into a new prefix stopped: {error}")
             return
         with contextlib.suppress(KeyError):     # renamed or forgotten meanwhile
             self.reg.set_install_pending(name, None)

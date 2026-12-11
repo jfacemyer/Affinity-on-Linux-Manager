@@ -29,7 +29,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import probe
+from .. import hosttools, probe
 from . import store, winerun
 from .engine import Context, InstallError, download_note
 
@@ -166,6 +166,12 @@ def current_download() -> Path:
     return kept_dir() / ".current-download.exe"
 
 
+def waiting_for_its_step(dest: Path) -> bool:
+    """dest was downloaded in the background by this manager, for an install
+    whose Affinity step has not taken it yet."""
+    return bool(_prefetched.get(str(dest))) and dest.is_file()
+
+
 def prefetch_installer(ctx: Context, progress) -> bool:
     """Download Affinity's installer ahead of its step, unless the install
     names its own or a kept one is the current release. True if fetched."""
@@ -207,9 +213,7 @@ MSI_QUESTION = (
 
 
 def install_from_msi(ctx: Context, installer: Path) -> None:
-    if not shutil.which("7z"):
-        raise InstallError("Installing Affinity from its MSI package needs 7z (7-Zip). "
-                           "Install it, then try again.")
+    hosttools.require((hosttools.SEVEN_ZIP,), InstallError)
     for stale in ctx.prefix.glob(".affinity-msi-*"):
         shutil.rmtree(stale, ignore_errors=True)
     # In the prefix: /tmp may be RAM, and the MSI is about 640 MB.
@@ -228,7 +232,8 @@ def install_from_msi(ctx: Context, installer: Path) -> None:
         # shortcut is the manager's to make, not the MSI's.
         winerun.wine_program(ctx, "msiexec", "/i", windows_path(msis[0]),
                              "REBOOT=ReallySuppress", "INSTALL_DESKTOP_SHORTCUT_PROPERTY=#0",
-                             "/l*v", windows_path(log), allow_failure=True, timeout=SETUP_TIMEOUT)
+                             "/l*v", windows_path(log), allow_failure=True, timeout=SETUP_TIMEOUT,
+                             watch=False)
     if not probe.has_affinity(ctx.prefix):
         raise InstallError(f"msiexec did not install Affinity; see affinity-msi.log in the "
                            f"prefix folder, and {KNOWN_ISSUES_URL}")
@@ -240,7 +245,8 @@ def install(ctx: Context) -> None:
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
+                             watch=False)
     finally:
         ctx.note("")
     if not probe.has_affinity(ctx.prefix):
@@ -275,7 +281,8 @@ def update(ctx: Context) -> tuple[str | None, str | None]:
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
+                             watch=False)
     finally:
         ctx.note("")
     new = probe.affinity_version(ctx.prefix)

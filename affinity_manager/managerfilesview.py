@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QDialog,
@@ -25,7 +25,11 @@ from .managerfiles import Entry
 # Ticked by "Tick the spare ones": things nothing will miss.
 SPARE = {"Already unpacked in the store", "A download that never finished",
          "An unpack that never finished", "An Affinity download that never finished",
-         "Not in the catalog any more"}
+         "Not in the catalog any more",
+         "Downloaded by an install that did not get to its Affinity step; a new install "
+         "downloads the current release again"}
+
+ITEM, SIZE, WHEN, WHAT = range(4)
 
 
 class ManagerFilesDialog(QDialog):
@@ -49,16 +53,17 @@ class ManagerFilesDialog(QDialog):
         lay.addWidget(intro)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(3)
-        self.tree.setHeaderLabels(["Item", "Size", "What it is"])
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["Item", "Size", "When", "What it is"])
         self.tree.setRootIsDecorated(False)
         self.tree.setIndentation(0)
         self.tree.setUniformRowHeights(True)
         header = self.tree.header()
         assert header is not None
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(ITEM, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(SIZE, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(WHEN, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(WHAT, QHeaderView.ResizeMode.Stretch)
         header.setStretchLastSection(True)
         self.tree.itemChanged.connect(lambda *_: self._retotal())
         self.tree.currentItemChanged.connect(lambda *_: self._current_changed())
@@ -88,11 +93,19 @@ class ManagerFilesDialog(QDialog):
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
 
-        self.resize(1000, 640)
+        # A download going on is followed while the window is open: its size
+        # and how far it has got, every second, and the list read again
+        # when it finishes (its file is renamed or unpacked then).
+        self.live = QTimer(self)
+        self.live.setInterval(1000)
+        self.live.timeout.connect(self._follow)
+
+        self.resize(1100, 640)
         self.reload()
 
     # ── filling ──
     def reload(self) -> None:
+        ticked = {e.path for e in self.ticked()} if self.entries else set()
         self.entries = self._load()
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -103,7 +116,7 @@ class ManagerFilesDialog(QDialog):
             rows = [e for e in self.entries if e.group == group]
             if not rows:
                 continue
-            heading = QTreeWidgetItem([group, probe.human_size(sum(e.size for e in rows)), ""])
+            heading = QTreeWidgetItem([group, probe.human_size(sum(e.size for e in rows)), "", ""])
             heading.setFont(0, bold)
             heading.setFont(1, bold)
             if colors.get("blue_text"):
@@ -112,21 +125,41 @@ class ManagerFilesDialog(QDialog):
             heading.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.tree.addTopLevelItem(heading)
             for e in rows:
-                row = QTreeWidgetItem([e.title, probe.human_size(e.size), e.status])
+                row = QTreeWidgetItem([e.title, probe.human_size(e.size), e.when, e.status])
                 row.setData(0, Qt.ItemDataRole.UserRole, e)
                 row.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 tip = str(e.path) + ("" if e.removable else f"\n\nKept: {e.kept_because}.")
-                for col in range(3):
+                for col in range(4):
                     row.setToolTip(col, tip)
                 if e.removable:
-                    row.setCheckState(0, Qt.CheckState.Unchecked)
+                    row.setCheckState(0, Qt.CheckState.Checked if e.path in ticked
+                                      else Qt.CheckState.Unchecked)
                 else:
                     row.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                    row.setForeground(2, QColor("#808080"))
+                    row.setForeground(WHAT, QColor("#808080"))
                 self.tree.addTopLevelItem(row)
         self.tree.blockSignals(False)
         self._retotal()
         self._current_changed()
+        if any(e.live for e in self.entries):
+            self.live.start()
+        else:
+            self.live.stop()
+
+    def _follow(self) -> None:
+        """Each download going on: its size now; the whole list again once
+        one has finished."""
+        for row in self._rows():
+            e = row.data(0, Qt.ItemDataRole.UserRole)
+            if not e.live:
+                continue
+            try:
+                size = e.path.stat().st_size
+            except OSError:
+                self.reload()
+                return
+            row.setText(SIZE, probe.human_size(size))
+            row.setText(WHEN, managerfiles.progress_text(e, size))
 
     def _rows(self) -> list[QTreeWidgetItem]:
         items = (self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount()))

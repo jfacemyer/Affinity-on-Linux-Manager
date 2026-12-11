@@ -80,3 +80,51 @@ def test_caches_are_removed_only_from_their_own_folders(more, tmp_path):
         [maintenance.Item(elsewhere, "old-cache", 1, ""),
          maintenance.Item(elsewhere, "winetricks-cache", 1, "")], prefixes, _catalog(), base)
     assert len(problems) == 2 and elsewhere.exists()
+
+
+def test_every_row_says_when(more):
+    base, prefixes = more
+    entries = managerfiles.inventory(prefixes, _catalog(), base)
+    for e in entries:
+        if e.title == "Manager copies":
+            continue
+        assert e.when, e.title
+    live = next(e for e in entries if e.title == "live.tar.xz")
+    assert live.live and live.when.startswith("Downloading now: 0 MB")
+    assert next(e for e in entries if e.title == "dead.tar.xz").when.startswith("Stopped ")
+
+
+def test_dates_read_the_way_people_say_them():
+    import time
+    now = time.mktime((2026, 12, 11, 11, 40, 0, 0, 0, -1))
+    at = lambda *t: time.mktime((*t, 0, 0, -1))
+    assert managerfiles.stamp(at(2026, 12, 11, 11, 26, 0), now) == "today 11:26"
+    assert managerfiles.stamp(at(2026, 12, 10, 18, 2, 0), now) == "yesterday 18:02"
+    assert managerfiles.stamp(at(2026, 12, 7, 14, 30, 0), now) == "Dec 7, 14:30"
+    assert managerfiles.stamp(at(2025, 11, 2, 9, 0, 0), now) == "Nov 2, 2025"
+
+
+def test_the_affinity_installer_downloading_or_waiting_for_its_step_is_not_a_leftover(more, monkeypatch):
+    # 2026-12-11: during an install, the background download of Affinity's
+    # installer read "An Affinity download that never finished", and Tick the
+    # spare ones offered it for removal.
+    from affinity_manager.setup import affinity_setup
+    base, prefixes = more
+    current = affinity_setup.current_download()
+    current.parent.mkdir(parents=True, exist_ok=True)
+    part = current.with_name(current.name + ".part")
+    with open(part, "wb") as writing:
+        writing.write(b"x" * (3 << 20))
+        writing.flush()
+        got = [e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.path == part]
+        assert len(got) == 1 and got[0].live and not got[0].removable
+        assert got[0].when == "Downloading now: 3 MB so far"
+    got = [e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.path == part]
+    assert got[0].removable and got[0].status == "An Affinity download that never finished"
+    part.replace(current)
+    monkeypatch.setitem(affinity_setup._prefetched, str(current), True)
+    got = [e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.path == current]
+    assert not got[0].removable and "the running install uses it" == got[0].kept_because
+    monkeypatch.delitem(affinity_setup._prefetched, str(current))
+    got = [e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.path == current]
+    assert got[0].removable and got[0].status.startswith("Downloaded by an install that did not")

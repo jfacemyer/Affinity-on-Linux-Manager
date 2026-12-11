@@ -28,9 +28,12 @@ def flow(window, monkeypatch):
         installing=lambda: False,
         set_resumable=lambda on: calls.append(("resumable", on)))
     w._restatus = lambda name: None
+    w.background_status = types.SimpleNamespace(
+        setText=lambda t: calls.append(("background", t)), setVisible=lambda on: None)
     for name in ("install_prefix", "_install_step", "_installed", "_run_task", "_install_log",
                  "_install_activity", "_install_pause", "_install_paused", "_install_cancel",
-                 "_appimage_owns", "_default_after_install"):
+                 "_appimage_owns", "_default_after_install",
+                 "_show_background"):
         setattr(w, name, types.MethodType(getattr(app.ManagerWindow, name), w))
     w._refuse = lambda exc: calls.append(("refused", str(exc)))
     w._default_if_none = lambda n: calls.append(("default", n))
@@ -258,3 +261,18 @@ def test_the_new_prefix_becomes_the_default_unless_unchecked(flow, monkeypatch, 
     flow.wait()
     made = [c for c in flow.calls if c[0] in ("made default", "sign-in", "default")]
     assert made == [expected]
+
+
+def test_background_downloads_show_under_the_step_and_go_when_it_ends(flow, monkeypatch):
+    def install_new(ctx, skip, on_step):
+        ctx.background("Downloading in the background: Affinity's installer, 12 of 650 MB")
+        on_step(comp("wine", "Wine"), "start")
+        on_step(comp("wine", "Wine"), "done")
+        return []
+    monkeypatch.setattr(flow.app.setup_checks, "install_new", install_new)
+    flow.answers.append("Close")
+    flow.w.install_prefix("Managed", {}, set())
+    flow.wait()
+    shown = [c[1] for c in flow.calls if c[0] == "background"]
+    assert shown[0] == "Downloading in the background: Affinity's installer, 12 of 650 MB"
+    assert shown[-1] == ""
