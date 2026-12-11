@@ -78,4 +78,22 @@ def test_the_panel_row_reports_what_the_launch_does(tmp_path, monkeypatch):
         env = launch_env(prefix, "Affinity-on-Linux-Wine", session_type="x11")
         launched_off = "opencl=d" in env.get("WINEDLLOVERRIDES", "")
         assert launched_off == (opencl == "off")
-        assert row.detail.startswith("off") == launched_off, (opencl, row.detail)
+        assert (row.advice == "OFF") == launched_off, (opencl, row.detail)
+
+
+def test_no_opencl_driver_says_off(tmp_path, monkeypatch):
+    from affinity_manager.setup import catalog, checks
+    from affinity_manager.setup.engine import Context, State
+    cat = _catalog("works")
+    monkeypatch.setattr(catalog, "load", lambda *a: cat)
+    build = tmp_path / "Store" / "wine" / "11.23-r1"
+    (build / "bin").mkdir(parents=True)
+    (build / "bin" / "wine").write_text("")
+    prefix = tmp_path / "p"
+    prefix.mkdir()
+    (prefix / "Affinity-on-Linux-Wine").symlink_to(build)
+    monkeypatch.setattr(checks, "_gpus", lambda ctx: [])
+    row = next(c for c in checks.components() if c.key == "opencl").status(
+        Context(prefix=prefix, options={"opencl_vendors": tmp_path / "none"}))
+    assert row.state is State.OK and row.advice == "OFF"
+    assert row.detail.startswith("no OpenCL driver")

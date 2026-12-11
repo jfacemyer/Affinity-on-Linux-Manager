@@ -203,3 +203,18 @@ def test_the_appimage_rows_come_first(tmp_path):
     panel, _rows = owned_panel(tmp_path)
     first = panel.tree.topLevelItem(0)
     assert first is not None and first.text(0) == statepanel.APPIMAGE
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_opencl_that_is_off_says_off(tmp_path, owned):
+    # Not a green OK beside "off: ...": Joshua, 2026-12-11.
+    from affinity_manager.setup import checks
+    from affinity_manager.setup.engine import State, Status
+    comps = {c.key: c for c in checks.components()}
+    panel = statepanel.StatePanel()
+    panel._prefix = tmp_path
+    panel._checked(str(tmp_path), [
+        (comps["opencl"], Status(State.OK, "no OpenCL driver is installed on this system",
+                                 advice=checks.OPENCL_OFF))], facts() if owned else None)
+    rows = [panel.tree.topLevelItem(i) for i in range(panel.tree.topLevelItemCount())]
+    assert next(r for r in rows if r.text(1) == "OpenCL").text(0) == "▲ OFF"
