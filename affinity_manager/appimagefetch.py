@@ -42,7 +42,10 @@ class Source:
         return f"https://github.com/{self.owner}/{self.repo}/releases"
 
 
-DEFAULT = Source("ryzendew", "Linux-Affinity-Installer", "latest", "Affinity-*-x86_64.AppImage")
+# Our own AppImages (Joshua, 2026-12-11): what Install from AppImage
+# downloads, and where an image without update information looks.
+DEFAULT = Source("jfacemyer", "Affinity-on-Linux-AppImage", "latest",
+                 "Affinity-on-Linux-*-x86_64.AppImage")
 
 
 @dataclass(frozen=True)
