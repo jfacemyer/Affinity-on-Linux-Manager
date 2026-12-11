@@ -26,8 +26,8 @@ from .managerfiles import Entry
 SPARE = {"Already unpacked in the store", "A download that never finished",
          "An unpack that never finished", "An Affinity download that never finished",
          "Not in the catalog any more",
-         "Downloaded by an install that did not get to its Affinity step; a new install "
-         "downloads the current release again"}
+         ("Downloaded by an install that did not get to its Affinity step; a new install "
+          "downloads the current release again")}
 
 ITEM, SIZE, WHEN, WHAT = range(4)
 
@@ -105,7 +105,9 @@ class ManagerFilesDialog(QDialog):
 
     # ── filling ──
     def reload(self) -> None:
-        ticked = {e.path for e in self.ticked()} if self.entries else set()
+        # A tick holds only while the row says the same: one whose status
+        # changed (an install took the file meanwhile) comes back unticked.
+        ticked = {(e.path, e.status) for e in self.ticked()} if self.entries else set()
         self.entries = self._load()
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -132,7 +134,7 @@ class ManagerFilesDialog(QDialog):
                 for col in range(4):
                     row.setToolTip(col, tip)
                 if e.removable:
-                    row.setCheckState(0, Qt.CheckState.Checked if e.path in ticked
+                    row.setCheckState(0, Qt.CheckState.Checked if (e.path, e.status) in ticked
                                       else Qt.CheckState.Unchecked)
                 else:
                     row.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)

@@ -27,6 +27,11 @@ it. Otherwise it downloads PyQt6's official wheels from PyPI into the manager's
 own folder, with no password needed, and checks each one against the checksum
 pinned in the launcher.
 
+An install also needs `cabextract`, `7z` (7-Zip) and one of `curl`, `wget`
+or `aria2c`, plus `zstd` on a Python older than 3.14. Most systems have them.
+When one is missing, New prefix says which, with the command for your
+distribution, and waits until it is there.
+
 From a clone instead:
 
 ```sh
@@ -177,6 +182,8 @@ Adopted prefixes can stay where they are; the list records their full path.
 ## Requirements
 
 - Python 3.10 or newer, and PyQt6
+- For installs: `cabextract`, `7z`, one of `curl`, `wget` or `aria2c`, and
+  `zstd` on a Python older than 3.14
 
 ## Development
 

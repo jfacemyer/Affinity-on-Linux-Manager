@@ -213,7 +213,8 @@ def scan(prefix, proc_root="/proc") -> Activity:
         if value is None or _realpath(value) != target:
             continue
         try:
-            comm = (entry / "comm").read_text().strip()
+            # The kernel cuts comm at 15 bytes, which can split a character.
+            comm = (entry / "comm").read_text(errors="replace").strip()
         except OSError:
             continue
         activity.procs.append(Proc(int(entry.name), comm,

@@ -1,6 +1,7 @@
 """Manager Files lists everything kept outside the prefixes, says why what
 must stay stays, and removes only what is ticked, each from its own folder."""
 import os
+import types
 
 import pytest
 from test_clean_shared import SHA, _catalog, world  # noqa: F401 -- the fixture
@@ -128,3 +129,43 @@ def test_the_affinity_installer_downloading_or_waiting_for_its_step_is_not_a_lef
     monkeypatch.delitem(affinity_setup._prefetched, str(current))
     got = [e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.path == current]
     assert got[0].removable and got[0].status.startswith("Downloaded by an install that did not")
+
+
+def test_an_installer_the_setup_is_running_from_is_neither_offered_nor_removed(more, monkeypatch):
+    # Code review 2026-12-11: the step took the prefetched file (dropping its
+    # mark) and the row read "did not get to its Affinity step": spare, and
+    # removable while Serif's setup ran from it.
+    from affinity_manager.setup import affinity_setup
+    base, prefixes = more
+    current = affinity_setup.current_download()
+    current.parent.mkdir(parents=True, exist_ok=True)
+    current.write_bytes(b"x" * 1024)
+    kept = affinity_setup.kept_dir() / "Affinity-x64-3.3.3.5004.exe"
+    kept.write_bytes(b"y" * 1024)
+    for path in (current, kept):
+        with affinity_setup._using(path):
+            row = next(e for e in managerfiles.inventory(prefixes, _catalog(), base)
+                       if e.path == path)
+            assert not row.removable and row.kept_because == "the running install uses it"
+            kind = "download" if path == current else "kept-installer"
+            _, problems = maintenance.clean_shared([maintenance.Item(path, kind, 1, "")],
+                                                   prefixes, _catalog(), base)
+            assert problems and path.exists()
+        row = next(e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.path == path)
+        assert row.removable
+
+
+def test_the_affinity_step_marks_its_installer_until_it_is_done(monkeypatch, tmp_path):
+    from affinity_manager.setup import affinity_setup
+    seen = []
+    installer = tmp_path / "Affinity-x64.exe"
+    installer.write_bytes(b"x")
+    monkeypatch.setattr(affinity_setup, "choose_installer", lambda ctx: (installer, False))
+    monkeypatch.setattr(affinity_setup.winerun, "wine_program",
+                        lambda *a, **k: seen.append(affinity_setup.in_use(installer)))
+    monkeypatch.setattr(affinity_setup.probe, "has_affinity", lambda prefix: True)
+    monkeypatch.setattr(affinity_setup.probe, "affinity_version", lambda prefix: "3.3.3.5004")
+    ctx = types.SimpleNamespace(prefix=tmp_path, log=lambda *a: None, note=lambda *a: None,
+                                options={})
+    affinity_setup.install(ctx)
+    assert seen == [True] and not affinity_setup.in_use(installer)

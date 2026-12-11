@@ -2307,6 +2307,9 @@ class NewPrefixDialog(SizedDialog):
                 f"Install {hosttools.names(self.tools_missing)} first: the install needs "
                 + ("them" if len(self.tools_missing) > 1 else "it") + " and cannot finish "
                 "without. " + ("Run this in a terminal, then press Check again:" if run else
+                               "This system is read-only: add them the way it adds programs "
+                               "(a toolbox or distrobox the manager runs in, for example), "
+                               "then press Check again." if hosttools.read_only() else
                                "Install with your distribution's package manager, then press "
                                "Check again."))
             self.tools_command.setText(run or "")
@@ -2945,6 +2948,9 @@ def system_facts() -> dict:
     source = os.environ.get("AFFINITY_MANAGER_SOURCE", "").strip()
     return {"Manager": __version__ + (f" ({source})" if source else ""),
             "Distribution": distro, "Desktop": desktop}
+
+
+SELECTED = object()     # report_problem: the prefix selected in the list
 
 
 class ReportDialog(SizedDialog):
@@ -4821,12 +4827,17 @@ class ManagerWindow(QMainWindow):
             layout.addWidget(button)
         return card
 
-    def report_problem(self, repo, *, entry=None, title="", what=""):
+    def report_problem(self, repo, *, entry=SELECTED, title="", what=""):
         """A new issue on one project, with the system and the prefix's
         Affinity and Wine filled in (no paths, no names), and, if he agrees,
-        a report file of its logs to drag into it (report_mod)."""
+        a report file of its logs to drag into it (report_mod). entry is the
+        selected prefix unless the caller names one; a named None means no
+        prefix, never whichever happens to be selected."""
         project = next((label for label, r, _what in REPORT_PROJECTS if r == repo), repo)
-        entry = entry or self.selected_entry()
+        entry = self.selected_entry() if entry is SELECTED else entry
+        # The issue page is public: the error text in its title and body
+        # can carry a path with the home folder and user name in it.
+        title, what = report_mod.redact(title), report_mod.redact(what)
         dialog = ReportDialog(self, project, entry["name"] if entry else None)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
@@ -6027,7 +6038,8 @@ class ManagerWindow(QMainWindow):
         for obj in getattr(self, "_install_signals", ()):
             obj.deleteLater()
         self._install_signals = ()
-        step = (getattr(self, "_install_run", None) or {}).get("title") or ""
+        run = getattr(self, "_install_run", None) or {}
+        step = run.get("title") or ""
         self._install_run = None
         self.state_panel.set_banner("")
         self.state_panel.end_install()
@@ -6060,8 +6072,10 @@ class ManagerWindow(QMainWindow):
                 self._select_name(name)
                 self.delete_selected()
             elif box.clickedButton() is report:
+                path = run.get("path")
                 self.report_problem(report_mod.manager_repo(selfupdate.repo()),
-                                    entry=self.reg.by_name(name),
+                                    entry=self.reg.by_name(name) or (
+                                        {"name": name, "path": str(path)} if path else None),
                                     title=f"Install stopped{' at ' + step if step else ''}: "
                                           f"{str(error)[:80]}",
                                     what=f"Installing into a new prefix stopped: {error}")

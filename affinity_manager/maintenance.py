@@ -1088,6 +1088,8 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
             elif item.kind == "download":
                 if parent not in (cache, kept) or not target.is_file():
                     raise store.StoreError(f"{target} is not a download")
+                if affinity_setup.in_use(target) or affinity_setup.waiting_for_its_step(target):
+                    raise store.InUse(f"{target.name}: the running install uses it")
                 target.unlink()
             elif item.kind == "winetricks-cache":
                 if parent != tricks or not target.is_dir() or target.is_symlink():
@@ -1100,6 +1102,8 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
             elif item.kind == "kept-installer":
                 if parent != kept or not re.fullmatch(r"Affinity-x64-[\d.]+\.exe", target.name):
                     raise store.StoreError(f"{target} is not a kept Affinity installer")
+                if affinity_setup.in_use(target):
+                    raise store.InUse(f"{target.name}: Affinity's setup is running from it")
                 target.unlink()
             else:
                 raise store.StoreError(f"{target}: not a shared item")
