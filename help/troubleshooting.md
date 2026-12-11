@@ -67,6 +67,38 @@ The prefix is kept. **Retry** carries on where it stopped; the steps
 already done are not done again. What happened is in the prefix's log,
 `Manager/logs/<prefix name>.log` in the base folder (normally
 `~/.AffinityLinuxManager`). To give up, choose **Remove this prefix…**.
+**Report this…** opens an issue about it with the prefix's logs to attach;
+see [Reporting a problem](#reporting-a-problem).
+
+## An install step seems stuck
+
+Some Windows setups hang now and then under Wine and never finish. The
+manager watches each step: the CPU its programs use, the files they write,
+and what Wine prints. A step can be quiet for minutes while it works (.NET
+is), so only a step that does none of those things for 5 minutes is taken
+to be stuck. Halfway there, the window says what it is waiting on. At 5
+minutes the manager stops that step's programs, writes what each was
+waiting on into the prefix's `aolm-wine.log`, and runs the step again. A
+hung setup usually goes through the second time.
+
+To wait longer before a step counts as stuck, start the manager with
+`AFFINITY_STALL_TIMEOUT` set to the seconds to allow, for example
+`AFFINITY_STALL_TIMEOUT=900`.
+
+## Reporting a problem
+
+**Report a problem** at the top of the window opens a new issue for the
+project you choose, in your browser, with your system filled in. If a
+prefix is selected, its logs can go with it: the manager gathers them into
+one text file in your Downloads folder and shows it selected in the file
+manager. Drag the file into the issue's text box, describe what happened,
+and press **Create**.
+
+The file holds the manager's log of the prefix, its last install's steps,
+and the end of Wine's output, Affinity's `Log.txt` and the loader's log.
+Your home folder, user name, computer name, email addresses and anything
+like a sign-in code are taken out before it is written, and nothing is
+sent until you send it. **Read the report** shows you the file first.
 
 ## Colored tool icons (Return Colors)
 

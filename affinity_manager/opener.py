@@ -32,3 +32,25 @@ def open_url(url: str | QUrl) -> bool:
 def open_folder(path: str | Path) -> bool:
     """Show a folder in the file manager."""
     return open_url(QUrl.fromLocalFile(str(Path(path).expanduser())))
+
+
+def show_file(path: str | Path) -> bool:
+    """Show a file selected in the file manager (the FileManager1 D-Bus
+    service, which Dolphin, Nautilus, Nemo and Thunar offer); else its folder.
+    For a file to be dragged somewhere: a report into a GitHub issue."""
+    path = Path(path).expanduser()
+    try:
+        from PyQt6.QtDBus import QDBusConnection, QDBusMessage
+        bus = QDBusConnection.sessionBus()
+        if bus.isConnected():
+            msg = QDBusMessage.createMethodCall(
+                "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1", "ShowItems")
+            msg.setArguments([[QUrl.fromLocalFile(str(path)).toString()], ""])
+            reply = bus.call(msg)
+            if reply.type() != QDBusMessage.MessageType.ErrorMessage:
+                return True
+    except ImportError:
+        pass
+    return open_folder(path.parent)
+

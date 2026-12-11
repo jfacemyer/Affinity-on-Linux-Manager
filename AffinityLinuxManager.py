@@ -28,7 +28,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import (
+    QObject,
+    QProcess,
+    QProcessEnvironment,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    pyqtSignal,
+)
 from PyQt6.QtGui import QBrush, QColor, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -89,6 +98,7 @@ from affinity_manager import (
     probe,
     release,
     renderer,
+    report as report_mod,
     selfentry,
     selfupdate,
     signin,
@@ -2852,14 +2862,20 @@ REPORT_PROJECTS = (
 )
 
 
-def report_url(repo: str, facts: dict) -> str:
+def report_url(repo: str, facts: dict, *, title: str = "", what: str = "",
+               attached: str = "") -> str:
     """A new issue on repo, its body started with what helps to know; the
-    user reads it and sends it himself."""
+    user reads it and sends it himself. attached names the report file he
+    is to drag in (a link cannot attach it)."""
     import urllib.parse
-    lines = ["**What happened**", "", "", "**What you expected**", "", "", "**Steps**", "", "",
-             "**System**"] + [f"- {k}: {v}" for k, v in facts.items() if v]
-    return (f"https://github.com/{repo}/issues/new?"
-            + urllib.parse.urlencode({"body": "\n".join(lines)}))
+    lines = ["**What happened**", "", what, "", "**What you expected**", "", "", "**Steps**", "",
+             "", "**System**"] + [f"- {k}: {v}" for k, v in facts.items() if v]
+    if attached:
+        lines += ["", f"**Logs**: drag `{attached}` from the file manager into this box."]
+    query = {"body": "\n".join(lines)}
+    if title:
+        query = {"title": title, **query}
+    return f"https://github.com/{repo}/issues/new?" + urllib.parse.urlencode(query)
 
 
 def system_facts() -> dict:
@@ -2871,7 +2887,47 @@ def system_facts() -> dict:
                 distro = line.split("=", 1)[1].strip().strip('"')
     desktop = " ".join(p for p in (os.environ.get("XDG_CURRENT_DESKTOP", ""),
                                    os.environ.get("XDG_SESSION_TYPE", "")) if p)
-    return {"Manager": __version__, "Distribution": distro, "Desktop": desktop}
+    # Which build: a branch run says "manager @ dac2d6a0fe5c".
+    source = os.environ.get("AFFINITY_MANAGER_SOURCE", "").strip()
+    return {"Manager": __version__ + (f" ({source})" if source else ""),
+            "Distribution": distro, "Desktop": desktop}
+
+
+class ReportDialog(SizedDialog):
+    """Report a problem, before anything is gathered: where it goes, and
+    whether the selected prefix's logs go with it."""
+    FIT_MIN_WIDTH = 560
+
+    def __init__(self, parent, project: str, prefix_name: str | None):
+        super().__init__(parent)
+        self.setWindowTitle("Report a problem")
+        self.setModal(True)
+        ui.apply(self)
+        lay = QVBoxLayout(self)
+        intro = QLabel(f"A new issue for <b>{project}</b> opens in your browser, with your "
+                       "system filled in. You describe the problem there and send it yourself.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.include = QCheckBox(f"Attach the logs of {prefix_name}" if prefix_name
+                                 else "Attach the manager's logs")
+        self.include.setChecked(True)
+        lay.addWidget(self.include)
+        how = QLabel(
+            "The logs go into one text file in your Downloads folder. Your home folder, "
+            "user name, computer name, email addresses and anything like a sign-in code "
+            "are taken out. The file manager then opens with the file selected: drag it "
+            "into the issue's text box. You can read it first.")
+        how.setObjectName("descriptionLabel")
+        how.setWordWrap(True)
+        lay.addWidget(how)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                                   | QDialogButtonBox.StandardButton.Cancel)
+        ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        if ok is not None:
+            ok.setText("Open the issue page")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
 
 
 COPY_KINDS = (
@@ -4711,21 +4767,51 @@ class ManagerWindow(QMainWindow):
             layout.addWidget(button)
         return card
 
-    def report_problem(self, repo):
-        """A new issue on one project, with the system and the selected
-        prefix's Affinity and Wine filled in (no paths, no names)."""
+    def report_problem(self, repo, *, entry=None, title="", what=""):
+        """A new issue on one project, with the system and the prefix's
+        Affinity and Wine filled in (no paths, no names), and, if he agrees,
+        a report file of its logs to drag into it (report_mod)."""
+        project = next((label for label, r, _what in REPORT_PROJECTS if r == repo), repo)
+        entry = entry or self.selected_entry()
+        dialog = ReportDialog(self, project, entry["name"] if entry else None)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
         facts = system_facts()
-        entry = self.selected_entry()
-        if entry:
+        path = Path(entry["path"]).expanduser() if entry else None
+        if path is not None:
             with contextlib.suppress(Exception):
-                info = probe.describe(Path(entry["path"]).expanduser())
+                info = probe.describe(path)
                 facts["Affinity"] = info.get("affinity_version") or ""
                 facts["Wine"] = info.get("wine") or ""
-        url = report_url(repo, facts)
+        attached = None
+        if dialog.include.isChecked():
+            try:
+                text = report_mod.gather(facts, path, entry["name"] if entry else None, what=what)
+                attached = report_mod.write(text)
+            except OSError as exc:
+                QMessageBox.warning(self, "Report a problem",
+                                    f"The report file could not be written: {exc}\n\n"
+                                    "The issue page opens without it.")
+        url = report_url(repo, facts, title=title, what=what,
+                         attached=attached.name if attached else "")
         if not opener.open_url(url):
             QMessageBox.information(self, "Report a problem",
                                     f"Couldn't open a browser. The address is:\n"
                                     f"https://github.com/{repo}/issues/new")
+        if attached is None:
+            return
+        opener.show_file(attached)
+        box = message_box(self, QMessageBox.Icon.Information, "Report a problem",
+                          f"The issue page is open in your browser, and the report is "
+                          f"selected in the file manager:\n\n{attached}\n\n"
+                          "Drag it into the issue's text box, where it says \"Paste, drop, "
+                          "or click to add files\", then describe what happened and press "
+                          "Create.")
+        read = box.addButton("Read the report", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is read:
+            opener.open_url(QUrl.fromLocalFile(str(attached)))
 
     def open_sponsor_page(self):
         """The Sponsor window: the work, then the way to GitHub Sponsors."""
@@ -5887,6 +5973,7 @@ class ManagerWindow(QMainWindow):
         for obj in getattr(self, "_install_signals", ()):
             obj.deleteLater()
         self._install_signals = ()
+        step = (getattr(self, "_install_run", None) or {}).get("title") or ""
         self._install_run = None
         self.state_panel.set_banner("")
         self.state_panel.end_install()
@@ -5909,6 +5996,8 @@ class ManagerWindow(QMainWindow):
                               "stopped; the steps already done are not done again.")
             retry = box.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
             remove = box.addButton("Remove this prefix…", QMessageBox.ButtonRole.DestructiveRole)
+            report = box.addButton("Report this…", QMessageBox.ButtonRole.ActionRole)
+            report.setToolTip("Open an issue about it, with this prefix's logs to attach")
             box.addButton(QMessageBox.StandardButton.Close)
             box.exec()
             if box.clickedButton() is retry:
@@ -5916,6 +6005,12 @@ class ManagerWindow(QMainWindow):
             elif box.clickedButton() is remove:
                 self._select_name(name)
                 self.delete_selected()
+            elif box.clickedButton() is report:
+                self.report_problem(report_mod.manager_repo(selfupdate.repo()),
+                                    entry=self.reg.by_name(name),
+                                    title=f"Install stopped{' at ' + step if step else ''}: "
+                                          f"{str(error)[:80]}",
+                                    what=f"Installing into a new prefix stopped: {error}")
             return
         with contextlib.suppress(KeyError):     # renamed or forgotten meanwhile
             self.reg.set_install_pending(name, None)
