@@ -166,6 +166,12 @@ def current_download() -> Path:
     return kept_dir() / ".current-download.exe"
 
 
+def waiting_for_its_step(dest: Path) -> bool:
+    """dest was downloaded in the background by this manager, for an install
+    whose Affinity step has not taken it yet."""
+    return bool(_prefetched.get(str(dest))) and dest.is_file()
+
+
 def prefetch_installer(ctx: Context, progress) -> bool:
     """Download Affinity's installer ahead of its step, unless the install
     names its own or a kept one is the current release. True if fetched."""
