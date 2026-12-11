@@ -163,6 +163,16 @@ def test_a_run_that_keeps_working_or_finishes_is_left_alone(wine, monkeypatch):
     assert wine.ended == [] and not wine.notes
 
 
+def test_a_run_that_only_prints_is_working(wine, monkeypatch):
+    # No CPU to speak of and no files in the watched folders, but output
+    # going to aolm-wine.log: the help promises that counts.
+    monkeypatch.setattr(stallwatch, "limit", lambda: 0.4)
+    # One process, so no child coming and going reads as activity.
+    script = "import time\nfor i in range(15):\n    print(i, flush=True)\n    time.sleep(0.1)"
+    assert winerun.run(wine.ctx, [sys.executable, "-c", script]) is True
+    assert wine.ended == [] and not wine.notes
+
+
 def test_a_run_that_waits_for_the_user_is_not_watched(wine, monkeypatch):
     monkeypatch.setattr(stallwatch, "limit", lambda: 0.1)
     monkeypatch.setattr(stallwatch, "sample", lambda *a, **k: pytest.fail("watched"))
