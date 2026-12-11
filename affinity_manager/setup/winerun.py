@@ -23,6 +23,7 @@ What is carried over from the old installer, each one learned the hard way:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -134,6 +135,20 @@ def _watched(ctx: Context, argv: list[str], environ: dict[str, str], log, timeou
     except OSError as exc:
         log.write(f"(could not start: {exc})\n")
         return False
+    try:
+        return _watch(ctx, proc, log, timeout, extra, count_compiler, what)
+    except BaseException:
+        # The run has a session of its own, so nothing else would ever stop
+        # it: whatever went wrong here (a /proc read, the window's callbacks,
+        # Ctrl+C), it must not go on changing the prefix behind the retry.
+        with contextlib.suppress(OSError, ValueError):
+            stallwatch.end_step(ctx.prefix)
+        _reap(proc)
+        raise
+
+
+def _watch(ctx: Context, proc: subprocess.Popen, log, timeout: int,
+           extra: tuple[Path, ...], count_compiler: bool, what: str) -> bool:
     watch = stallwatch.Watch()
     started = time.monotonic()
     while True:
@@ -149,7 +164,7 @@ def _watched(ctx: Context, argv: list[str], environ: dict[str, str], log, timeou
             return False
         try:
             sample = stallwatch.sample(ctx.prefix, extra, count_compiler=count_compiler)
-        except OSError:
+        except (OSError, ValueError):
             continue
         verdict = watch.update(sample)
         name = ", ".join(sample.programs) or what

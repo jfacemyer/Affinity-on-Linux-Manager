@@ -251,6 +251,11 @@ def inventory(prefixes: Iterable[Path], catalog: Catalog | None, base: Path | No
 
     # ── Affinity installers ──
     for version, f in affinity_setup.kept():
+        if affinity_setup.in_use(f):
+            out.append(Entry(INSTALLERS, f"Affinity {version}", f, maintenance._du(f),
+                             "Affinity's setup is running from it", None,
+                             "the running install uses it", _when("Downloaded", f)))
+            continue
         out.append(Entry(INSTALLERS, f"Affinity {version}", f, maintenance._du(f),
                          "Kept to install this version again, or go back to it, without "
                          "downloading it", "kept-installer", when=_when("Downloaded", f)))
@@ -271,7 +276,12 @@ def inventory(prefixes: Iterable[Path], catalog: Catalog | None, base: Path | No
                              "An Affinity download that never finished", "download",
                              when=_when("Stopped", part)))
     if current.is_file():
-        if affinity_setup.waiting_for_its_step(current):
+        if affinity_setup.in_use(current):
+            out.append(Entry(INSTALLERS, "Affinity, the current release", current,
+                             maintenance._du(current),
+                             "Affinity's setup is running from it", None,
+                             "the running install uses it", _when("Downloaded", current)))
+        elif affinity_setup.waiting_for_its_step(current):
             out.append(Entry(INSTALLERS, "Affinity, the current release", current,
                              maintenance._du(current),
                              "Downloaded in the background for the install that is running; "

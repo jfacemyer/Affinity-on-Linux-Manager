@@ -40,13 +40,19 @@ def show_file(path: str | Path) -> bool:
     For a file to be dragged somewhere: a report into a GitHub issue."""
     path = Path(path).expanduser()
     try:
-        from PyQt6.QtDBus import QDBusConnection, QDBusMessage
+        from PyQt6.QtCore import QMetaType
+        from PyQt6.QtDBus import QDBusArgument, QDBusConnection, QDBusMessage
         bus = QDBusConnection.sessionBus()
         if bus.isConnected():
             msg = QDBusMessage.createMethodCall(
                 "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
                 "org.freedesktop.FileManager1", "ShowItems")
-            msg.setArguments([[QUrl.fromLocalFile(str(path)).toString()], ""])
+            # ShowItems takes (as s). A plain Python list goes out as av,
+            # which every file manager refuses with InvalidArgs (seen on a
+            # private bus with dbus-monitor, 2026-12-11), so type it.
+            uris = QDBusArgument([QUrl.fromLocalFile(str(path)).toString()],
+                                 QMetaType.Type.QStringList.value)
+            msg.setArguments([uris, ""])
             reply = bus.call(msg)
             if reply.type() != QDBusMessage.MessageType.ErrorMessage:
                 return True

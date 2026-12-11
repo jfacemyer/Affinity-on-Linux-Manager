@@ -6,6 +6,7 @@ compiler (mscorsvw.exe) kept a core busy beside it. Stopped and run again,
 it was done in seconds.
 """
 import os
+import pathlib
 import subprocess
 import sys
 import time
@@ -171,6 +172,25 @@ def test_a_run_that_only_prints_is_working(wine, monkeypatch):
     script = "import time\nfor i in range(15):\n    print(i, flush=True)\n    time.sleep(0.1)"
     assert winerun.run(wine.ctx, [sys.executable, "-c", script]) is True
     assert wine.ended == [] and not wine.notes
+
+
+def test_an_error_in_the_watch_still_stops_the_run(wine, monkeypatch):
+    # Code review 2026-12-11: the run has a session of its own, so anything
+    # escaping the loop (here a /proc read that is not an OSError) left it
+    # running, changing the prefix behind the retry.
+    def broken(*a, **k):
+        raise RuntimeError("the window went away")
+    monkeypatch.setattr(stallwatch, "sample", broken)
+    started = time.monotonic()
+    with pytest.raises(RuntimeError):
+        winerun.run(wine.ctx, ["sleep", "30"])
+    assert time.monotonic() - started < 10 and wine.ended == [wine.ctx.prefix]
+
+
+def test_a_name_cut_inside_a_character_does_not_break_the_scan(proc):
+    pid = proc.spawn("vc_redist.x86.e", r"Y:\vcrun2022\vc_redist.x86.exe", 0.24)
+    (pathlib.Path(proc.root) / str(pid) / "comm").write_bytes("Установка Affi".encode()[:15] + b"\n")
+    assert stallwatch.sample(proc.prefix, proc_root=proc.root).programs == ("vc_redist.x86.exe",)
 
 
 def test_a_run_that_waits_for_the_user_is_not_watched(wine, monkeypatch):

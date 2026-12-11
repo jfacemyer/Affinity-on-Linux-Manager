@@ -88,7 +88,7 @@ class Sample:
 
 def _cpu(pid: int, proc_root: str, hz: int) -> float:
     try:
-        fields = Path(proc_root, str(pid), "stat").read_text().rsplit(")", 1)[1].split()
+        fields = Path(proc_root, str(pid), "stat").read_text(errors="replace").rsplit(")", 1)[1].split()
         return (int(fields[11]) + int(fields[12])) / hz
     except (OSError, IndexError, ValueError):
         return 0.0
@@ -179,7 +179,7 @@ class Watch:
 def _alive(pid: int, proc_root: str) -> bool:
     """Running: a zombie has ended, and only waits for its parent to notice."""
     try:
-        return Path(proc_root, str(pid), "stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        return Path(proc_root, str(pid), "stat").read_text(errors="replace").rsplit(")", 1)[1].split()[0] != "Z"
     except (OSError, IndexError):
         return False
 
@@ -229,8 +229,8 @@ def snapshot(prefix: Path, proc_root: str = "/proc") -> list[str]:
             for tid in os.listdir(base / "task"):
                 task = base / "task" / tid
                 try:
-                    state = (task / "stat").read_text().rsplit(")", 1)[1].split()[0]
-                    chan = (task / "wchan").read_text().strip() or "-"
+                    state = (task / "stat").read_text(errors="replace").rsplit(")", 1)[1].split()[0]
+                    chan = (task / "wchan").read_text(errors="replace").strip() or "-"
                 except (OSError, IndexError):
                     continue
                 key = f"{state}:{chan}"

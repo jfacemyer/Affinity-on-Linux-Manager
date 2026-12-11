@@ -20,6 +20,7 @@ between any two builds).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -162,6 +163,25 @@ def choose_installer(ctx: Context) -> tuple[Path, bool]:
 _prefetched: dict[str, bool] = {}
 
 
+# Installers a step of this process has taken, until it is done with them
+# (kept under their version, or deleted): Manager Files must not offer them.
+_in_use: set[str] = set()
+
+
+def in_use(path: Path) -> bool:
+    """A running install or update is using this installer file."""
+    return str(path) in _in_use
+
+
+@contextlib.contextmanager
+def _using(path: Path):
+    _in_use.add(str(path))
+    try:
+        yield
+    finally:
+        _in_use.discard(str(path))
+
+
 def current_download() -> Path:
     return kept_dir() / ".current-download.exe"
 
@@ -241,6 +261,11 @@ def install_from_msi(ctx: Context, installer: Path) -> None:
 
 def install(ctx: Context) -> None:
     installer, downloaded = choose_installer(ctx)
+    with _using(installer):
+        _install_with(ctx, installer, downloaded)
+
+
+def _install_with(ctx: Context, installer: Path, downloaded: bool) -> None:
     ctx.log("Affinity's setup window is open: click Install, then Close when it says it is done")
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
@@ -276,6 +301,12 @@ def update(ctx: Context) -> tuple[str | None, str | None]:
     unchanged and he says so. (old version, new version)."""
     old = probe.affinity_version(ctx.prefix)
     installer, downloaded = choose_installer(ctx)
+    with _using(installer):
+        return _update_with(ctx, installer, downloaded, old)
+
+
+def _update_with(ctx: Context, installer: Path, downloaded: bool,
+                 old: str | None) -> tuple[str | None, str | None]:
     ctx.log("Affinity's setup window is open: click Install (or Update), then Close when it "
             "says it is done")
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "

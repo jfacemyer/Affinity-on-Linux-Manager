@@ -83,3 +83,35 @@ def test_new_prefix_holds_install_until_the_tools_are_there(tmp_path, monkeypatc
     finally:
         d.reject()
     del qapp
+
+
+@pytest.mark.parametrize("text", ['ID=steamos\nID_LIKE=arch\n', 'ID=bazzite\nID_LIKE="fedora"\n',
+                                  'ID=fedora\nVARIANT_ID=silverblue\n'])
+def test_a_read_only_system_is_offered_no_package_command(tmp_path, text):
+    # Code review 2026-12-11: SteamOS was offered sudo pacman, Silverblue and
+    # Bazzite sudo dnf. Silverblue says so only in /run/ostree-booted.
+    ostree = tmp_path / "ostree-booted"
+    if "silverblue" in text:
+        ostree.write_text("")
+    assert hosttools.family(release(tmp_path, text), ostree) is None
+    assert hosttools.read_only(release(tmp_path, text), ostree)
+    assert hosttools.command([hosttools.CABEXTRACT], None) is None
+
+
+def test_the_read_only_list_is_the_bootstraps():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "affinity-on-linux-manager.py"
+    spec = importlib.util.spec_from_file_location("bootstrap_for_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.IMMUTABLE_IDS == hosttools.IMMUTABLE_IDS
+
+
+def test_zstd_is_asked_for_where_python_cannot_unpack_tar_zst(monkeypatch):
+    # vkd3d-proton is a .tar.zst; before 3.14 the store runs the zstd program.
+    monkeypatch.setattr(hosttools, "needs_zstd", lambda: True)
+    assert hosttools.ZSTD in hosttools.for_install()
+    gone = hosttools.missing(which=lambda c: None if c == "zstd" else "/usr/bin/" + c)
+    assert gone == [hosttools.ZSTD]
+    monkeypatch.setattr(hosttools, "needs_zstd", lambda: False)
+    assert hosttools.ZSTD not in hosttools.for_install()
