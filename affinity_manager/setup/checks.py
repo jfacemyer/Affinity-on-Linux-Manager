@@ -1369,6 +1369,11 @@ class GpuCheck(Check):
         return [f"Affinity runs on {picked.name} from its next start."]
 
 
+# The OpenCL row's word when Affinity runs without it: Joshua, 2026-12-11, after
+# a green OK sat beside "off: ...". Off is worth a look, not a problem.
+OPENCL_OFF = "OFF"
+
+
 class OpenClCheck(Check):
     VENDORS = Path("/etc/OpenCL/vendors")
 
@@ -1382,14 +1387,14 @@ class OpenClCheck(Check):
             return Status(State.UNKNOWN, "no Wine build to start Affinity with")
         why = commands.opencl_off(build, _cat(ctx))
         if why:
-            return Status(State.OK, f"off: {why}")
+            return Status(State.OK, why, advice=OPENCL_OFF)
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
         icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
         if not icds:
             found = _gpus(ctx)
             gpu = gpus.find(gpus.chosen(ctx.prefix), found) or gpus.default(found)
-            return Status(State.OK, "off: no OpenCL driver is installed on this system; "
-                          + gpus.opencl_advice(gpu))
+            return Status(State.OK, "no OpenCL driver is installed on this system; "
+                          + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
 
 

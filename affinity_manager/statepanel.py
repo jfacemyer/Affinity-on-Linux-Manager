@@ -190,6 +190,8 @@ def appimage_row(st) -> tuple[str, str, str, str]:
     from its AppImage: what the AppImage brought, never a problem to fix."""
     if st.state in (State.MISSING, State.BROKEN, State.OFF):
         return "○", "Not in the AppImage", "dim", st.detail
+    if st.state is State.OK and st.advice == checks.OPENCL_OFF:
+        return "▲", st.advice, "warn", st.detail      # the host's driver, not the AppImage's
     if st.state is State.UNKNOWN:
         return ("–", "Not checked here", "dim",
                 "the AppImage starts Affinity with its own Wine; Start and check reports it")
