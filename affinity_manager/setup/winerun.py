@@ -15,9 +15,10 @@ What is carried over from the old installer, each one learned the hard way:
 - The .NET verbs run without --force, so a verb winetricks can see is done is
   skipped rather than re-running the chain where Wine wedges (the 64-bit
   ngen.exe that never returns).
-- One retry after a failure, from a quiet prefix. A hard limit of 45 minutes
-  per run; the old installer's finer stall detection (CPU and file activity)
-  is not carried yet.
+- One retry after a failure, from a quiet prefix. A run that has stopped
+  doing anything is taken to be stuck and stopped after a few minutes
+  (stallwatch), and the retry runs it again; a hard limit of 45 minutes per
+  run stays as the backstop.
 """
 
 from __future__ import annotations
@@ -25,11 +26,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 from .. import liveness, regfile
-from . import store
+from . import stallwatch, store
 from .engine import Context, InstallError
 
 HARD_LIMIT = 2700
@@ -94,13 +96,23 @@ def _log_file(prefix: Path):
     return open(Path(prefix) / LOG_NAME, "a", encoding="utf-8")
 
 
-def run(ctx: Context, argv: list[str], *, timeout: int = HARD_LIMIT) -> bool:
+def run(ctx: Context, argv: list[str], *, timeout: int = HARD_LIMIT, watch: bool = True,
+        extra: tuple[Path, ...] = (), count_compiler: bool = False, what: str = "") -> bool:
     """One Wine program, its output appended to the prefix's aolm-wine.log.
-    True when it exited 0."""
+    True when it exited 0.
+
+    With watch (for runs nobody has to click anything in), a run that does
+    nothing for stallwatch's limit is stopped as stuck: False. extra are
+    more places whose changes count as activity (winetricks' download);
+    count_compiler is for the .NET setups, which wait on .NET's compiler."""
     wine = wine_dir(ctx.prefix)
     with _log_file(ctx.prefix) as log:
         log.write(f"\n$ {' '.join(argv)}\n")
         log.flush()
+        if watch and not callable(ctx.options.get("run")):
+            return _watched(ctx, argv, env(ctx.prefix, wine), log, timeout,
+                            (Path(ctx.prefix) / LOG_NAME, *extra), count_compiler,
+                            what or Path(argv[0]).name)
         try:
             result = _runner(ctx)(argv, env=env(ctx.prefix, wine), timeout=timeout,
                                   stdout=log, stderr=subprocess.STDOUT, check=False)
@@ -112,6 +124,65 @@ def run(ctx: Context, argv: list[str], *, timeout: int = HARD_LIMIT) -> bool:
             log.write(f"(could not start: {exc})\n")
             return False
     return getattr(result, "returncode", 0) == 0
+
+
+def _watched(ctx: Context, argv: list[str], environ: dict[str, str], log, timeout: int,
+             extra: tuple[Path, ...], count_compiler: bool, what: str) -> bool:
+    try:
+        proc = subprocess.Popen(argv, env=environ, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    except OSError as exc:
+        log.write(f"(could not start: {exc})\n")
+        return False
+    watch = stallwatch.Watch()
+    started = time.monotonic()
+    while True:
+        try:
+            return proc.wait(timeout=stallwatch.PROBE_EVERY) == 0
+        except subprocess.TimeoutExpired:
+            pass
+        if time.monotonic() - started >= timeout:
+            log.write(f"(stopped after {timeout} s)\n")
+            log.flush()
+            stallwatch.end_step(ctx.prefix)
+            _reap(proc)
+            return False
+        try:
+            sample = stallwatch.sample(ctx.prefix, extra, count_compiler=count_compiler)
+        except OSError:
+            continue
+        verdict = watch.update(sample)
+        name = ", ".join(sample.programs) or what
+        if verdict == stallwatch.WARN:
+            ctx.note(f"{name} has done nothing for {int(watch.idle // 60)} minutes. If that "
+                     f"goes on, it is stopped at {int(watch.limit // 60)} minutes and run again.")
+        elif verdict == stallwatch.STALLED:
+            minutes = int(watch.idle // 60)
+            log.write(f"(no activity for {int(watch.idle)} s: stopped as stuck. In the "
+                      "prefix then:)\n" + "\n".join(stallwatch.snapshot(ctx.prefix)) + "\n")
+            log.flush()
+            ctx.log(f"{name} did nothing for {minutes} minutes, so it was taken to be stuck "
+                    "and stopped")
+            ctx.note("")
+            stallwatch.end_step(ctx.prefix)
+            _reap(proc)
+            return False
+
+
+def _reap(proc: subprocess.Popen) -> None:
+    """The run's own process group, which ending the prefix's programs may
+    have missed (a host tool winetricks was running)."""
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def stop(ctx: Context) -> None:
@@ -151,12 +222,19 @@ def winetricks(ctx: Context, verb: str, script: Path) -> None:
         argv.append("--force")
     argv.append(verb)
     ctx.log(f"Running winetricks {verb} (this can take several minutes)")
-    if run(ctx, argv):
+    # winetricks' download of the verb's files counts as activity.
+    base = os.environ.get("XDG_CACHE_HOME", "").strip() or str(Path.home() / ".cache")
+    download = Path(base) / "winetricks" / verb.split("=", 1)[0]
+
+    def attempt() -> bool:
+        return run(ctx, argv, extra=(download,), count_compiler=verb.startswith("dotnet"),
+                   what=what)
+    if attempt():
         stop_unless_affinity(ctx, what)
         return
     ctx.log(f"winetricks {verb} failed; trying once more")
     stop_unless_affinity(ctx, what)
-    if run(ctx, argv):
+    if attempt():
         stop_unless_affinity(ctx, what)
         return
     stop_unless_affinity(ctx, what)
@@ -165,13 +243,14 @@ def winetricks(ctx: Context, verb: str, script: Path) -> None:
 
 
 def wine_program(ctx: Context, *args: str, allow_failure: bool = False,
-                 timeout: int = 1200) -> None:
+                 timeout: int = 1200, watch: bool = True) -> None:
     """A Wine program from a quiet prefix, everything it left running ended
     afterwards. allow_failure is for setups whose exit code means nothing
-    (the caller checks what they installed instead)."""
+    (the caller checks what they installed instead). watch=False for a
+    program that waits for the user (Affinity's setup window)."""
     wine = wine_dir(ctx.prefix)
     stop(ctx)
-    ok = run(ctx, [str(wine / "bin" / "wine"), *args], timeout=timeout)
+    ok = run(ctx, [str(wine / "bin" / "wine"), *args], timeout=timeout, watch=watch)
     stop(ctx)
     if not ok and not allow_failure:
         raise InstallError(f"wine {' '.join(args)} failed; see {LOG_NAME} in the prefix folder.")

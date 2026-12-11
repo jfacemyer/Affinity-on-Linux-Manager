@@ -228,7 +228,8 @@ def install_from_msi(ctx: Context, installer: Path) -> None:
         # shortcut is the manager's to make, not the MSI's.
         winerun.wine_program(ctx, "msiexec", "/i", windows_path(msis[0]),
                              "REBOOT=ReallySuppress", "INSTALL_DESKTOP_SHORTCUT_PROPERTY=#0",
-                             "/l*v", windows_path(log), allow_failure=True, timeout=SETUP_TIMEOUT)
+                             "/l*v", windows_path(log), allow_failure=True, timeout=SETUP_TIMEOUT,
+                             watch=False)
     if not probe.has_affinity(ctx.prefix):
         raise InstallError(f"msiexec did not install Affinity; see affinity-msi.log in the "
                            f"prefix folder, and {KNOWN_ISSUES_URL}")
@@ -240,7 +241,8 @@ def install(ctx: Context) -> None:
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
+                             watch=False)
     finally:
         ctx.note("")
     if not probe.has_affinity(ctx.prefix):
@@ -275,7 +277,8 @@ def update(ctx: Context) -> tuple[str | None, str | None]:
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT)
+        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
+                             watch=False)
     finally:
         ctx.note("")
     new = probe.affinity_version(ctx.prefix)
