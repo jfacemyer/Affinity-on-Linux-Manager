@@ -119,6 +119,31 @@ def wine_builds(prefix) -> list[str]:
     return sorted(names)
 
 
+def build_rank(name: str):
+    """Order Wine builds by version: the newest is max(builds, key=build_rank).
+
+    Every place that has to pick one build without a link to go by uses this,
+    so they cannot disagree (R42: one took the alphabetically last, another
+    the first, and 11.9 sorts after 11.22-r4). A release outranks its release
+    candidates, a higher -rN its lower ones; at the same version a plain name
+    outranks one with something after it, which is a variant or a dated
+    backup ("11.16.stock-2026-09-08" is the stock build, without the prefix's
+    patches)."""
+    m = re.search(r"(\d+(?:\.\d+)+)(?:-rc(\d+))?(?:-r(\d+))?", name)
+    if not m:
+        return ((), 0, 0, 0, 0, name)
+    version = tuple(int(x) for x in m.group(1).split("."))
+    rc, rev = m.group(2), m.group(3)
+    plain = 1 if not name[m.end():].strip("-. ") else 0
+    return (version, 0 if rc else 1, int(rc or 0), int(rev or 0), plain, name)
+
+
+def newest_build(prefix) -> str | None:
+    """The newest Wine build inside the prefix (not its links), by build_rank."""
+    builds = [b for b in wine_builds(prefix) if b not in WINE_LINKS]
+    return max(builds, key=build_rank) if builds else None
+
+
 def wine_of_running(prefix) -> str | None:
     """The Wine a running Affinity is actually mapped against.
 
@@ -148,8 +173,8 @@ def active_wine(prefix) -> str | None:
     Asks the running process first. The ElementalWarriorWine symlink looks like
     the answer and demonstrably lies -- on the prefix this was written against
     it pointed at 11.12 while Affinity was running 11.16 -- so it is used only
-    when nothing is running, and the newest-sorting build only when there is no
-    symlink either."""
+    when nothing is running, and the newest build (by version) only when there
+    is no symlink either."""
     p = Path(prefix).expanduser()
     running = wine_of_running(p)
     if running:
@@ -163,8 +188,7 @@ def active_wine(prefix) -> str | None:
             return f"{Path(target).name} (link)"
         except OSError:
             pass
-    builds = [b for b in wine_builds(prefix) if b not in WINE_LINKS]
-    return builds[-1] if builds else None
+    return newest_build(p)
 
 
 def running_pids(prefix) -> list[int]:

@@ -45,17 +45,17 @@ def wine_build_version(build: str):
 
 def launch_wine(prefix) -> tuple[str, Path]:
     """(build name, wine binary) a launch of this prefix runs: the build the
-    Wine link points to, or the prefix's first Wine build when the link is
-    missing or broken. FileNotFoundError when it has no Wine at all."""
+    Wine link points to or, when the link is missing or broken, the
+    prefix's newest Wine build by version, the one active_wine names too. FileNotFoundError when it has no Wine at all."""
     prefix = Path(prefix).expanduser()
     link = probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]
     wine = link / "bin" / "wine"
     if wine.is_file():
         return link.resolve().name, wine
-    builds = probe.wine_builds(prefix)
-    if not builds:
+    newest = probe.newest_build(prefix)
+    if newest is None:
         raise FileNotFoundError(f"No Wine build in {prefix}")
-    return builds[0], prefix / builds[0] / "bin" / "wine"
+    return newest, prefix / newest / "bin" / "wine"
 
 
 def opencl_off(build: str, catalog=None) -> str | None:

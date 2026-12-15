@@ -572,18 +572,8 @@ def fix_wine_symlink(prefix, *, prefer=()) -> str | None:
 
 
 def _build_rank(name: str):
-    """Order Wine builds by version, preferring a plain version-named one.
-
-    sorted()[-1] is lexicographic, and on the real prefix that picks
-    ElementalWarrior-wine-11.16.stock-2026-09-08 over
-    ElementalWarrior-wine-11.16 -- the stock build, with none of the prefix's
-    patches. A clone pointed at it misbehaves in ways that read as a new
-    regression. Rank by the version number, then prefer the name with nothing
-    after it: a suffix means a variant or a dated backup."""
-    m = re.search(r"(\d+(?:\.\d+)+)", name)
-    version = tuple(int(x) for x in m.group(1).split(".")) if m else ()
-    suffix = name[m.end():] if m else name
-    return (version, 1 if not suffix.strip("-. ") else 0, name)
+    """probe.build_rank, the one ordering of Wine builds."""
+    return probe.build_rank(name)
 
 
 def repoint_symlinks(source, dest) -> list[str]:
