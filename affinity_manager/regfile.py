@@ -47,7 +47,7 @@ def escape(text: str) -> str:
         else:
             data = ch.encode("utf-16-le")
             for i in range(0, len(data), 2):
-                out.append("\\x%04x" % int.from_bytes(data[i:i + 2], "little"))
+                out.append(f"\\x{int.from_bytes(data[i:i + 2], 'little'):04x}")
     return "".join(out)
 
 

@@ -35,6 +35,6 @@ def test_affinity_running_after_the_program_is_left_running(tmp_path, monkeypatc
 
 
 def test_a_quiet_prefix_is_stopped_before_and_after(tmp_path, monkeypatch):
-    ctx, stopped, ran = setup(tmp_path, monkeypatch, [liveness.QUIET, liveness.LEFTOVERS])
+    ctx, stopped, _ran = setup(tmp_path, monkeypatch, [liveness.QUIET, liveness.LEFTOVERS])
     winerun.wine_program(ctx, "setup.exe")
     assert stopped == [True, True]
