@@ -441,3 +441,17 @@ def test_an_unwritable_location_names_the_folder_in_the_way(world, tmp_path):
         assert str(locked) in loc.describe(1)
     finally:
         locked.chmod(0o755)
+
+
+def test_affinity_started_during_the_copy_stops_the_swap(world, monkeypatch):
+    # R73: checked once before the copy, not again before the rename.
+    b = take(world)
+    (world.prefix / "system.reg").write_text("current\n")
+    plan = backups.plan_restore(b)
+    answers = iter([activity_of(), activity_of(liveness.AFFINITY)])
+    monkeypatch.setattr(backups, "activity", lambda prefix: next(answers))
+    with pytest.raises(backups.InUse):
+        backups.restore(plan)
+    assert (world.prefix / "system.reg").read_text() == "current\n"
+    assert not list(world.prefix.parent.glob("*.restoring"))
+    assert not list(world.prefix.parent.glob("*.before-restore-*"))

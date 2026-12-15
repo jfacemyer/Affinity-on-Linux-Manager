@@ -1006,6 +1006,14 @@ def restore(plan: RestorePlan, *, progress=None) -> list[str]:
         except Exception:
             shutil.rmtree(staging, ignore_errors=True)
             raise
+        # Again, after minutes of copying: menu entries start Affinity
+        # outside the manager's lock, and one started meanwhile would go on
+        # writing into the prefix renamed aside (R73).
+        try:
+            _require_quiet(plan.target, replacing=True)
+        except InUse:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         if plan.target.exists():
             plan.target.rename(plan.moved_aside_to)
             notes.append(f"The prefix that was there is now {plan.moved_aside_to}")
@@ -1029,6 +1037,11 @@ def _restore_level(plan: RestorePlan, progress=None) -> list[str]:
             shutil.rmtree(staging)
         maintenance.copy_tree(plan.backup.path / "program", staging,
                               progress=(lambda p: progress(int(p * 0.9))) if progress else None)
+        try:
+            _require_quiet(plan.target, replacing=True)        # again (R73)
+        except InUse:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         if app.exists():
             app.rename(plan.program_aside)
             notes.append(f"The Affinity that was there is kept as {plan.program_aside}")
