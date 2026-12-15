@@ -156,11 +156,17 @@ def user_env(prefix) -> dict:
 
 
 class Command:
-    __slots__ = ("argv", "changes", "detail", "env", "group", "label", "risky")
+    __slots__ = ("argv", "changes", "detail", "env", "group", "label", "risky", "wine")
 
-    def __init__(self, group, label, detail, argv, env=None, risky=False, changes=False):
+    def __init__(self, group, label, detail, argv, env=None, risky=False, changes=False,
+                 wine=""):
         self.group = group
         self.label = label
+        # Which Wine row this is, for its menu entry: "" for the prefix's own
+        # (the Wine link), else the build's name or "system Wine". Labels
+        # repeat for every Wine, so the label alone named one entry file for
+        # all of them (R52).
+        self.wine = wine
         self.detail = detail
         self.argv = [str(a) for a in argv]
         self.env = dict(env or {})
@@ -215,7 +221,10 @@ def _wine_binaries(prefix: Path) -> list[tuple[str, Path, str]]:
     if link is not None and (link / "bin" / "wine").is_file():
         in_use = (link / "bin" / "wine").resolve()
         seen.add(in_use)
-        out.append((in_use.parent.parent.name, in_use, IN_USE))
+        # Through the link, not the build it points to today: a menu entry
+        # made from this row follows Change Wine, and the store counts the
+        # build as used (R53).
+        out.append((in_use.parent.parent.name, link / "bin" / "wine", IN_USE))
     for name in probe.wine_builds(prefix):
         binary = (prefix / name / "bin" / "wine").resolve()
         if binary.is_file() and binary not in seen:
@@ -295,6 +304,7 @@ def for_prefix(prefix) -> list[Command]:
                     env=launch_env(prefix, wine_label),
                     risky=system,
                     changes=system,
+                    wine="" if kind == IN_USE else wine_label,
                 )
             )
 
@@ -322,6 +332,7 @@ def for_prefix(prefix) -> list[Command]:
                     env=base_env,
                     risky=risky or system,
                     changes=tool in changing or system,
+                    wine="" if kind == IN_USE else wine_label,
                 )
             )
         server = wine_dir / "wineserver"
@@ -336,6 +347,7 @@ def for_prefix(prefix) -> list[Command]:
                     argv=[server, "-k"],
                     env=base_env,
                     risky=True,
+                    wine="" if kind == IN_USE else wine_label,
                 )
             )
 
