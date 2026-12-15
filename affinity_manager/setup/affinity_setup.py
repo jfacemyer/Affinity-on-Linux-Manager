@@ -31,7 +31,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import hosttools, probe
-from . import store, winerun
+from . import raisewindow, store, winerun
 from .engine import Context, InstallError, download_note
 
 DOWNLOAD_URL = "https://downloads.affinity.studio/Affinity%20x64.exe"
@@ -270,8 +270,9 @@ def _install_with(ctx: Context, installer: Path, downloaded: bool) -> None:
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
-                             watch=False)
+        with raisewindow.while_setup_runs(ctx.prefix, ctx.log, ctx.options.get("which") or shutil.which):
+            winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
+                                 watch=False)
     finally:
         ctx.note("")
     if not probe.has_affinity(ctx.prefix):
@@ -312,8 +313,9 @@ def _update_with(ctx: Context, installer: Path, downloaded: bool,
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
-                             watch=False)
+        with raisewindow.while_setup_runs(ctx.prefix, ctx.log, ctx.options.get("which") or shutil.which):
+            winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
+                                 watch=False)
     finally:
         ctx.note("")
     new = probe.affinity_version(ctx.prefix)

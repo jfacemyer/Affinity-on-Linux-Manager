@@ -7,11 +7,14 @@ mean probing the real home directory and starting real threads, so the methods
 are bound to a stand-in instead: real code, real registry, real lock, stubs
 only where a widget would be.
 """
+import shutil
 import sys
 import types
 from pathlib import Path
 
 import pytest
+
+_which = shutil.which
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -53,6 +56,20 @@ def no_real_store_cache_or_network(tmp_path, monkeypatch):
     def refuse(*_a, **_k):
         raise OSError("a test tried to reach the network")
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_window_tools(monkeypatch):
+    """xdotool is installed here, and Serif's setup step looks for its window
+    with it (raisewindow): no test may search, or activate, windows on the
+    desktop of whoever runs the suite."""
+    from affinity_manager.setup import raisewindow
+
+    def refuse(argv):
+        raise AssertionError(f"a test tried to run {argv[0]}")
+    monkeypatch.setattr(raisewindow, "_run", refuse)
+    monkeypatch.setattr(raisewindow.shutil, "which",
+                        lambda name, *a, **k: None if name == "xdotool" else _which(name, *a, **k))
 
 
 @pytest.fixture(autouse=True)
