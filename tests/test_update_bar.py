@@ -22,11 +22,20 @@ class Label:
 
 
 class Lock:
+    """OperationLock's shape: held is a property, as on the real one (R10:
+    the window called it as held(), and a fake method hid that)."""
     def __init__(self):
         self.op = None
 
+    @property
     def held(self):
         return self.op
+
+
+def test_the_fake_lock_has_the_real_locks_shape():
+    from affinity_manager import oplock
+    assert isinstance(oplock.OperationLock.held, property)
+    assert isinstance(Lock.held, property)
 
 
 @pytest.fixture

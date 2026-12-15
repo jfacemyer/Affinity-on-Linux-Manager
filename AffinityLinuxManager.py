@@ -4489,7 +4489,7 @@ class ManagerWindow(QMainWindow):
     def _update_and_restart(self):
         """Never in the middle of an operation: an install or a backup cut
         off by a restart is exactly the damage the lock is there to stop."""
-        if self.lock.held() is not None:
+        if self.lock.held is not None:
             self._restart_pending = True
             self.update_now.setEnabled(False)
             self.update_label.setText(
@@ -4498,7 +4498,7 @@ class ManagerWindow(QMainWindow):
         self._restart()
 
     def _restart_if_free(self):
-        if self._restart_pending and self.lock.held() is None:
+        if self._restart_pending and self.lock.held is None:
             self._restart_pending = False
             self._restart()
 
@@ -7087,7 +7087,7 @@ class ManagerWindow(QMainWindow):
                 QApplication.restoreOverrideCursor()
 
         def remove(chosen):
-            held = self.lock.held()
+            held = self.lock.held
             if held is not None:
                 QMessageBox.warning(
                     self, "Something else is running",
