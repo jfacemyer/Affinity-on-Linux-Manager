@@ -481,7 +481,7 @@ def restore(plan: RestorePlan, *, snapshot_first=True) -> list[str]:
                 shutil.copy2(entry, target, follow_symlinks=False)
             restored.append(entry.name)
 
-        previous = version_dir.with_name(version_dir.name + ".replaced-" + _stamp())
+        previous = version_dir.with_name(version_dir.name + prefsseed.REPLACED + _stamp())
         version_dir.parent.mkdir(parents=True, exist_ok=True)
         if version_dir.exists():
             version_dir.rename(previous)

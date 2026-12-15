@@ -253,6 +253,9 @@ def _measure(path: Path) -> tuple[int, int, float]:
     return files, size, newest
 
 
+REPLACED = ".replaced-"
+
+
 def settings_in(prefix) -> list[Settings]:
     """Every Affinity Settings directory in a prefix, newest first.
 
@@ -270,6 +273,12 @@ def settings_in(prefix) -> list[Settings]:
         if not root.is_dir():
             continue
         for version in sorted(root.iterdir()):
+            # A snapshot restore keeps the settings it replaced as
+            # <version>.replaced-<stamp>, newer on disk than the restored
+            # copy: not the current settings, and never a place to copy to
+            # or back up as them (R72).
+            if REPLACED in version.name:
+                continue
             found = version / "Settings"
             if not found.is_dir():
                 continue
