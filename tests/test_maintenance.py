@@ -367,3 +367,24 @@ def test_launcher_scan_ignores_files_too_big_to_be_a_launcher(tmp_path):
     big.write_text(f"{p}/wine-a/bin/wine\n" + "#" * (maintenance.LAUNCHER_MAX_BYTES + 1))
     named = maintenance.builds_named_by_launchers(p, dirs=[str(d)])
     assert named == {"wine-b"}                # the big one was not read
+
+
+def test_clean_never_offers_his_documents(tmp_path):
+    """R68: a prefix's Documents can be a real folder. Files there matching a
+    saved-aside name, and a folder of his named Temp, were offered, ticked."""
+    p = make_prefix(tmp_path)
+    docs = p / "drive_c" / "users" / "joshua" / "Documents"
+    (docs / "Client A" / "Temp").mkdir(parents=True)
+    (docs / "Flyer.pre-press.afpub").write_bytes(b"x" * 100)
+    (docs / "Poster.preview-2026.afphoto").write_bytes(b"x" * 100)
+    (docs / "Client A" / "Temp" / "keep.af").write_bytes(b"x" * 100)
+    temp = p / "drive_c" / "users" / "joshua" / "AppData" / "Local" / "Temp"
+    temp.mkdir(parents=True)
+    (temp / "junk").write_bytes(b"x" * 100)
+    (p / "user.reg.bak-20261001").write_text("old")
+    (p / "drive_c" / "windows" / "system32").mkdir()
+    (p / "drive_c" / "windows" / "system32" / "d3d11.dll.orig-backup").write_bytes(b"x")
+    offered = {i.path for i in maintenance.cleanable(p)}
+    assert not any(docs in path.parents or path == docs for path in offered)
+    assert temp in offered and p / "user.reg.bak-20261001" in offered
+    assert p / "drive_c" / "windows" / "system32" / "d3d11.dll.orig-backup" in offered
