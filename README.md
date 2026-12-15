@@ -149,7 +149,8 @@ created.
   Wine's OpenGL renderer. The manager puts Vulkan back while nothing runs in it,
   and notes it in the prefix's log. A renderer you chose is kept.
 - **Clean** reclaims space: Wine builds the prefix no longer uses, downloads
-  already unpacked, and Wine's temporary files, each listed with its size. The
+  already unpacked, Wine's temporary files, and the Affinity installer the old
+  installer kept in `Installer/`, each listed with its size. The
   Wine build a prefix runs is never offered. It also offers what every prefix
   shares, marked Shared: Wine builds in the shared store that no prefix links
   to, downloads already unpacked, pieces this manager no longer installs, and

@@ -66,7 +66,7 @@ class DestinationInUse(ValueError):
 class Item:
     """Something clean() could remove."""
     path: Path
-    kind: str           # wine-build | archive | backup | temp | crashdump
+    kind: str           # wine-build | archive | backup | temp | crashdump | old-installer
     size: int
     reason: str
     is_symlink: bool = False
@@ -238,6 +238,16 @@ def cleanable(prefix) -> list[Item]:
         if f.is_file() and f.name.endswith((".tar.xz", ".tar.gz", ".tgz", ".zip")):
             items.append(Item(f, "archive", _du(f),
                               "A downloaded archive, already unpacked beside it"))
+
+    # The old installer kept Affinity's setup in the prefix (about 650 MB);
+    # the manager keeps its installers in its own store, so these are only
+    # offered for removal, not ticked: one may be the only copy of an older
+    # release (R32).
+    for f in sorted((p / "Installer").glob("Affinity-x64*.exe")):
+        if f.is_file() and not f.is_symlink():
+            items.append(Item(f, "old-installer", _du(f),
+                              "An Affinity installer the old installer kept here; the "
+                              "manager does not use it"))
 
     # Copies left by hand or by a previous run of this tool.
     for pattern in ("*.bak-*", "*.pre-*", "*.pre*-20*", "*.aside-*", "*.orig-backup", "*.tmp"):

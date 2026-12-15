@@ -53,7 +53,8 @@ stock settings** for a clean start. You can leave them all alone.
 ## Disk space
 
 - **Clean**, under Maintenance, removes what the selected prefix no longer
-  needs: Wine builds it does not use, archives, saved-aside copies.
+  needs: Wine builds it does not use, archives, saved-aside copies, and the
+  Affinity installer the old installer kept in the prefix.
 - **Manager Files…**, under Maintenance, shows everything the manager keeps
   outside the prefixes: the shared Wine builds and pieces, downloads, kept
   Affinity installers, winetricks' cache and what the earlier installer left.
