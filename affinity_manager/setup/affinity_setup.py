@@ -148,11 +148,19 @@ def choose_installer(ctx: Context) -> tuple[Path, bool]:
     dest = current_download()
     try:
         with store.claimed(str(dest), download_note(ctx, "Affinity")) as report:
+            # Marked taken under the claim, so a prefetch that gets the claim
+            # next does not download the file again while Serif's setup runs
+            # from it (R85).
+            _in_use.add(str(dest))
             if _prefetched.pop(str(dest), False) and dest.is_file():
                 ctx.log("Using Affinity's installer, downloaded in the background")
                 return dest, True
             ctx.log("Downloading Affinity (about 650 MB)")
-            return download(DOWNLOAD_URL, dest, report), True
+            try:
+                return download(DOWNLOAD_URL, dest, report), True
+            except BaseException:
+                _in_use.discard(str(dest))
+                raise
     finally:
         ctx.note("")
 
@@ -201,6 +209,8 @@ def prefetch_installer(ctx: Context, progress) -> bool:
     with store.claimed(str(dest), progress) as report:
         if _prefetched.get(str(dest)) and dest.is_file():
             return False
+        if in_use(dest):
+            return False                # a step has it, or is fetching it (R85)
         download(DOWNLOAD_URL, dest, report)
         _prefetched[str(dest)] = True
     return True

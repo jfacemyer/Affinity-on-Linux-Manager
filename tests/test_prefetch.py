@@ -155,3 +155,22 @@ def test_the_queue_says_what_it_fetches_and_how_far_it_has_got(cache):
         "Downloading in the background: Affinity's installer, 30 MB so far",
         "",
     ]
+
+
+def test_a_prefetch_after_the_step_took_the_installer_downloads_nothing(cache, monkeypatch):
+    # R85: the step claimed .current-download.exe first; the prefetch, which
+    # checked only _prefetched, downloaded 650 MB again under the setup.
+    monkeypatch.setattr(affinity_setup, "kept_current", lambda *a, **k: None)
+    fetched = []
+
+    def download(url, dest, report=None):
+        fetched.append(url)
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(b"MZ installer")
+        return Path(dest)
+    monkeypatch.setattr(affinity_setup, "download", download)
+    ctx = Context(prefix=cache / "p", log=lambda line: None)
+    path, _ = affinity_setup.choose_installer(ctx)
+    with affinity_setup._using(path):
+        assert affinity_setup.prefetch_installer(ctx, None) is False
+    assert len(fetched) == 1 and not affinity_setup.in_use(path)
