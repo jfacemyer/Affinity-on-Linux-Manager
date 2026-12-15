@@ -1640,9 +1640,22 @@ def fixable(component: Check) -> bool:
 StepListener = Callable[[Check, str], None]
 
 
+def dependents(keys: Collection[str]) -> list[str]:
+    """Every component that requires one of keys, directly or through
+    another, in install order: what a row's Repair runs after it (decision
+    18), when they need it."""
+    found = set(keys)
+    out = []
+    for comp in components():           # install order: a dependent follows what it needs
+        if comp.key not in found and any(r in found for r in comp.requires):
+            found.add(comp.key)
+            out.append(comp.key)
+    return out
+
+
 def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = True,
         include_optional: bool = False, skip: Collection[str] = (),
-        on_step: StepListener | None = None):
+        on_step: StepListener | None = None, with_dependents: bool = False):
     """Install, repair or update the chosen components (all that can, if
     keys is None), in order, checking each again afterwards. Unlike
     engine.run, an OUTDATED component is updated: the user asked for it.
@@ -1659,7 +1672,12 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     Returns [(component, before, after)]. Stops at the first failure with
     InstallError, after anything before it was done."""
     every = components()
-    wanted = [c for c in every if (keys is None or c.key in keys) and c.key not in skip]
+    # A row's Repair also sets up again what depends on it, when that now
+    # needs it (decision 18): only what is missing or broken, never an
+    # optional piece that is off, and never a step that asks the user.
+    follow = set(dependents(keys)) if (with_dependents and keys is not None) else set()
+    wanted = [c for c in every
+              if (keys is None or c.key in keys or c.key in follow) and c.key not in skip]
     by_key = {c.key: c for c in every}
     done = []
     for comp in wanted:
@@ -1667,6 +1685,12 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         if keys is None and any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
             continue                    # its prerequisite is not there yet: nothing to build on
         before = comp.status(ctx)
+        if comp.key in follow:
+            if (comp.needs_interaction or not before.state.needs_install or not before.action
+                    or not fixable(comp)):
+                continue
+            if any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
+                continue
         due = (before.state.needs_install or (include_updates and before.state is State.OUTDATED)
                or (before.state is State.OFF and (include_optional or keys is not None)))
         if not due:

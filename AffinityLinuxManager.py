@@ -7290,7 +7290,7 @@ class ManagerWindow(QMainWindow):
             ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
                                        options={"base": registry.base_dir(), **chosen})
             try:
-                return setup_checks.fix(ctx, keys, on_step=on_step)
+                return setup_checks.fix(ctx, keys, on_step=on_step, with_dependents=True)
             except setup_engine.InstallError as exc:
                 raise RuntimeError(str(exc)) from exc
 

@@ -86,3 +86,39 @@ def test_an_install_ends_by_setting_up_again_what_a_later_step_undid(monkeypatch
     checks.install_new(Context(prefix=tmp_path / "p", log=lines.append))
     assert ran == ["wine", "fonts", "affinity", "fonts"]
     assert "Checking every part once more" in lines
+
+
+def test_a_rows_repair_sets_up_again_what_depends_on_it(monkeypatch, tmp_path):
+    """R18, decision 18: that step and its dependents. A dependent that is
+    fine, one that is off, and one that asks the user are left alone."""
+    ran = []
+
+    @dataclass
+    class Row(Fake):
+        state: State | None = None
+
+        def status(self, ctx):
+            if self.state is not None and self.key not in ctx.options.setdefault("done", set()):
+                return Status(self.state, self.key)
+            return super().status(ctx)
+
+        def install(self, ctx):
+            ran.append(self.key)
+            super().install(ctx)
+
+    comps = [Row("wine", "Wine", ""),
+             Row("dotnet48", "NET", "", requires=("wine",)),
+             Row("fine", "Fine", "", requires=("wine",), state=State.OK),
+             Row("title", "Title", "", requires=("wine",), state=State.OFF),
+             Row("affinity", "Affinity", "", requires=("dotnet48",), needs_interaction=True),
+             Row("loader", "Loader", "", requires=("affinity",)),
+             Row("other", "Other", "")]
+    monkeypatch.setattr(checks, "components", lambda: comps)
+    monkeypatch.setattr(checks, "fixable", lambda _c: True)
+    assert checks.dependents(["wine"]) == ["dotnet48", "fine", "title", "affinity", "loader"]
+    ctx = Context(prefix=tmp_path, options={"done": {"affinity"}})
+    checks.fix(ctx, ["wine"], with_dependents=True)
+    assert ran == ["wine", "dotnet48", "loader"]
+    ran.clear()
+    checks.fix(Context(prefix=tmp_path), ["wine"])
+    assert ran == ["wine"]
