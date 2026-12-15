@@ -127,3 +127,17 @@ def test_a_failed_update_is_said_with_a_way_to_try_again(monkeypatch):
     assert selfupdate.fetch_failed({"AFFINITY_MANAGER_FETCH_FAILED": " why "}) == "why"
     assert "AFFINITY_MANAGER_FETCH_FAILED" not in selfupdate.restart_env(
         {"AFFINITY_MANAGER_FETCH_FAILED": "why"})
+
+
+def test_sign_in_help_refuses_a_wine_that_cannot_take_it(tmp_path, monkeypatch):
+    # R43: a second launch on such a Wine kills the running Affinity.
+    from affinity_manager import defaultentry, liveness, signinroute
+    monkeypatch.setattr(liveness, "scan", lambda _p: type("A", (), {"state": liveness.RUNNING})())
+    monkeypatch.setattr(defaultentry, "sign_in_supported", lambda _p: False)
+    monkeypatch.setattr(signinroute, "has_facades", lambda _p: True)
+    launched = []
+    monkeypatch.setattr(defaultentry, "launch_command", lambda p: launched.append(p))
+    dialog = app.SignInDialog(None, {"name": "Old", "path": str(tmp_path)})
+    dialog.link.setText("affinity://auth?code=x")
+    dialog.hand_over()
+    assert launched == [] and "cannot take the Canva sign-in" in dialog.outcome.text()

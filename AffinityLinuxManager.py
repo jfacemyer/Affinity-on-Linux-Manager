@@ -427,6 +427,14 @@ class SignInDialog(SizedDialog):
             self.outcome.setText(f"Affinity is not running in {self.entry['name']}. Start it, "
                                 "then press Hand to Affinity again.")
             return
+        # The router and take_sign_in both require this: on a Wine that cannot
+        # take the callback (11.0 to 11.18 without our patches), the second
+        # launch kills the running Affinity and its unsaved work (R43).
+        if not defaultentry.sign_in_supported(path):
+            self.outcome.setText(f"Affinity is running in {self.entry['name']}, whose Wine cannot "
+                                 "take the Canva sign-in. Change Wine there, or sign in from "
+                                 "another prefix.")
+            return
         if not signinroute.has_facades(str(path)):
             self.outcome.setText(f".NET's WinRT facades are missing in {self.entry['name']}, so "
                                 "Affinity there cannot take the sign-in. Close Affinity, check "
