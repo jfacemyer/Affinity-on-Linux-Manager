@@ -34,6 +34,14 @@ ENV_BASE_DIR = "AFFINITY_MANAGER_HOME"
 
 DEFAULT_BASE = Path.home() / ".AffinityLinuxManager"
 MANAGER_SUBDIR = "Manager"
+# The manager's own folders beside the prefixes: the metadata, the shared Wine
+# store, the default backup folder. A prefix by one of these names resolved to
+# that folder, and the collision dialog then moved or deleted it (R45).
+RESERVED_DIRS = (MANAGER_SUBDIR, "Store", "Backups")
+# An AppImage install's siblings (appimage.SIBLINGS, spelled here because
+# appimage imports this module).
+RESERVED_SUFFIXES = (".previous", ".backups", ".upgrading", ".installing",
+                     ".switching", ".removing")
 
 
 def config_path() -> Path:
@@ -107,6 +115,15 @@ def validate_name(name: str) -> str:
             "Use 1-64 characters: letters, digits, space, dot, underscore or "
             "hyphen, starting with a letter or digit."
         )
+    folder = dir_name(name)
+    if folder.casefold() in {n.casefold() for n in RESERVED_DIRS}:
+        raise InvalidName(
+            f"{name} is the name of one of the manager's own folders in the base "
+            f"directory ({', '.join(RESERVED_DIRS)}). Choose another name.")
+    if folder.endswith(RESERVED_SUFFIXES):
+        raise InvalidName(
+            f"A name ending in {', '.join(RESERVED_SUFFIXES)} is kept for an AppImage "
+            "install's own folders. Choose another name.")
     return name
 
 
