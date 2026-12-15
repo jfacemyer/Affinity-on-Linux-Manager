@@ -227,3 +227,45 @@ def test_a_restore_failing_after_the_swap_says_so_and_lists_what_it_set_aside(tm
     app.ManagerWindow._restore_finished(win, plan, None, "copying a desktop file failed")
     assert "swapped before this failed" in said[0] and "has not been moved" not in said[0]
     assert reg.by_path(aside)["name"] == backups.aside_name("P")
+
+
+def test_copy_settings_asks_again_whether_affinity_runs(tmp_path, monkeypatch):
+    # R67: Affinity started while the dialog was open overwrote the copy.
+    import types
+
+    path = tmp_path / "P"
+    path.mkdir()
+    running = iter([[], [4242]])            # before the dialog, then after it
+    monkeypatch.setattr(app.probe, "running_pids", lambda _p: next(running))
+    monkeypatch.setattr(app.prefsseed, "destination_for", lambda _p: tmp_path / "dest")
+    monkeypatch.setattr(app.prefsseed, "sources", lambda *_a, **_k: [])
+    monkeypatch.setattr(app, "_settings_source_dirs", lambda _r: [])
+    monkeypatch.setattr(app.prefsseed, "seed",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("copied")))
+
+    class Dialog:
+        def __init__(self, *_a, **_k):
+            pass
+
+        def exec(self):
+            return app.QDialog.DialogCode.Accepted
+
+        def chosen_source(self):
+            return tmp_path / "src"
+
+        def chosen_letters(self):
+            return []
+
+        def chosen_sign_in(self):
+            return None
+
+        def mode(self):
+            return "merge"
+
+    monkeypatch.setattr(app, "CarrySettingsDialog", Dialog)
+    warned, done = [], []
+    monkeypatch.setattr(app.QMessageBox, "warning", lambda _p, title, text: warned.append(text))
+    win = types.SimpleNamespace(reg=None, _busy_start=lambda *a, **k: None,
+                                _busy_done=lambda msg, **k: done.append(msg))
+    assert app.ManagerWindow._offer_settings_copy(win, {"name": "P", "path": str(path)}) is False
+    assert "4242" in warned[0] and "nothing was copied" in warned[0] and done

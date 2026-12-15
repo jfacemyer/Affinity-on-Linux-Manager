@@ -4791,6 +4791,20 @@ class ManagerWindow(QMainWindow):
         except oplock.InUse as exc:
             self._refuse(exc)
             return
+        # Asked again now, under the lock: Affinity may have been started
+        # while the dialog was open (after an install it opens by itself),
+        # and it would write its own settings over the copy when it exits
+        # (R67).
+        pids = probe.running_pids(path) if path.exists() else []
+        if pids:
+            self._busy_done("Copying settings not started: Affinity is running there",
+                            owner=entry["name"])
+            QMessageBox.warning(
+                self, "Affinity is running there",
+                f"Affinity was started in {entry['name']} (pid {pids[0]}) while this was "
+                "open, so nothing was copied: it would write its own settings over "
+                "these when it exits. Close it, then use Copy settings… again.")
+            return False
         try:
             result = prefsseed.seed(source, destination, mode=dialog.mode())
         except (OSError, ValueError) as exc:
