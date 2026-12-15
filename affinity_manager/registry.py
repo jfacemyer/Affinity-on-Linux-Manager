@@ -19,9 +19,11 @@ is called, and what it was created from.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -177,7 +179,11 @@ class Registry:
 
     def load(self) -> None:
         if not self.path.is_file():
-            self.entries = []
+            # Missing, with a copy beside it: a save that was cut off (R69).
+            data = self._read(self.path.with_suffix(".json.bak"))
+            self.recovered_from_backup = data is not None
+            entries = data.get("prefixes", []) if isinstance(data, dict) else []
+            self.entries = [e for e in entries if isinstance(e, dict) and e.get("path")]
             return
         data = self._read(self.path)
         if data is None:
@@ -191,6 +197,21 @@ class Registry:
             return
         entries = data.get("prefixes", []) if isinstance(data, dict) else []
         self.entries = [e for e in entries if isinstance(e, dict) and e.get("path")]
+
+    def _keep_copy(self) -> None:
+        """The current file as .json.bak, without moving it."""
+        bak = self.path.with_suffix(".json.bak")
+        staged = self.path.with_suffix(".json.bak.tmp")
+        try:
+            staged.unlink(missing_ok=True)
+            try:
+                os.link(self.path, staged)
+            except OSError:
+                shutil.copy2(self.path, staged)
+            staged.replace(bak)
+        except OSError:
+            with contextlib.suppress(OSError):
+                staged.unlink(missing_ok=True)
 
     @staticmethod
     def _read(path: Path):
@@ -208,21 +229,22 @@ class Registry:
         # corrupt one with an empty list -- every prefix silently forgotten,
         # with a comment calling that acceptable because they "can be
         # re-adopted". They can, by hand, if you still know where they were.
-        if self.path.is_file():
-            try:
-                self.path.replace(self.path.with_suffix(".json.bak"))
-            except OSError:
-                pass
-
+        #
         # Write, flush to the platter, then rename. Without the fsync the
         # rename can land before the bytes do, and a power cut leaves a
         # correctly-named empty file -- which is the one failure this
-        # write-and-rename was supposed to rule out.
+        # write-and-rename was supposed to rule out. The new file is written
+        # first, and the old one kept by a hard link (or a copy), so there is
+        # never a moment with no prefixes.json: renaming it to .bak first left
+        # none after a full disk or a kill, and the next save then replaced
+        # the good .bak with an empty list (R69).
         tmp = self.path.with_suffix(".json.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(json.dumps(payload, indent=2) + "\n")
             f.flush()
             os.fsync(f.fileno())
+        if self.path.is_file() and self._read(self.path) is not None:
+            self._keep_copy()
         tmp.replace(self.path)
         self._refresh_sign_in_routes()
 
