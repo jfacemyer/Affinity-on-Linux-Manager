@@ -140,6 +140,10 @@ class Check:
     requires: tuple[str, ...] = ()
     needs_interaction: bool = False
     group: str = ""          # the heading it sits under in the panel
+    # Affinity works without it, so a failure on the way through an install
+    # is logged and the install carries on (decision 7: WebView2); its row
+    # shows it missing, with the button to try again.
+    carries_on: bool = False
 
     def status(self, ctx: Context) -> Status:
         raise NotImplementedError
@@ -1590,7 +1594,8 @@ def components() -> list[Check]:
                           requires=("wine", "dotnet48"), group=W),
         AffinityCheck("affinity", "Affinity", "Affinity itself.",
                       requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
-        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),
+        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A,
+                      carries_on=True),
         SignInCheck("signin", "Canva sign-in",
                     "Affinity asks for a free Canva account; each prefix is signed in once.",
                     requires=("affinity", "winrt-facades"), group=A),
@@ -1663,10 +1668,14 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         try:
             comp.install(ctx)
         except InstallError as exc:
-            if not optional:
+            if optional:
+                ctx.log(f"{comp.title} was not installed: {exc}. It is optional: the install "
+                        "carries on without it, and its Install button adds it later.")
+            elif comp.carries_on and keys is None:
+                ctx.log(f"{comp.title} was not set up: {exc}. Affinity works without it, so the "
+                        "install carries on; its row's button tries again.")
+            else:
                 raise
-            ctx.log(f"{comp.title} was not installed: {exc}. It is optional: the install carries "
-                    "on without it, and its Install button adds it later.")
             if on_step:
                 on_step(comp, "done")
             continue
