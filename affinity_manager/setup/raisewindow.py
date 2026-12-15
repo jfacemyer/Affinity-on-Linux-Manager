@@ -88,3 +88,16 @@ def while_setup_runs(prefix: Path, log: Callable[[str], None] = lambda _l: None,
     finally:
         stop.set()
         thread.join(timeout=10)
+
+
+def has_window(pid: int, run: Runner = _run,
+               which: Callable[[str], str | None] = shutil.which) -> bool | None:
+    """Whether process pid shows a window (any visible X window with its
+    _NET_WM_PID), or None when that cannot be told: no xdotool, or it
+    failed. For Start and check's "running with no window" (queue O10)."""
+    if which("xdotool") is None:
+        return None
+    try:
+        return bool(run(["xdotool", "search", "--onlyvisible", "--pid", str(pid)]).split())
+    except (OSError, subprocess.SubprocessError):
+        return None

@@ -300,3 +300,63 @@ def test_only_the_newest_results_of_a_prefix_are_kept(tmp_path):
     assert [d["started"] for _f, d in sc.saved(mine, folder)] == [
         "2026-12-04T10:00:00", "2026-12-05T10:00:00"]
     assert len(sc.saved(other, folder)) == 1
+
+
+def test_running_with_no_window_is_a_problem_that_offers_a_fresh_profile(tmp_path):
+    """O10: Affinity up but showing no window. Said, and the window then
+    offers a fresh profile; nothing is moved by the check itself."""
+    p = make_prefix(tmp_path)
+    root = tmp_path / "proc"
+    root.mkdir()
+    profile = p / "drive_c/users/me/AppData/Roaming/Affinity/Affinity/3.0"
+    (profile / "Settings.xml").write_text("mine")
+
+    def launch():                     # Affinity appears once started
+        fake_proc(tmp_path, p, good_maps(p))
+
+    def wait(*_a, **_k):
+        return PID, 12.0, "Affinity is up."
+
+    report = sc.run(p, launch, proc_root=str(root), wait=wait, has_window=lambda pid: False)
+    assert report.no_window
+    assert states(report.findings)["Window"] == sc.PROBLEM
+    assert (profile / "Settings.xml").read_text() == "mine"
+    for answer, flagged in ((True, False), (None, False)):
+        import shutil
+        shutil.rmtree(root / str(PID))
+        r = sc.run(p, launch, proc_root=str(root), wait=wait,
+                   has_window=lambda pid, a=answer: a)
+        assert r.no_window is flagged and "Window" not in states(r.findings)
+
+
+def test_a_fresh_profile_keeps_the_old_one_beside_it(tmp_path):
+    from affinity_manager import freshprofile
+    p = make_prefix(tmp_path)
+    profile = p / "drive_c/users/me/AppData/Roaming/Affinity/Affinity/3.0"
+    (profile / "Settings.xml").write_text("mine")
+    t = time.struct_time((2026, 12, 15, 10, 30, 0, 1, 349, -1))
+    kept = freshprofile.set_aside(p, now=lambda: t)
+    assert kept.name == "3.0.kept-20261215-103000"
+    assert (kept / "Settings.xml").read_text() == "mine"
+    assert profile.is_dir() and not any(profile.iterdir())
+    again = freshprofile.set_aside(p, now=lambda: t)       # same second: a second name
+    assert again != kept and again.exists() and kept.exists()
+
+
+def test_the_window_offers_the_fresh_profile_and_acts_only_on_yes(tmp_path, monkeypatch):
+    _qapp()
+    import AffinityLinuxManager as app
+    from affinity_manager import freshprofile, liveness, prefixlog
+    calls = []
+    monkeypatch.setattr(liveness, "end_leftovers", lambda path, **k: calls.append(("end", k)))
+    monkeypatch.setattr(freshprofile, "set_aside", lambda path: calls.append("aside") or path / "kept")
+    monkeypatch.setattr(prefixlog, "write", lambda *a: None)
+    win = type("W", (), {"status": type("S", (), {"setText": lambda self, t: None})(),
+                         "start_and_check": lambda self: calls.append("again")})()
+    for answer, want in ((app.QMessageBox.StandardButton.No, []),
+                         (app.QMessageBox.StandardButton.Yes,
+                          [("end", {"include_affinity": True}), "aside", "again"])):
+        calls.clear()
+        monkeypatch.setattr(app.QMessageBox, "question", lambda *a, ans=answer, **k: ans)
+        app.ManagerWindow._offer_fresh_profile(win, "Work", tmp_path)
+        assert calls == want

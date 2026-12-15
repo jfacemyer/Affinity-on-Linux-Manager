@@ -58,3 +58,9 @@ def test_a_process_is_matched_by_its_wineprefix(tmp_path, monkeypatch):
     monkeypatch.setattr(raisewindow, "Path", fake)
     assert raisewindow.in_prefix(42, real(tmp_path / "pfx"))
     assert not raisewindow.in_prefix(42, real(tmp_path / "other"))
+
+
+def test_a_window_is_told_by_its_pid_or_unknown_without_xdotool():
+    assert raisewindow.has_window(7, run=lambda argv: "123\n", which=lambda _n: "/x") is True
+    assert raisewindow.has_window(7, run=lambda argv: "", which=lambda _n: "/x") is False
+    assert raisewindow.has_window(7, which=lambda _n: None) is None

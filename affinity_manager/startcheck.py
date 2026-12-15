@@ -72,6 +72,9 @@ class Report:
     ready_after: float | None = None     # seconds from start to ready
     outcome: str = ""                    # one sentence for the user
     running: bool = False                # Affinity still running when the check ended
+    # Running, but showing no window at all (queue O10): the case the old
+    # launcher answered by resetting the profile. Offered, never done.
+    no_window: bool = False
     findings: list[Finding] = field(default_factory=list)
     log_errors: list[str] = field(default_factory=list)
 
@@ -294,9 +297,15 @@ class Refused(RuntimeError):
     """The message is for the user."""
 
 
+def _has_window(pid: int) -> bool | None:
+    from .setup import raisewindow
+    return raisewindow.has_window(pid)
+
+
 def run(prefix: Path, launch: Callable[[], object], *, proc_root: str = "/proc",
         wait: Callable[..., tuple[int | None, float | None, str]] = wait_ready,
-        cancelled: Callable[[], bool] = lambda: False) -> Report:
+        cancelled: Callable[[], bool] = lambda: False,
+        has_window: Callable[[int], bool | None] = _has_window) -> Report:
     prefix = Path(prefix).expanduser()
     running = affinity_anywhere(proc_root)
     if running:
@@ -313,6 +322,11 @@ def run(prefix: Path, launch: Callable[[], object], *, proc_root: str = "/proc",
     report.running = pid is not None and Path(f"{proc_root}/{pid}").exists()
     if pid is not None and report.running:
         report.findings = evidence(prefix, pid, text, proc_root)
+        if has_window(pid) is False:
+            report.no_window = True
+            report.findings.insert(0, Finding(
+                "Window", PROBLEM, "Affinity is running but shows no window. A damaged profile "
+                "can do this; starting with a fresh one (yours kept aside) is offered."))
     if ready is None:
         # Never seen, or seen and gone (a crash during startup), is a problem;
         # still running but not settled in time is unknown.
