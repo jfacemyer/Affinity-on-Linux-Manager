@@ -2120,12 +2120,28 @@ class NewPrefixDialog(SizedDialog):
                              "one tested most; the previous one is there to go back to.")
         try:
             cat = setup_catalog.load()
-            builds = sorted(cat.wine, key=lambda w: (not w.recommended, w.id))
+            # Recommended first, then the newest version and revision first
+            # (by version: "11.9" is older than "11.22").
+            builds = sorted(cat.wine, reverse=True,
+                            key=lambda w: (setup_checks.wine_version_key(w.version), w.revision))
+            builds.sort(key=lambda w: (not w.recommended, w.testing))
         except (OSError, ValueError):
             builds = []
         for w in builds:
-            self.wine.addItem(f"Wine {w.id}" + (" (recommended)" if w.recommended else ""), w.id)
+            mark = " (recommended)" if w.recommended else " (for testing)" if w.testing else ""
+            self.wine.addItem(f"Wine {w.id}{mark}", w.id)
+            if w.note:
+                self.wine.setItemData(self.wine.count() - 1, w.note, Qt.ItemDataRole.ToolTipRole)
         opts.addRow("Wine", self.wine)
+        # What the chosen build brings: the catalog's note for it (R19).
+        self.wine_note = QLabel()
+        self.wine_note.setObjectName("descriptionLabel")
+        self.wine_note.setWordWrap(True)
+        notes = {w.id: w.note for w in builds}
+        self.wine.currentIndexChanged.connect(
+            lambda _i: self.wine_note.setText(notes.get(self.wine.currentData(), "")))
+        self.wine_note.setText(notes.get(self.wine.currentData(), ""))
+        opts.addRow("", self.wine_note)
 
         self.installer = QComboBox()
         self.installer.setToolTip("Affinity's download site only offers the current release; "

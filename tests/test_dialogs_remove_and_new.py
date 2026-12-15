@@ -353,3 +353,31 @@ def test_the_default_box_says_what_it_means(new_dialog, monkeypatch):
     row.explain_button.click()
     assert shown == [app.NewPrefixDialog.DEFAULT_MEANS]
     assert "Make this new prefix the Default" == new_dialog.make_default.text()
+
+
+def test_new_prefix_marks_test_builds_and_shows_the_catalogs_note(tmp_path, monkeypatch):
+    """R19: the Wine list shows which builds are for testing, newest first
+    by version, and what the chosen one brings."""
+    from affinity_manager.setup import catalog
+    monkeypatch.setattr(release, "current",
+                        lambda *a, **k: release.Release("3.3.0.4850", "2026-09-15"))
+
+    def wine(id_, version, rev, **kw):
+        return {"id": id_, "version": version, "revision": rev, "url": "https://e.org/" + id_,
+                "sha256": "a" * 64, "size": 1, **kw}
+    cat = catalog.parse({"schema": 1, "wine": [
+        wine("11.9-r1", "11.9", 1, note="old"),
+        wine("11.22-r4", "11.22", 4, recommended=True, note="the tested one"),
+        wine("12.0-rc1-r5", "12.0-rc1", 5, testing=True, note="Wine 12, for testing"),
+        wine("11.22-r3", "11.22", 3)]})
+    monkeypatch.setattr(app.setup_catalog, "load", lambda *a, **k: cat)
+    d = app.NewPrefixDialog(None, registry.Registry(tmp_path / "prefixes.json"))
+    try:
+        texts = [d.wine.itemText(i) for i in range(d.wine.count())]
+        assert texts == ["Wine 11.22-r4 (recommended)", "Wine 11.22-r3", "Wine 11.9-r1",
+                         "Wine 12.0-rc1-r5 (for testing)"]
+        assert d.wine_note.text() == "the tested one"
+        d.wine.setCurrentIndex(3)
+        assert d.wine_note.text() == "Wine 12, for testing"
+    finally:
+        d.reject()
