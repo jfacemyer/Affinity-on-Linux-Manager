@@ -44,6 +44,8 @@ Microsoft's XML libraries, MSXML 3 and 6, which Windows programs use to read and
 
 Tahoma, Arial, Times New Roman and the other Microsoft core fonts. Affinity's interface is drawn in them, and Windows programs find a font by its entry in the registry, so each needs its file and its registration. Without them, bold text in the interface falls back to narrow fonts.
 
+The manager installs them from Microsoft's original installers, unmodified, checked against the checksums it was tested with: from the project's own download mirror first, then from where winetricks gets them. It needs cabextract for that; without it, or when neither place answers, winetricks installs them instead.
+
 ### Windows version
 
 The Windows version Wine tells programs they are running on. Some programs, Affinity's installer among them, change what they do or refuse to run depending on it.

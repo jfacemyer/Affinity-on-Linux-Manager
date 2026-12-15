@@ -226,12 +226,23 @@ def stop_unless_affinity(ctx: Context, what: str) -> None:
     stop(ctx)
 
 
+# winetricks verbs the manager never runs, whoever asks (decision 5's
+# never-list). crypt32 puts Microsoft's crypt32.dll in with a native-first
+# override; it cannot check a certificate chain against Wine's registry
+# stores, so every HTTPS handshake fails (12157): the Canva sign-in, update
+# checks and Help. The crypt32 row repairs prefixes where it once ran.
+NEVER = {"crypt32": "it breaks HTTPS in the prefix (the Canva sign-in, update checks, Help)"}
+
+
 def winetricks(ctx: Context, verb: str, script: Path,
                installed: Callable[[], bool] | None = None) -> None:
     """One winetricks verb, from a quiet prefix, retried once. installed,
     when given, says whether what the verb puts in is there: a verb that
     fails with it there counts as done (dotnet48's setup can report an
     error after installing .NET, queue O5), with no second run."""
+    name = verb.split("=", 1)[0].strip().lower()
+    if name in NEVER:
+        raise InstallError(f"winetricks {verb} is never run: {NEVER[name]}.")
     hosttools.require(hosttools.FOR_WINETRICKS, InstallError)
     temp_dir(ctx.prefix)
     what = f"winetricks {verb}"

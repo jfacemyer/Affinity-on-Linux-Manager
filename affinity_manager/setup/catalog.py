@@ -79,9 +79,30 @@ class WineBuild(Artifact):
 
 
 @dataclass(frozen=True)
+class FontPackage:
+    """One of Microsoft's original core-font installers (queue R12), as
+    Microsoft published it: the fonts' license lets them be passed on only
+    in that form, unmodified, which is why each is mirrored whole rather
+    than repacked. Fetched from our own release mirror first, then from
+    where winetricks gets it."""
+    file: str                # andale32.exe, ..., IELPKTH.CAB
+    sha256: str
+    size: int
+    mirror: str              # our release copy
+    origin: str              # winetricks' source: the corefonts repository, SourceForge
+    fonts: tuple[str, ...]   # the .ttf files it holds that the prefix needs, lower case
+    verb: str                # winetricks' verb for it, written to winetricks.log
+
+    def artifact(self, url: str) -> Artifact:
+        return Artifact(kind="corefonts", id=self.file, version=self.file, url=url,
+                        sha256=self.sha256, size=self.size)
+
+
+@dataclass(frozen=True)
 class Catalog:
     wine: tuple[WineBuild, ...]
     pieces: dict[str, Artifact]      # every other kind, one pinned artifact each
+    fonts: tuple[FontPackage, ...] = ()
 
     def recommended_wine(self) -> WineBuild:
         return next(w for w in self.wine if w.recommended)
@@ -151,6 +172,28 @@ def _wine(raw: dict, local: bool = False) -> WineBuild:
                      fingerprint=dict(fingerprint))
 
 
+def _fonts(raw: dict) -> tuple[FontPackage, ...]:
+    if not raw:
+        return ()
+    mirror = raw.get("mirror", "")
+    _require(mirror.startswith("https://") and mirror.endswith("/"),
+             "corefonts: the mirror must be an https folder URL ending in /")
+    out = []
+    for pkg in raw.get("packages", []):
+        where = f"corefonts {pkg.get('file', '?')}"
+        for key in ("file", "sha256", "size", "origin", "fonts", "verb"):
+            _require(key in pkg, f"{where}: missing {key}")
+        _require(bool(_SHA.fullmatch(pkg["sha256"])), f"{where}: sha256 is not 64 hex digits")
+        _require(isinstance(pkg["size"], int) and pkg["size"] > 0, f"{where}: size must be a positive integer")
+        _require(pkg["origin"].startswith("https://"), f"{where}: the origin must be https")
+        _require("/" not in pkg["file"], f"{where}: file must be a plain name")
+        _require(bool(pkg["fonts"]), f"{where}: names no fonts")
+        out.append(FontPackage(file=pkg["file"], sha256=pkg["sha256"], size=pkg["size"],
+                               mirror=mirror + pkg["file"], origin=pkg["origin"],
+                               fonts=tuple(f.lower() for f in pkg["fonts"]), verb=pkg["verb"]))
+    return tuple(out)
+
+
 def parse(data: dict) -> Catalog:
     _require(data.get("schema") == SCHEMA, f"catalog schema {data.get('schema')!r}, expected {SCHEMA}")
     builds = [_wine(raw) for raw in data.get("wine", [])]
@@ -171,7 +214,7 @@ def parse(data: dict) -> Catalog:
         merged = {k: host[k] for k in ("id", "version", "url", "sha256", "size", "top") if k in host}
         merged.update(files=raw["files"], note=raw.get("note", ""))
         pieces[kind] = Artifact(**_fields(kind, merged), within=raw["in"])
-    return Catalog(wine=tuple(builds), pieces=pieces)
+    return Catalog(wine=tuple(builds), pieces=pieces, fonts=_fonts(data.get("corefonts", {})))
 
 
 def with_test_builds(cat: Catalog, data: dict) -> Catalog:
@@ -188,7 +231,7 @@ def with_test_builds(cat: Catalog, data: dict) -> Catalog:
         _require(build.id not in shipped and all(build.id != w.id for w in added),
                  f"test wine {build.id}: that id is already in the catalog")
         added.append(build)
-    return Catalog(wine=cat.wine + tuple(added), pieces=cat.pieces)
+    return Catalog(wine=cat.wine + tuple(added), pieces=cat.pieces, fonts=cat.fonts)
 
 
 def load(path: Path = CATALOG, environ=None) -> Catalog:

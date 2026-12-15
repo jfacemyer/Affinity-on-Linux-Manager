@@ -645,13 +645,30 @@ class FontsCheck(Check):
                     + ", ".join(n.strip('"').removesuffix(" (TrueType)") for n in gone))
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
-            _winetricks(ctx, "corefonts", "tahoma")
+            self._get_files(ctx, fonts_dir)
         on_disk = {f'"{name} (TrueType)"': f'"{name} (TrueType)"="{file}"\n'
                    for name, file in CORE_FONTS if (fonts_dir / file).is_file()}
         if not on_disk:
-            raise InstallError("winetricks finished, but the core font files are not in the prefix.")
+            raise InstallError("The core font files are not in the prefix.")
         for note in regfile.add_font_registrations(ctx.prefix, {"system.reg": on_disk}):
             ctx.log(note)
+
+    @staticmethod
+    def _get_files(ctx: Context, fonts_dir: Path) -> None:
+        """Microsoft's installers from our mirror, then their origin, unpacked
+        directly (queue R12); winetricks only when that cannot be done."""
+        from . import corefonts
+        wanted = {file for _, file in CORE_FONTS if not (fonts_dir / file).is_file()}
+        packages = tuple(p for p in _cat(ctx).fonts if wanted & set(p.fonts))
+        if packages:
+            try:
+                placed = corefonts.install(ctx, packages, fonts_dir)
+                corefonts.record(ctx.prefix, packages)
+                ctx.log(f"Installed {len(placed)} core font files directly")
+                return
+            except corefonts.Unavailable as exc:
+                ctx.log(f"The core fonts could not be installed directly ({exc}); using winetricks")
+        _winetricks(ctx, "corefonts", "tahoma")
 
 
 WIN11_KEYS = (r"Software\\Microsoft\\Windows NT\\CurrentVersion",
