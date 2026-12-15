@@ -7372,6 +7372,7 @@ class ManagerWindow(QMainWindow):
         # reading the tree this is deleting from is the worst of the
         # collisions -- it would produce a copy that is quietly half a prefix.
         report = []
+        removed = 0
         for plan, items in chosen:
             name = plan.name
             try:
@@ -7379,17 +7380,26 @@ class ManagerWindow(QMainWindow):
             except oplock.InUse as exc:
                 report.append(f"{name}: not removed -- {exc}")
                 continue
+            notes = []
             try:
                 notes = removal.apply(self.reg, plan, items)
             finally:
                 # Released before the refresh: the registry row may be gone,
                 # and _busy_done clears the working state off an entry that
-                # has to exist.
-                self._busy_done(f"Removed {len(items)} item(s) belonging to {name}")
+                # has to exist. What it logs is what happened (R62): nothing
+                # when apply refused, and no line at all when the log itself
+                # was removed, which writing would have made again.
+                said = (f"Remove: {notes[0]}" if removal.refused(notes)
+                        else "" if any(i.kind == "log" for i in items)
+                        else f"Removed {len(items)} item(s) belonging to {name}")
+                self._busy_done(said)
+            removed += not removal.refused(notes)
             report.append(f"{name}:")
             report += [f"  {n}" for n in notes[:14]]
         self.refresh()
-        title = (f"{chosen[0][0].name} removed" if len(chosen) == 1
+        title = ("Nothing removed" if not removed
+                 else f"{chosen[0][0].name} removed" if len(chosen) == 1
+                 else f"{removed} of {len(chosen)} prefixes removed" if removed < len(chosen)
                  else f"{len(chosen)} prefixes removed")
         QMessageBox.information(self, title, "\n".join(report[:60]))
 
