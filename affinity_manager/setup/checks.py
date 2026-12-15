@@ -1065,13 +1065,24 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
                            "updating it.")
     out = [f"Affinity updated from {old} to {new}."]
     affinityupdate.seen(ctx.prefix, new)        # the manager's own change: no "it changed" note
+    # Recorded now, as soon as the version changed: after the repairs below,
+    # a failed step (or Affinity started as the setup closed) left Undo
+    # offering the version before last, and this backup recorded nowhere
+    # (R79).
+    if made is not None:
+        try:
+            require_quiet(ctx.prefix)
+            out += affinityupdate.replace_record(ctx.prefix, made, old or "", new or "")
+            out.append(f"Undo update puts {old} back, from {made.path.name}.")
+        except InstallError:
+            ctx.log(f"Affinity is running, so the update's backup could not be recorded "
+                    f"for Undo; it is at {made.path}")
+            out.append(f"The backup of {old} is at {made.path}; Undo update could not be "
+                       "recorded while Affinity runs. Restore it from Backups if needed.")
     redone = fix(ctx, None, include_updates=False)
     if redone:
         out.append("Set up again after the update: "
                    + ", ".join(c.title for c, _before, _after in redone))
-    if made is not None:
-        out += affinityupdate.replace_record(ctx.prefix, made, old or "", new or "")
-        out.append(f"Undo update puts {old} back, from {made.path.name}.")
     return out
 
 

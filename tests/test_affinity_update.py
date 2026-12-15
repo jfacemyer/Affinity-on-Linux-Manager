@@ -194,3 +194,16 @@ def test_the_record_survives_a_path_outside_ascii(tmp_path, where):
     assert raw.isascii() and b"\\x" in raw
     rec = affinityupdate.record(prefix)
     assert rec is not None and str(rec.backup) == where
+
+
+def test_the_backup_is_recorded_even_when_a_repair_after_it_fails(updating, monkeypatch):
+    # R79: the record was written only after fix() returned.
+    u = updating
+
+    def broken(*_a, **_k):
+        raise checks.InstallError("the loader step failed")
+    monkeypatch.setattr(checks, "fix", broken)
+    with pytest.raises(checks.InstallError):
+        checks.update_affinity(u.ctx)
+    rec = affinityupdate.record(u.prefix)
+    assert rec is not None and rec.backup == u.made[0] and rec.to_version == "3.3.4.5100"
