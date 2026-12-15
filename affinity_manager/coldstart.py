@@ -166,6 +166,10 @@ def adopt_by_moving(reg, install, name, *, base=None, progress=None,
     happen would be worse than no entry at all."""
     src = Path(install["path"])
     dest = Path(base or registry.base_dir()) / registry.dir_name(name)
+    # Checked before the move, not discovered by add() after it: a second
+    # .AffinityLinux with the same suggested name was moved, then refused,
+    # and left unmanaged in the base directory (R48).
+    name = reg.check_new(name, dest)
     plan = maintenance.plan_relocate(src, dest)
     notes = maintenance.relocate(plan, progress=progress,
                                  remove_source=remove_source)

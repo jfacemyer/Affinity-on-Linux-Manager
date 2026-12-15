@@ -277,7 +277,11 @@ class Registry:
                     "menu entries. Pick a name that differs by more than "
                     "punctuation.")
 
-    def add(self, name: str, path, *, installer_file=None, notes="") -> dict:
+    def check_new(self, name: str, path) -> str:
+        """What add() would refuse, raised before anything is done: a caller
+        that moves a folder first and registers it after checks here, so a
+        name that cannot be added never moves a prefix (R48). The name, as
+        add() would store it."""
         name = validate_name(name)
         if self.by_name(name):
             raise DuplicateName(f"A prefix named {name!r} is already managed.")
@@ -285,6 +289,11 @@ class Registry:
         resolved = Path(path).expanduser()
         if self.by_path(resolved):
             raise PathInUse(f"{resolved} is already managed.")
+        return name
+
+    def add(self, name: str, path, *, installer_file=None, notes="") -> dict:
+        name = self.check_new(name, path)
+        resolved = Path(path).expanduser()
         entry = {
             "name": name,
             "path": str(resolved),

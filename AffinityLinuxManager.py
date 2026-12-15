@@ -2927,6 +2927,13 @@ class FindDialog(SizedDialog):
                 f"The desktop refused to open {path}. It is still there; open "
                 "it by hand if you need to look.")
 
+    def _set_busy(self, busy: bool) -> None:
+        for button in (self.adopt_button, self.folder_button, self.open_button):
+            button.setEnabled(not busy)
+        self.tree.setEnabled(not busy)
+        if not busy:
+            self._selection_changed()           # Open folder follows the selection
+
     def _adopt(self):
         move = self.move_box.isChecked()
         added, problems, moved = 0, [], []
@@ -2952,9 +2959,19 @@ class FindDialog(SizedDialog):
                 except oplock.InUse as exc:
                     problems.append(f"{name}: {exc}")
                     continue
+                # Kept answering while it copies: a move across disks is a copy
+                # of gigabytes, and it froze the window (R48). The dialog is
+                # modal and its buttons are off, so nothing can be started
+                # from it meanwhile.
+                self._set_busy(True)
+
+                def step(pct, name=name):
+                    self.status.setText(f"Moving {name}: {pct}%")
+                    QApplication.processEvents()
+
                 try:
                     _, notes = coldstart.adopt_by_moving(
-                        self.reg, data, name, base=registry.base_dir())
+                        self.reg, data, name, base=registry.base_dir(), progress=step)
                     added += 1
                     moved += notes
                 except (maintenance.NotAPrefix, maintenance.DestinationInUse,
@@ -2964,6 +2981,7 @@ class FindDialog(SizedDialog):
                     problems.append(f"{name}: {e}")
                 finally:
                     self.manager.lock.release(name)
+                    self._set_busy(False)
                 continue
             try:
                 self.reg.add(name, path)
