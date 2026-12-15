@@ -406,3 +406,33 @@ def test_the_entry_falls_back_to_a_notification_and_an_older_entry_is_rewritten(
                                   f"/usr/bin/python3 -I {router} %u"))
     assert defaultentry.keep_router()
     assert entry.read_text() == text
+
+
+def test_without_xdg_mime_the_default_is_written_to_mimeapps_list(tmp_path, monkeypatch):
+    """R3: xdg-utils is not on every system; the old installer wrote
+    mimeapps.list itself. Other sections and lines are kept."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(defaultentry.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(defaultentry.subprocess, "run",
+                        lambda *a, **k: pytest.fail("xdg-mime is not there to run"))
+    mimeapps = tmp_path / "config" / "mimeapps.list"
+    mimeapps.parent.mkdir()
+    mimeapps.write_text("[Added Associations]\ntext/plain=kate.desktop;\n\n"
+                        "[Default Applications]\nx-scheme-handler/affinity=old.desktop;\n"
+                        "text/html=firefox.desktop;\n")
+    assert defaultentry.mimeapps_default("x-scheme-handler/affinity") == "old.desktop"
+    assert defaultentry.xdg_mime_default("aolm-signin.desktop", "x-scheme-handler/affinity") is None
+    assert defaultentry.xdg_mime_default("Affinity.desktop", "application/af") is None
+    text = mimeapps.read_text()
+    assert "x-scheme-handler/affinity=aolm-signin.desktop;" in text and "old.desktop" not in text
+    assert "text/plain=kate.desktop;" in text and "text/html=firefox.desktop;" in text
+    assert defaultentry.mimeapps_default("application/af") == "Affinity.desktop"
+    assert defaultentry.mimeapps_default("image/png") == ""
+
+
+def test_without_xdg_mime_a_new_mimeapps_list_is_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(defaultentry.shutil, "which", lambda _name: None)
+    assert defaultentry.xdg_mime_default("Affinity.desktop", "application/af") is None
+    assert (tmp_path / "config" / "mimeapps.list").read_text() == \
+        "[Default Applications]\napplication/af=Affinity.desktop;\n"

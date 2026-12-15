@@ -212,15 +212,79 @@ def _write(path: Path, lines: list[str]) -> None:
     tmp.replace(path)
 
 
+def _config_dir() -> Path:
+    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    return Path(config).expanduser() if config else Path.home() / ".config"
+
+
+MIMEAPPS_DEFAULTS = "[Default Applications]"
+
+
+def mimeapps_default(mime: str) -> str:
+    """The user's own default for a type in mimeapps.list, "" for none: what
+    xdg-mime would answer, for a system without it."""
+    try:
+        lines = (_config_dir() / "mimeapps.list").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    section = ""
+    for line in lines:
+        text = line.strip()
+        if text.startswith("["):
+            section = text
+        elif section == MIMEAPPS_DEFAULTS and text.partition("=")[0].strip() == mime:
+            return text.partition("=")[2].split(";")[0].strip()
+    return ""
+
+
+def write_mimeapps_default(entry_name: str, mime: str) -> str | None:
+    """Set one default in the user's mimeapps.list directly, as the old
+    installer did: for a system without xdg-mime (R3). Other lines and
+    sections are kept. An error message, or None."""
+    path = _config_dir() / "mimeapps.list"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"{mime}: {exc}"
+    line = f"{mime}={entry_name};"
+    out, section, done = [], "", False
+    for raw in lines:
+        text = raw.strip()
+        if text.startswith("["):
+            if section == MIMEAPPS_DEFAULTS and not done:
+                out.append(line)
+                done = True
+            section = text
+        elif section == MIMEAPPS_DEFAULTS and text.partition("=")[0].strip() == mime:
+            if not done:
+                out.append(line)
+                done = True
+            continue
+        out.append(raw)
+    if not done:
+        if section != MIMEAPPS_DEFAULTS:
+            if out and out[-1].strip():
+                out.append("")
+            out.append(MIMEAPPS_DEFAULTS)
+        out.append(line)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write(path, out)
+    except OSError as exc:
+        return f"{mime}: {exc}"
+    return None
+
+
 def xdg_mime_default(entry_name: str, mime: str) -> str | None:
     """Set one default handler; an error message, or None.
 
     xdg-mime writes mimeapps.list in the config directory and, where that
-    directory does not exist yet, fails while still exiting 0."""
-    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    directory does not exist yet, fails while still exiting 0. Without
+    xdg-mime (xdg-utils is not on every system) the file is written here."""
+    if shutil.which("xdg-mime") is None:
+        return write_mimeapps_default(entry_name, mime)
     try:
-        (Path(config).expanduser() if config else Path.home() / ".config").mkdir(
-            parents=True, exist_ok=True)
+        _config_dir().mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
     try:
@@ -371,7 +435,10 @@ def _write_url_handler(notes: list[str]) -> None:
 
 def query_default(mime: str) -> str | None:
     """The desktop entry the desktop opens a type with: its file name, "" for
-    none, or None when xdg-mime cannot say."""
+    none, or None when xdg-mime cannot say. Without xdg-mime, the user's
+    mimeapps.list says."""
+    if shutil.which("xdg-mime") is None:
+        return mimeapps_default(mime)
     try:
         result = subprocess.run(["xdg-mime", "query", "default", mime],
                                 capture_output=True, text=True, timeout=30, check=False)
