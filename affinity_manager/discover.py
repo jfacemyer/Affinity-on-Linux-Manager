@@ -80,7 +80,12 @@ def _scan(root: Path, depth: int, seen: set[str], out: list[Path]) -> None:
         # upgrade, its snapshots, and the brief names of one in progress. They
         # belong to the install beside them, and offering P.previous for
         # adoption would invite launching the copy that exists to go back to.
-        if appimage.sibling_role(entry) and appimage.is_install(appimage.sibling_role(entry)[1]):
+        # The transient names (P.installing, P.removing, P.previous.removing)
+        # are skipped whether or not P is there: a first install that was cut
+        # short has no P yet, and a delete in progress is never a prefix to
+        # adopt (R41).
+        role = appimage.sibling_role(entry)
+        if role and (role[0] in appimage.TRANSIENT or appimage.is_install(role[1])):
             continue
         # Every Wine prefix, not only the ones with Affinity in them. A prefix
         # whose install was interrupted has drive_c and dosdevices and no

@@ -1023,3 +1023,30 @@ def test_an_install_can_be_managed_as_a_regular_prefix_and_still_upgraded(env):
 def test_only_an_appimage_install_can_be_made_regular(tmp_path):
     with pytest.raises(appimage.AppImageError, match="not an AppImage install"):
         appimage.make_regular(make_prefix(tmp_path / "plain"))
+
+
+def test_leftovers_of_a_cut_short_install_or_delete_are_not_offered(env, monkeypatch):
+    # R41: P.installing (no P yet) and P.previous.removing were offered for adoption.
+    from affinity_manager import discover
+    tmp, home = env
+    for name in (".affinity-appimage-wineprefix.installing",
+                 ".other-wineprefix.previous.removing"):
+        make_prefix(home / name)
+    monkeypatch.setattr(discover, "search_roots", lambda: [home])
+    monkeypatch.setattr(discover, "remembered_paths", lambda: [])
+    assert discover.find_installations() == []
+
+
+def test_a_cut_short_delete_of_the_kept_install_is_reported_and_finished(env):
+    # R41: "Delete the kept install" renames P.previous to P.previous.removing
+    # first; cut short there, nothing named or removed it.
+    tmp, home = env
+    old, new, P, _ = _two(tmp, home)
+    appimage.upgrade(appimage.plan_upgrade(new, P))
+    prev = appimage.previous_of(P)
+    doomed = prev.with_name(prev.name + appimage.REMOVING)
+    prev.rename(doomed)
+    assert "did not finish" in appimage.interrupted(P)
+    notes = appimage.resume(P)
+    assert not doomed.exists() and any(doomed.name in n for n in notes)
+    assert appimage.interrupted(P) is None
