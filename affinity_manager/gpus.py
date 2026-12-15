@@ -16,6 +16,11 @@ At launch it becomes the variables the driver in charge reads:
 
 A laptop whose display runs on its integrated GPU while a faster one sits
 idle gets a suggestion on the GPU row, never a switch made for him.
+
+A prefix the old installer made may carry its choice in .gpu_config
+("nvidia_0", "amd_1", "intel_0" or "auto": a maker and a place among that
+maker's cards in PCI order). Until a choice is made here, that one is kept
+(queue O4, his word 2026-12-15: keep the previous choice, offer the others).
 """
 
 from __future__ import annotations
@@ -24,6 +29,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CHOICE_FILE = ".affinity-manager-gpu"
+OLD_CHOICE_FILE = ".gpu_config"         # the old installer's
+DEFAULT_MARK = "default"                # chosen here: the system default, over an old choice
+OLD_MAKERS = {"nvidia": "10de", "amd": "1002", "intel": "8086"}
 PCI_IDS = (Path("/usr/share/hwdata/pci.ids"), Path("/usr/share/misc/pci.ids"))
 VENDORS = {"8086": "Intel", "1002": "AMD", "10de": "NVIDIA"}
 MESA_DRIVERS = {"amdgpu", "radeon", "i915", "xe", "nouveau"}
@@ -127,21 +135,50 @@ def find(key: str | None, gpus: list[Gpu]) -> Gpu | None:
     return same[0] if same else None
 
 
-def chosen(prefix) -> str | None:
-    """The saved choice for a prefix, or None for the system default."""
+def old_choice(prefix, gpus: list[Gpu] | None = None) -> Gpu | None:
+    """The GPU the old installer's .gpu_config names, found among these (the
+    old installer's own fallback for a place past the end: the maker's
+    first); None for "auto", no file, or no card of that maker."""
+    text = _read(Path(prefix).expanduser() / OLD_CHOICE_FILE).lower()
+    maker, _, place = text.partition("_")
+    vendor = OLD_MAKERS.get(maker)
+    if vendor is None or not place.isdigit():
+        return None
+    found = listing() if gpus is None else gpus
+    same = sorted((g for g in found if g.vendor == vendor), key=lambda g: g.pci)
+    if not same:
+        return None
+    return same[int(place)] if int(place) < len(same) else same[0]
+
+
+def chosen_here(prefix) -> bool:
+    """Whether a choice was made in the manager (the default included)."""
+    return bool(_read(Path(prefix).expanduser() / CHOICE_FILE))
+
+
+def chosen(prefix, gpus: list[Gpu] | None = None) -> str | None:
+    """The saved choice for a prefix, or None for the system default: the
+    manager's, else the old installer's."""
     text = _read(Path(prefix).expanduser() / CHOICE_FILE)
-    return text or None
+    if text:
+        return None if text == DEFAULT_MARK else text
+    old = old_choice(prefix, gpus)
+    return old.key if old is not None else None
 
 
 def choose(prefix, gpu: Gpu | None) -> None:
     """Save (or, with None, forget) the choice. A file in the prefix, not the
     registry, so it travels with clones and needs no stopped Wine: it only
-    changes how Affinity is launched."""
-    path = Path(prefix).expanduser() / CHOICE_FILE
-    if gpu is None:
-        path.unlink(missing_ok=True)
-    else:
+    changes how Affinity is launched. Choosing the default over an old
+    installer's choice is saved too, or the old one would come back."""
+    prefix = Path(prefix).expanduser()
+    path = prefix / CHOICE_FILE
+    if gpu is not None:
         path.write_text(gpu.key + "\n")
+    elif _read(prefix / OLD_CHOICE_FILE).lower() not in ("", "auto"):
+        path.write_text(DEFAULT_MARK + "\n")
+    else:
+        path.unlink(missing_ok=True)
 
 
 def env_for(gpu: Gpu | None) -> dict[str, str]:
@@ -161,10 +198,11 @@ def env_for(gpu: Gpu | None) -> dict[str, str]:
 def launch_env(prefix, gpus: list[Gpu] | None = None) -> dict[str, str]:
     """For commands.launch_env: the chosen GPU's variables, or nothing for
     the default or a chosen GPU that is no longer there."""
-    key = chosen(prefix)
+    found = listing() if gpus is None else gpus
+    key = chosen(prefix, found)
     if key is None:
         return {}
-    return env_for(find(key, listing() if gpus is None else gpus))
+    return env_for(find(key, found))
 
 
 def suggestion(gpus: list[Gpu]) -> Gpu | None:

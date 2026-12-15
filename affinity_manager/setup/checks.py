@@ -1466,7 +1466,7 @@ class GpuCheck(Check):
 
     def status(self, ctx: Context) -> Status:
         found = _gpus(ctx)
-        key = gpus.chosen(ctx.prefix)
+        key = gpus.chosen(ctx.prefix, found)
         values = {"gpus": found, "chosen": key}
         if not found:
             return Status(State.UNKNOWN, "the kernel lists no GPU", values=values)
@@ -1477,7 +1477,8 @@ class GpuCheck(Check):
                 return Status(State.OK, f"the GPU chosen here ({key}) is not in this computer "
                               f"now, so Affinity runs on the default, {first.name if first else '?'}",
                               advice="Gone", values=values)
-            return Status(State.OK, f"{picked.name}, chosen here", values=values)
+            where = "here" if gpus.chosen_here(ctx.prefix) else "in the old installer"
+            return Status(State.OK, f"{picked.name}, chosen {where}", values=values)
         faster = gpus.suggestion(found)
         if faster is not None and first is not None:
             values["suggest"] = faster.key
@@ -1547,7 +1548,7 @@ class OpenClCheck(Check):
         icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
         if not icds:
             found = _gpus(ctx)
-            gpu = gpus.find(gpus.chosen(ctx.prefix), found) or gpus.default(found)
+            gpu = gpus.find(gpus.chosen(ctx.prefix, found), found) or gpus.default(found)
             return Status(State.OK, "no OpenCL driver is installed on this system; "
                           + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
