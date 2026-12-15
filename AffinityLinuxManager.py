@@ -3303,7 +3303,7 @@ class BackupDialog(SizedDialog):
                     self.sizes[level] = 0
         finally:
             QApplication.restoreOverrideCursor()
-        self.size = self.sizes[backups.LEVEL_FULL]
+        self.backup_size = self.sizes[backups.LEVEL_FULL]
 
         layout = QVBoxLayout(self)
         layout.addWidget(kinds_legend("backup", KEEPING_KINDS))
@@ -3404,11 +3404,11 @@ class BackupDialog(SizedDialog):
 
     def _level_changed(self):
         uistate.put("backup-level", self.level())
-        self.size = self.sizes[self.level()]
+        self.backup_size = self.sizes[self.level()]
         full = self.level() == backups.LEVEL_FULL
         self.host.setEnabled(full)
         self.host.setChecked(full)
-        self.where_label.setText(f"<b>Where</b> — about {probe.human_size(self.size)}")
+        self.where_label.setText(f"<b>Where</b> — about {probe.human_size(self.backup_size)}")
         self._check()
 
     def _add_location(self, loc):
@@ -3416,10 +3416,10 @@ class BackupDialog(SizedDialog):
         radio.setProperty("location", loc)
         self.group.addButton(radio)
         self.locations_box.addWidget(radio)
-        note = QLabel(loc.describe(self.size))
+        note = QLabel(loc.describe(self.backup_size))
         note.setWordWrap(True)
         note.setObjectName("cautionText" if (loc.same_disk or not loc.usable
-                                             or loc.free < self.size * 1.05)
+                                             or loc.free < self.backup_size * 1.05)
                            else "descriptionLabel")
         note.setContentsMargins(26, 0, 0, 4)
         self.locations_box.addWidget(note)
@@ -3444,7 +3444,7 @@ class BackupDialog(SizedDialog):
         # Only Affinity itself stops a backup. Leftovers from old sessions
         # with no wineserver write nothing, so they cannot tear the copy.
         loc = self.chosen_location()
-        ok = bool(loc) and not self.banner.blocks() and loc.usable and loc.free >= self.size * 1.05
+        ok = bool(loc) and not self.banner.blocks() and loc.usable and loc.free >= self.backup_size * 1.05
         self.ok.setEnabled(ok)
         if loc and loc.same_disk:
             self.status.setText(
@@ -3465,7 +3465,7 @@ class BackupDialog(SizedDialog):
             self.plan = backups.plan_backup(
                 self.entry["name"], self.prefix, loc.path,
                 label=self.label.text(), include_host=self.host.isChecked(),
-                size=self.size, level=self.level())
+                size=self.backup_size, level=self.level())
         except (backups.BackupError, maintenance.NotEnoughSpace, OSError) as exc:
             QMessageBox.warning(self, "Cannot back up there", str(exc))
             return
