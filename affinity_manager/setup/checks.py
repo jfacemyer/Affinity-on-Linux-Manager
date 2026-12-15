@@ -111,11 +111,11 @@ def _piece(ctx: Context, kind: str) -> Path:
     return _piece_artifact(ctx, art)
 
 
-def _winetricks(ctx: Context, *verbs: str) -> None:
+def _winetricks(ctx: Context, *verbs: str, installed: Callable[[], bool] | None = None) -> None:
     require_quiet(ctx.prefix)
     script = _piece(ctx, "winetricks") / "winetricks"
     for verb in verbs:
-        winerun.winetricks(ctx, verb, script)
+        winerun.winetricks(ctx, verb, script, installed)
 
 
 def _place(source: Path, dest: Path) -> None:
@@ -549,7 +549,10 @@ class DotNetCheck(Check):
         # 11.22): put back the Windows 11 it had.
         winver = WindowsVersionCheck("winver", "", "")
         was_right = winver.status(ctx).state is State.OK
-        _winetricks(ctx, "dotnet48")
+        # Go by what is in the prefix, not by winetricks' exit: .NET can be
+        # complete while its setup reports an error (the old installer's
+        # _configure_wine_component, queue O5).
+        _winetricks(ctx, "dotnet48", installed=lambda: self.status(ctx).state is State.OK)
         if was_right and winver.status(ctx).state is not State.OK:
             winver.install(ctx)
             ctx.log("Set the Windows version back to Windows 11 after .NET")
