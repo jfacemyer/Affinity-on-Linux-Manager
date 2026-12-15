@@ -1765,6 +1765,15 @@ def install_new(ctx: Context, *, skip: Collection[str] = (),
     finally:
         if queue is not None:
             queue.stop()
+    # Rows done early can be undone by later steps: wineboot puts back the
+    # per-namespace winmds, a later Wine start dropped font registrations
+    # under wine-tkg. The old installer re-ran those repairs at the very
+    # end; here every row is looked at once more and anything that now needs
+    # it is set up again (R4). Not the ones that ask the user something, and
+    # not one already let go on the way (WebView2).
+    again = set(skip) | {c.key for c in components() if c.needs_interaction or c.carries_on}
+    ctx.log("Checking every part once more")
+    done += fix(ctx, None, include_updates=False, skip=again, on_step=step)
     by_key = {c.key: c for c in components()}
     st = by_key["affinity"].status(ctx)
     if st.state is not State.OK:

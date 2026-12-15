@@ -54,3 +54,35 @@ def test_a_required_piece_still_stops_the_install(parts, tmp_path):
 
 def test_webview2_is_the_one_that_carries_on():
     assert [c.key for c in checks.components() if c.carries_on] == ["webview2"]
+
+
+@dataclass
+class Undoes(Fake):
+    """A later step that takes an earlier row's work away (wineboot putting
+    the winmds back, a Wine start dropping font registrations)."""
+    undoes: str = ""
+
+    def install(self, ctx):
+        super().install(ctx)
+        ctx.options["done"].discard(self.undoes)
+
+
+def test_an_install_ends_by_setting_up_again_what_a_later_step_undid(monkeypatch, tmp_path):
+    """R4: the old installer re-ran the winmd clean-up, the OpenCL override
+    and the font repair at the very end."""
+    ran = []
+
+    class Counted(Fake):
+        def install(self, ctx):
+            ran.append(self.key)
+            super().install(ctx)
+
+    comps = [Counted("wine", "Wine", ""), Counted("fonts", "Fonts", ""),
+             Undoes("late", "Late", "", undoes="fonts"),
+             Counted("affinity", "Affinity", "", needs_interaction=True)]
+    monkeypatch.setattr(checks, "components", lambda: comps)
+    monkeypatch.setattr(checks, "fixable", lambda _c: True)
+    lines = []
+    checks.install_new(Context(prefix=tmp_path / "p", log=lines.append))
+    assert ran == ["wine", "fonts", "affinity", "fonts"]
+    assert "Checking every part once more" in lines
