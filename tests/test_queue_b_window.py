@@ -59,3 +59,34 @@ def test_rename_during_an_operation_says_not_now(monkeypatch):
     app.ManagerWindow.rename_selected(win)
     assert said and said[0][0] == "Not now" and "Clone from Other" in said[0][1]
     assert "rename_button" in app.ManagerWindow.BUSY_BUTTONS
+
+
+def test_a_move_is_logged(tmp_path, monkeypatch):
+    # R65: entry is the registry's live dict, which the move updates in place.
+    import types
+
+    from affinity_manager import oplock, prefixlog, probe, registry, renaming
+    reg = registry.Registry(tmp_path / "prefixes.json")
+    reg.add("P", tmp_path / "old")
+    entry = reg.by_name("P")
+
+    class Dialog:
+        def __init__(self, *_a):
+            pass
+
+        def exec(self):
+            return app.QDialog.DialogCode.Accepted
+
+        def result(self):
+            return "P", tmp_path / "new"
+
+    monkeypatch.setattr(app, "RenameMoveDialog", Dialog)
+    monkeypatch.setattr(probe, "running_pids", lambda _p: [])
+    monkeypatch.setattr(renaming, "move", lambda r, name, dest: (r.repoint(name, dest), [])[1])
+    logged = []
+    monkeypatch.setattr(prefixlog, "write", lambda name, text: logged.append((name, text)))
+    status = types.SimpleNamespace(setText=lambda _t: None)
+    win = types.SimpleNamespace(lock=oplock.OperationLock(), reg=reg, status=status,
+                                selected_entry=lambda: entry, refresh=lambda: None)
+    app.ManagerWindow.rename_selected(win)
+    assert logged == [("P", f"Prefix moved to {tmp_path / 'new'}")]

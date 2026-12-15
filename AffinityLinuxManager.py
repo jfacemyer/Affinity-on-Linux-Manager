@@ -6745,6 +6745,9 @@ class ManagerWindow(QMainWindow):
         if not entry:
             return
         old = entry["name"]
+        # The registry's own dict: renaming.move repoints it in place, so the
+        # path before has to be kept now or a move is never logged (R65).
+        before = entry["path"]
         held = self.lock.held
         if held is not None:
             # The running operation, its Setup page and its log are all keyed by
@@ -6777,9 +6780,9 @@ class ManagerWindow(QMainWindow):
                 self, "Not moved",
                 (f"{old} is now {new}, but its folder was not moved:\n\n{exc}"
                  if new != old else f"The folder was not moved:\n\n{exc}"))
-        moved = self.reg.by_name(new)["path"] if self.reg.by_name(new) else entry["path"]
+        moved = self.reg.by_name(new)["path"] if self.reg.by_name(new) else before
         what = ([f"renamed from {old}"] if new != old else []) + \
-               ([f"moved to {moved}"] if moved != entry["path"] else [])
+               ([f"moved to {moved}"] if moved != before else [])
         if what:
             prefixlog.write(new, "Prefix " + " and ".join(what))
             self.status.setText(f"{new}: " + " and ".join(what) + ".")
