@@ -106,7 +106,13 @@ class WineColorsCheck(checks.Check):
     def status(self, ctx: Context) -> Status:
         colors = {n: checks._string(v) for n, v in checks._reg(ctx.prefix, "user.reg", COLORS_KEY).items()}
         chose_light = checks._string(checks._reg(ctx.prefix, "user.reg", MANAGER_KEY).get(COLORS_MARK)) == "light"
+        styled = checks._string(checks._reg(ctx.prefix, "user.reg", THEME_KEY).get("ThemeActive")) != "0"
         if all(colors.get(n) == v for n, v in DARK.items()):
+            if styled:
+                # aero.msstyles paints over the colors: the old installer
+                # turned the visual style off with them.
+                return Status(State.MISSING, "the dark colors are set, but Wine's visual style "
+                              "is on and paints over them", values={"now": "default"})
             return Status(State.OK, "dark, to match Affinity", values={"now": "dark"})
         if chose_light:
             return Status(State.OK, "Wine's own light colors (chosen)", values={"now": "light"})

@@ -94,6 +94,7 @@ def build_prefix(root: Path) -> Path:
         r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
         r"Software\\Wine\\AppDefaults\\msedgewebview2.exe": {"Version": '"win7"'},
         r"Control Panel\\Colors": {n: f'"{v}"' for n, v in winelook.DARK.items()},
+        r"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager": {"ThemeActive": '"0"'},
     }))
     (p / "winetricks.log").write_text("dotnet48\nvcrun2022\ncorefonts\nmsxml3\nmsxml6\n")
     app = p / "drive_c" / "Program Files" / "Affinity" / "Affinity"

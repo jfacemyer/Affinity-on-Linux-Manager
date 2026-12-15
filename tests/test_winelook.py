@@ -199,3 +199,33 @@ def test_the_registration_affinity_3_3_writes_is_fine(ctx):
 def test_no_registration_is_not_a_fault(ctx):
     assert winelook.url_command_exe(ctx) is None
     assert comp("launcher").status(ctx).state is State.OK
+
+
+def test_dark_colors_under_an_active_visual_style_are_not_dark(ctx):
+    """aero.msstyles paints over [Control Panel\\Colors]; the old installer
+    set ThemeActive=0 with the colors, and so does the row."""
+    regfile.set_values(ctx.prefix / "user.reg", winelook.THEME_KEY,
+                       {f'"{n}"': f'"{n}"={v}' for n, v in winelook.LIGHT_THEME.items()})
+    row = comp("colors")
+    st = row.status(ctx)
+    assert st.state is State.MISSING and "visual style" in st.detail
+    row.install(ctx)
+    assert user(ctx, winelook.THEME_KEY)['"ThemeActive"'] == '"ThemeActive"="0"'
+    assert row.status(ctx).state is State.OK
+
+
+def test_the_dark_set_is_the_old_installers(ctx):
+    """Every value the old installer's 12-02 prefix shows, less the misspelled
+    one and the two Wine defaults its import never touched."""
+    from_12_02 = {
+        "ActiveBorder": "49 54 58", "ActiveTitle": "49 54 58", "AppWorkSpace": "60 64 72",
+        "Background": "49 54 58", "ButtonDkShadow": "154 154 154", "ButtonFace": "49 54 58",
+        "ButtonHilight": "119 126 140", "ButtonLight": "60 64 72", "ButtonShadow": "60 64 72",
+        "ButtonText": "219 220 222", "GradientActiveTitle": "49 54 58",
+        "GradientInactiveTitle": "49 54 58", "GrayText": "155 155 155", "Hilight": "119 126 140",
+        "HilightText": "255 255 255", "InactiveBorder": "49 54 58", "InactiveTitle": "49 54 58",
+        "InactiveTitleText": "219 220 222", "InfoText": "159 167 180", "InfoWindow": "49 54 58",
+        "Menu": "49 54 58", "MenuBar": "49 54 58", "MenuHilight": "119 126 140",
+        "MenuText": "219 220 222", "Scrollbar": "73 78 88", "TitleText": "219 220 222",
+        "Window": "35 38 41", "WindowFrame": "49 54 58", "WindowText": "219 220 222"}
+    assert winelook.DARK == from_12_02
