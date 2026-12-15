@@ -147,3 +147,23 @@ def test_wayland_first_is_advice_and_switched_only_on_a_click(ctx, value):
 def test_x11_then_wayland_is_not_flagged(ctx):
     regfile.set_values(ctx.prefix / "user.reg", winelook.DRIVERS_KEY, {'"Graphics"': '"Graphics"="x11,wayland"'})
     assert not comp("display").status(ctx).advice
+
+
+# ── OpenCL's leftover override (O3) ──────────────────────────────────────────
+
+def test_a_leftover_opencl_off_is_removed_where_the_wine_does_not_need_it(ctx):
+    reg = ctx.prefix / "user.reg"
+    regfile.set_values(reg, r"Software\\Wine\\DllOverrides", {'"opencl"': '"opencl"=""'})
+    row = comp("opencl")
+    st = row.status(ctx)
+    assert st.state is State.BROKEN and "older Wine" in st.detail
+    assert comp("opencl") in [c for c, _b, _a in checks.fix(ctx)]
+    assert '"opencl"' not in user(ctx, r"Software\\Wine\\DllOverrides")
+    assert row.status(ctx).state is State.OK
+    assert '"d3d12"' in user(ctx, r"Software\\Wine\\DllOverrides")       # the rest stays
+
+
+def test_an_opencl_override_with_a_value_is_not_the_leftover(ctx):
+    regfile.set_values(ctx.prefix / "user.reg", r"Software\\Wine\\DllOverrides",
+                       {'"opencl"': '"opencl"="native,builtin"'})
+    assert comp("opencl").status(ctx).state is State.OK

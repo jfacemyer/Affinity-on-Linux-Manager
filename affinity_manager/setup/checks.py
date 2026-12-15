@@ -1544,6 +1544,9 @@ class OpenClCheck(Check):
         why = commands.opencl_off(build, _cat(ctx))
         if why:
             return Status(State.OK, why, advice=OPENCL_OFF)
+        if self._stale_override(ctx):
+            return Status(State.BROKEN, "a setting left in this prefix from an older Wine turns "
+                          "OpenCL off; this Wine does not need it")
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
         icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
         if not icds:
@@ -1552,6 +1555,23 @@ class OpenClCheck(Check):
             return Status(State.OK, "no OpenCL driver is installed on this system; "
                           + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
+
+    # The old installer wrote opencl="" (off) into the prefix on the Wine
+    # builds where OpenCL hangs Affinity's start, and a Wine change swaps
+    # only the Wine: the setting stayed, and OpenCL stayed off for good on
+    # a build that works (queue O3, its disable_opencl_if_needed). The
+    # manager turns it off at launch instead, so the registry's is always
+    # a leftover when the launch would leave OpenCL on.
+    OVERRIDES = r"Software\\Wine\\DllOverrides"
+
+    def _stale_override(self, ctx: Context) -> bool:
+        data = _reg(ctx.prefix, "user.reg", self.OVERRIDES).get("opencl")
+        return data is not None and _string(data) == ""
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if regfile.remove_values(ctx.prefix / "user.reg", self.OVERRIDES, ["opencl"]):
+            ctx.log("Removed the leftover setting that turned OpenCL off")
 
 
 WINE_AND_WINDOWS = "Wine and Windows"

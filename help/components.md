@@ -174,7 +174,7 @@ Project: [Affinity on Linux loader](https://github.com/jfacemyer/AffinityOnLinux
 
 OpenCL lets programs run calculations on the GPU. Affinity uses it to speed up live filters and adjustments; without it they run on the CPU, more slowly.
 
-On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch. The row shows on or off and why; when it is off because no OpenCL driver is installed, it names the driver for the GPU Affinity runs on (Intel's compute runtime, ROCm or Mesa's rusticl for AMD, NVIDIA's own).
+On some drivers it deadlocks Affinity, so the Wine build's entry in the manager's list says whether it is turned off at launch. The row shows on or off and why; when it is off because no OpenCL driver is installed, it names the driver for the GPU Affinity runs on (Intel's compute runtime, ROCm or Mesa's rusticl for AMD, NVIDIA's own). A prefix the old installer set up on an older Wine can carry a setting that keeps OpenCL off on any Wine; the row then says so, and **Repair** removes it.
 
 ## AppImage
 
