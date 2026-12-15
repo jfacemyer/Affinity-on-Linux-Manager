@@ -1438,6 +1438,15 @@ class CarrySettingsDialog(SizedDialog):
                     f"No Affinity settings were found in {chosen}.\n\n"
                     "Choose a prefix, or the Settings folder inside one.")
                 return
+            if prefsseed.is_within(source.path, self.dest_prefix):
+                # The prefix being copied into: Replace would set its Settings
+                # aside and then copy from the folder it had just moved (R47).
+                QMessageBox.warning(
+                    self, "That is this prefix",
+                    f"{chosen} is in {self.dest_prefix}, the prefix the settings are "
+                    "being copied into. Choose another prefix, a backup, or the "
+                    "Settings folder inside one.")
+                return
             self.manual = source
             self._describe(source)
             return              # show what it found before copying it
@@ -4749,7 +4758,7 @@ class ManagerWindow(QMainWindow):
             return
         try:
             result = prefsseed.seed(source, destination, mode=dialog.mode())
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._busy_done("Copying settings failed", owner=entry["name"])
             # In REPLACE mode the old settings have already been renamed aside
             # by now, so the prefix has no Settings folder at all and the only
