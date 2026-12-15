@@ -8,6 +8,7 @@ were at the backup but as the user has left them since.
 """
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -441,3 +442,46 @@ def test_an_unwritable_location_names_the_folder_in_the_way(world, tmp_path):
         assert str(locked) in loc.describe(1)
     finally:
         locked.chmod(0o755)
+
+
+# ── the shared Wine build (R11) ──────────────────────────────────────────────
+
+def _store_linked(world):
+    """The prefix as the manager makes it: its Wine link points into the
+    shared store, outside the prefix."""
+    build = world.tmp / "base" / "Store" / "wine" / "12.0-rc1-r5"
+    (build / "bin").mkdir(parents=True)
+    (build / "bin" / "wine").write_text("#!/bin/sh\n")
+    (build / "lib").mkdir()
+    (build / "lib" / "winex11.so").write_bytes(b"ELF" + b"x" * 500)
+    (world.prefix / "Affinity-on-Linux-Wine").symlink_to(build)
+    shutil.rmtree(world.prefix / "ElementalWarrior-wine-11.12")
+    (world.prefix / "ElementalWarriorWine").unlink()
+    return build
+
+
+def test_a_whole_prefix_backup_carries_the_wine_it_links_to(world):
+    build = _store_linked(world)
+    b = take(world)
+    assert b.wine == {"name": "12.0-rc1-r5", "path": str(build)}
+    assert (b.path / "wine" / "12.0-rc1-r5" / "lib" / "winex11.so").read_bytes().startswith(b"ELF")
+    assert os.readlink(b.path / "prefix" / "Affinity-on-Linux-Wine") == str(build)
+    assert backups.verify(b) == []
+
+
+def test_a_restore_puts_back_the_wine_clean_removed(world):
+    build = _store_linked(world)
+    b = take(world)
+    shutil.rmtree(build)                        # Clean: no listed prefix used it
+    notes = backups.restore(backups.plan_restore(b, restore_host=False))
+    assert (build / "bin" / "wine").is_file() and (build / "lib" / "winex11.so").is_file()
+    assert (world.prefix / "Affinity-on-Linux-Wine" / "bin" / "wine").is_file()
+    assert any("Wine 12.0-rc1-r5 put back" in n for n in notes)
+
+
+def test_a_restore_leaves_a_wine_that_is_there_alone(world):
+    build = _store_linked(world)
+    b = take(world)
+    (build / "marker").write_text("still the store's")
+    notes = backups.restore(backups.plan_restore(b, restore_host=False))
+    assert (build / "marker").is_file() and not any("put back at" in n for n in notes)
