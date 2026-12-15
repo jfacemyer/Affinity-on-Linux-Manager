@@ -4426,6 +4426,9 @@ class ManagerWindow(QMainWindow):
         self._update_thread = None
         if selfupdate.current() is not None:
             QTimer.singleShot(0, self._start_update_check)
+        fetch_failed = selfupdate.fetch_failed()
+        if fetch_failed:
+            QTimer.singleShot(0, lambda: self._offer_retry(fetch_failed))
         QTimer.singleShot(0, self._check_affinity_release)
         # A window left open for days still asks once a day.
         self._release_timer = QTimer(self)
@@ -4471,7 +4474,27 @@ class ManagerWindow(QMainWindow):
         self._update_thread.found.connect(self._offer_update)
         self._update_thread.start()
 
+    def _offer_retry(self, why: str):
+        """The launcher could not get the newest copy (a download cut off, a
+        hotel Wi-Fi page answering instead) and started the one it had (R39):
+        say so, and offer to try again. A newer release found by the update
+        check replaces this with its own offer."""
+        if self._update is not None:
+            return
+        self.update_label.setText(
+            f"The manager could not get its newest version, so it started the copy it "
+            f"already had.\n{why}")
+        self.update_label.setWordWrap(True)
+        self.update_now.setText("Try again")
+        self.update_now.setEnabled(selfupdate.restart_command() is not None)
+        for button in self.update_release_buttons:
+            button.hide()
+        self.update_bar.show()
+
     def _offer_update(self, release):
+        self.update_now.setText("Update and restart")
+        for button in self.update_release_buttons:
+            button.show()
         self._update = release
         self.update_label.setText(
             f"Version {release.tag.lstrip('v')} of the manager is available "
@@ -5059,6 +5082,9 @@ class ManagerWindow(QMainWindow):
         for button in (whats_new, self.update_now, later, skip):
             button.setMinimumHeight(28)
             update_layout.addWidget(button)
+        # Shown for a newer release; hidden when the bar says the newest copy
+        # could not be fetched (_offer_retry), which has no release to describe.
+        self.update_release_buttons = (whats_new, skip)
         self.update_bar.hide()
         main_layout.addWidget(self.update_bar)
 

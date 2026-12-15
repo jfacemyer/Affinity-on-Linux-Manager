@@ -90,3 +90,40 @@ def test_a_move_is_logged(tmp_path, monkeypatch):
                                 selected_entry=lambda: entry, refresh=lambda: None)
     app.ManagerWindow.rename_selected(win)
     assert logged == [("P", f"Prefix moved to {tmp_path / 'new'}")]
+
+
+def test_a_failed_update_is_said_with_a_way_to_try_again(monkeypatch):
+    # R39 (Joshua: "An alert and option should be given").
+    import types
+
+    from affinity_manager import selfupdate
+
+    class W:
+        def __init__(self):
+            self.text, self.enabled, self.visible = "", True, None
+
+        def setText(self, t):
+            self.text = t
+
+        def setEnabled(self, e):
+            self.enabled = e
+
+        def setWordWrap(self, _w):
+            pass
+
+        def show(self):
+            self.visible = True
+
+        def hide(self):
+            self.visible = False
+
+    monkeypatch.setattr(selfupdate, "restart_command", lambda: ["py", "/kept/launcher.py"])
+    win = types.SimpleNamespace(_update=None, update_label=W(), update_now=W(),
+                                update_bar=W(), update_release_buttons=(W(), W()))
+    app.ManagerWindow._offer_retry(win, "could not download (IncompleteRead)")
+    assert win.update_bar.visible and win.update_now.text == "Try again" and win.update_now.enabled
+    assert "IncompleteRead" in win.update_label.text
+    assert all(b.visible is False for b in win.update_release_buttons)
+    assert selfupdate.fetch_failed({"AFFINITY_MANAGER_FETCH_FAILED": " why "}) == "why"
+    assert "AFFINITY_MANAGER_FETCH_FAILED" not in selfupdate.restart_env(
+        {"AFFINITY_MANAGER_FETCH_FAILED": "why"})

@@ -104,6 +104,13 @@ def skip(release: Release) -> None:
     settings.set(SKIP_KEY, release.tag)
 
 
+def fetch_failed(environ: dict[str, str] | None = None) -> str:
+    """Why the launcher started an older copy than the newest release, or ""
+    (AFFINITY_MANAGER_FETCH_FAILED, which it sets when a download failed)."""
+    env = os.environ if environ is None else environ
+    return env.get("AFFINITY_MANAGER_FETCH_FAILED", "").strip()
+
+
 def restart_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     """The environment for the relaunched launcher.
 
@@ -114,6 +121,7 @@ def restart_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     env["AFFINITY_MANAGER_REPO"] = repo()
     env.pop("AFFINITY_MANAGER_BRANCH", None)
     env.pop("AFFINITY_MANAGER_FROM_URL", None)
+    env.pop("AFFINITY_MANAGER_FETCH_FAILED", None)
     return env
 
 
