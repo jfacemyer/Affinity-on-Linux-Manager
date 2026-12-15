@@ -201,12 +201,15 @@ def _is_wine(entry: Path, comm: str) -> bool:
     return exe.startswith("wine")
 
 
-def scan(prefix, proc_root="/proc") -> Activity:
+def scan(prefix, proc_root="/proc", *, wine_only: bool = True) -> Activity:
     """Every Wine process whose own WINEPREFIX is this prefix, grouped.
 
     Matched on each process's environment rather than its command line: a
     command-line match also finds the shell that is doing the searching, and a
-    substring match on the path finds a prefix whose name contains another's."""
+    substring match on the path finds a prefix whose name contains another's.
+
+    wine_only=False keeps every process with this WINEPREFIX, Wine's or not:
+    the install's stall watch counts a step's own shell scripts as its work."""
     target = _realpath(prefix)
     proc = Path(proc_root)
     boot = _boot_time(proc)
@@ -238,7 +241,7 @@ def scan(prefix, proc_root="/proc") -> Activity:
             comm = (entry / "comm").read_text(errors="replace").strip()
         except OSError:
             continue
-        if not _is_wine(entry, comm):
+        if wine_only and not _is_wine(entry, comm):
             continue
         activity.procs.append(Proc(int(entry.name), comm,
                                    _start_time(entry, boot, ticks), _group(comm)))
