@@ -81,6 +81,7 @@ from affinity_manager import (
     appimagefetch,
     appimagerun,
     backups,
+    basemove,
     coldstart,
     commands as commands_mod,
     defaultentry,
@@ -3880,8 +3881,9 @@ class SettingsDialog(SizedDialog):
         note = QLabel(
             f"Prefixes are created as subdirectories of the base directory, "
             f"alongside a '{registry.MANAGER_SUBDIR}' subdirectory holding this "
-            "application's metadata. Prefixes already managed keep their own "
-            "paths — changing this only affects new ones. Themes come from the "
+            "application's data. Changing it moves that data (the list of prefixes, "
+            "their logs, snapshots and the sign-in router) to the new folder; "
+            "prefixes already managed stay where they are. Themes come from the "
             "AffinityOnLinux installer, so the two match."
         )
         note.setObjectName("descriptionLabel")
@@ -3906,15 +3908,13 @@ class SettingsDialog(SizedDialog):
             self.base.setText(chosen)
 
     def _accept(self):
-        chosen = Path(self.base.text().strip()).expanduser() if self.base.text().strip() else registry.DEFAULT_BASE
-        if chosen != self._original_base:
-            try:
-                (chosen / registry.MANAGER_SUBDIR).mkdir(parents=True, exist_ok=True)
-            except OSError as e:
-                QMessageBox.critical(self, "Cannot use this directory", str(e))
+        typed = self.base.text().strip()
+        # Absolute, whatever was typed: a relative path saved as typed meant a
+        # different folder for every directory the manager was started from.
+        chosen = Path(typed).expanduser().resolve() if typed else registry.DEFAULT_BASE
+        if chosen != self._original_base.expanduser().resolve():
+            if not self._change_base(chosen):
                 return
-            registry.set_base_dir(chosen)
-            self.base_changed = True
         chosen_backups = self.backup_location.text().strip()
         if chosen_backups and Path(chosen_backups).expanduser() != self._original_backups:
             backups.set_default_location(chosen_backups)
@@ -3934,6 +3934,37 @@ class SettingsDialog(SizedDialog):
             ui.set_theme(theme)
             self.theme_changed = True
         self.accept()
+
+    def _change_base(self, chosen: Path) -> bool:
+        """Move the manager's data to the new base, after saying so (R44).
+        False when nothing was changed."""
+        lock = getattr(self.parent(), "lock", None)
+        held = lock.held if lock is not None else None
+        if held is not None:
+            QMessageBox.information(
+                self, "Not now",
+                f"{held.label} is running in {held.prefix}. Change the base folder when it "
+                "has finished.")
+            return False
+        if QMessageBox.question(
+                self, "Change the base folder",
+                basemove.plan_text(self._original_base, chosen) + "\n\nChange it?") \
+                != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            notes = basemove.change_base(chosen, old_base=self._original_base)
+        except basemove.CannotChangeBase as exc:
+            QMessageBox.critical(self, "Cannot use this folder", str(exc))
+            return False
+        self.base_changed = True
+        # The affinity:// entry and its routes follow the router's new place.
+        try:
+            defaultentry.keep_router()
+        except OSError as exc:
+            notes.append(f"The sign-in router could not be updated: {exc}")
+        if notes:
+            QMessageBox.information(self, "Base folder changed", "\n\n".join(notes))
+        return True
 
     def _reset_layout(self):
         reset = getattr(self.parent(), "reset_layout", None)
