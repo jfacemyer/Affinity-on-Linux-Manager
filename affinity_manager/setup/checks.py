@@ -23,6 +23,7 @@ What the states mean here:
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import shutil
@@ -32,7 +33,16 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import affinityupdate, commands, gpus, hosttools, liveness, probe, regfile, renderer
+from .. import (
+    affinityupdate,
+    commands,
+    gpus,
+    hosttools,
+    liveness,
+    probe,
+    regfile,
+    renderer,
+)
 from . import affinity_setup, prefetch, store, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
@@ -1566,7 +1576,7 @@ class GpuCheck(Check):
         st = self._status(ctx)
         used = last_used_gpu(ctx)
         if used:
-            st.detail += f"; {used}"
+            st = dataclasses.replace(st, detail=f"{st.detail}; {used}")
         return st
 
     def _status(self, ctx: Context) -> Status:

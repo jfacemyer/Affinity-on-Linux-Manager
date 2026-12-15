@@ -7,7 +7,7 @@ from affinity_manager.setup import checks
 from affinity_manager.setup.engine import Context, State
 
 
-def test_the_gpu_row_says_what_the_last_start_used(tmp_path):
+def test_the_gpu_row_says_what_the_last_start_used(tmp_path, monkeypatch):
     prefix = tmp_path / "Work"
     prefix.mkdir()
     folder = tmp_path / "startchecks"
@@ -19,6 +19,11 @@ def test_the_gpu_row_says_what_the_last_start_used(tmp_path):
     ctx = Context(prefix=prefix, options={"startchecks": folder})
     assert checks.last_used_gpu(ctx) == "last start (2026-12-15 10:15): Vulkan on Intel, through i915"
     assert checks.last_used_gpu(Context(prefix=prefix)) == ""
+    # The row itself: Status is frozen, so the line is added to a copy.
+    gpu = next(c for c in checks.components() if c.key == "gpu")
+    monkeypatch.setattr(checks.GpuCheck, "_status", lambda self, ctx: checks.Status(State.OK, "Intel Arc"))
+    assert gpu.status(ctx).detail == ("Intel Arc; last start (2026-12-15 10:15): Vulkan on Intel, "
+                                      "through i915")
 
 
 def test_the_menu_and_default_row(tmp_path, monkeypatch):

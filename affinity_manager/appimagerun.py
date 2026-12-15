@@ -95,8 +95,7 @@ def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
         lines.put(None)
 
     def pump_err():
-        for raw in proc.stderr or ():
-            err_parts.append(raw)
+        err_parts.extend(proc.stderr or ())
 
     readers = [threading.Thread(target=pump_out, daemon=True),
                threading.Thread(target=pump_err, daemon=True)]

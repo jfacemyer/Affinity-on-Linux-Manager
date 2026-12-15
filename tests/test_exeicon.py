@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from affinity_manager import exeicon, probe  # noqa: E402
+from affinity_manager import exeicon, probe
 
 PNG = exeicon.PNG_MAGIC + b"\0\0\0\rIHDR" + b"fake"
 

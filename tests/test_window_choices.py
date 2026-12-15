@@ -96,7 +96,7 @@ def upd(monkeypatch):
     w._update_affinity_in = lambda name, path, backup, copy_of=None, installer=None: calls.append(
         ("update", name, backup, copy_of) + ((installer,) if installer else ()))
     w._update_affinity_from_file = lambda entry, version: \
-        app.ManagerWindow._update_affinity_from_file(w, entry, version)
+        app.ManagerWindow._update_affinity_from_file(w, entry, version)  # ty: ignore[invalid-argument-type]
     w._undo_affinity_update = lambda name, path: calls.append(("undo", name))
     w.clone_selected = lambda entry, **kw: calls.append(("clone", entry["name"], kw))
     w._update_affinity_copy = lambda entry, target, version: app.ManagerWindow._update_affinity_copy(

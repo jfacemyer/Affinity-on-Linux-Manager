@@ -158,6 +158,7 @@ def test_the_chosen_size_is_set_right_after_wine_with_wine_stopped_first(tmp_pat
         if not include_optional:
             return []                       # the last look over every row (R4)
         (ctx.prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
+        assert on_step is not None
         on_step(SimpleNamespace(key="wine", title="Wine"), "done")
         order.append("dotnet48")
         return []

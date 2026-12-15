@@ -579,7 +579,7 @@ def test_a_start_during_an_upgrade_leaves_the_upgrade_alone(env, monkeypatch):
     take the running upgrade for an interrupted one, delete P.upgrading and
     the journal, and the upgrade then swapped in what was left."""
     tmp, home = env
-    old, new, P, _ = _two(tmp, home)
+    _old, new, P, _ = _two(tmp, home)
     plan = appimage.plan_upgrade(new, P, keep_previous=False)
     seen = {}
     real = appimage._copy_users
@@ -602,17 +602,16 @@ def test_a_start_during_an_upgrade_leaves_the_upgrade_alone(env, monkeypatch):
 
 def test_a_second_upgrade_or_install_is_refused_while_one_runs(env):
     tmp, home = env
-    old, new, P, _ = _two(tmp, home)
-    with appimage.operation(P):
-        with pytest.raises(appimage.InProgress):
-            appimage.upgrade(appimage.plan_upgrade(new, P))
+    _old, new, P, _ = _two(tmp, home)
+    with appimage.operation(P), pytest.raises(appimage.InProgress):
+        appimage.upgrade(appimage.plan_upgrade(new, P))
     assert appimage.read_journal(P) is None
 
 
 def test_affinity_started_while_the_new_install_was_built_stops_the_swap(env, monkeypatch):
     """R34: require_quiet again before the swap, not only at the start."""
     tmp, home = env
-    old, new, P, _ = _two(tmp, home)
+    _old, new, P, _ = _two(tmp, home)
     plan = appimage.plan_upgrade(new, P)
     real = appimage._copy_users
 
@@ -1115,10 +1114,12 @@ def test_cancel_on_an_older_appimage_keeps_the_install_on_its_own(env, monkeypat
              "prepare"]
     answers.append(1)                                     # Cancel
     assert appimage_cli.main(older) == appimage_cli.EXIT_STOP
-    assert str(appimage.inspect(P).image_path) == str(newer_file)
+    inst = appimage.inspect(P)
+    assert inst is not None and str(inst.image_path) == str(newer_file)
     answers.append(0)                                     # Start anyway
     assert appimage_cli.main(older) == appimage_cli.EXIT_LAUNCH
-    assert str(appimage.inspect(P).image_path) == str(older_file)
+    inst = appimage.inspect(P)
+    assert inst is not None and str(inst.image_path) == str(older_file)
 
 
 def _fake_image(tmp_path, body):
@@ -1133,6 +1134,7 @@ def test_an_appimage_that_does_not_answer_is_stopped(tmp_path):
     the timeout used to apply only after its stdout closed, so the manager
     waited until Affinity exited."""
     import time as _time
+
     from affinity_manager import appimagerun
     image = _fake_image(tmp_path, "sleep 30\n")
     began = _time.monotonic()
