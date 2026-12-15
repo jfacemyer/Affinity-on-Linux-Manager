@@ -153,7 +153,7 @@ class Record:
 def _string(entry: str | None) -> str | None:
     data = entry.split("=", 1)[1].strip() if entry and "=" in entry else ""
     if data.startswith('"') and data.endswith('"'):
-        return data[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        return regfile.unescape(data[1:-1])
     return None
 
 
@@ -169,8 +169,7 @@ def record(prefix: Path) -> Record | None:
 
 def write_record(prefix: Path, rec: Record) -> None:
     """In user.reg, so the caller has Wine stopped (the update does)."""
-    def quoted(text: str) -> str:
-        return text.replace("\\", "\\\\").replace('"', '\\"')
+    quoted = regfile.escape                 # Wine's escapes (R75)
     notes = {NOTE_BACKUP: str(rec.backup), NOTE_FROM: rec.from_version,
              NOTE_TO: rec.to_version, NOTE_UNDONE: "1" if rec.undone else ""}
     regfile.set_values(Path(prefix) / "user.reg", MANAGER_KEY,

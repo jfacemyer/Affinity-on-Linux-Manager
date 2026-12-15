@@ -50,7 +50,7 @@ def _reg(prefix: Path, hive: str, key: str) -> dict[str, str]:
 
 def _string(data: str | None) -> str | None:
     if data and data.startswith('"') and data.endswith('"'):
-        return data[1:-1].replace("\\\\", "\\")
+        return regfile.unescape(data[1:-1])
     return None
 
 
@@ -364,8 +364,7 @@ def _manager_note(prefix: Path, name: str) -> str | None:
 
 
 def _set_manager_notes(prefix: Path, notes: dict[str, str]) -> None:
-    def quoted(text: str) -> str:
-        return text.replace("\\", "\\\\").replace('"', '\\"')
+    quoted = regfile.escape                 # Wine's escapes (R75)
     regfile.set_values(prefix / "user.reg", MANAGER_KEY,
                        {f'"{k}"': f'"{k}"="{quoted(v)}"' for k, v in notes.items()})
 

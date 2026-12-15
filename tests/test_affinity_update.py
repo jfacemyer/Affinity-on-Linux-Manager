@@ -181,3 +181,16 @@ def test_clear_record_forgets_the_update(updating):
     assert affinityupdate.record(u.prefix) is not None
     affinityupdate.clear_record(u.prefix)
     assert affinityupdate.record(u.prefix) is None
+
+
+@pytest.mark.parametrize("where", ["/mnt/Données/Backups/Work-1", "/mnt/Резерв/作業/Work-1"])
+def test_the_record_survives_a_path_outside_ascii(tmp_path, where):
+    # R75: Latin-1 was mangled by Wine; Cyrillic and CJK raised.
+    prefix = tmp_path / "p"
+    prefix.mkdir()
+    (prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
+    affinityupdate.write_record(prefix, affinityupdate.Record(Path(where), "3.3.3", "3.3.4", False))
+    raw = (prefix / "user.reg").read_bytes()
+    assert raw.isascii() and b"\\x" in raw
+    rec = affinityupdate.record(prefix)
+    assert rec is not None and str(rec.backup) == where
