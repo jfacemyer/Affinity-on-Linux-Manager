@@ -410,41 +410,55 @@ def winetricks_command(prefix: Path, base_env: dict, which=shutil.which,
     neither, a terminal set up for the prefix, to type winetricks verbs in."""
     script = pinned or pinned_winetricks()
     whose = "The manager's pinned winetricks"
+    own_copy = script is not None
     if script is None:
         system = which("winetricks")
         if system is None:
             return None
         script, whose = Path(system), "The system's winetricks (the manager's comes with the .NET step)"
     env = dict(base_env, WINEDLLOVERRIDES="winemenubuilder.exe=d")
+    on_wine, risky = "on this prefix's Wine", False
     try:
         _build, wine = launch_wine(prefix)
         env.update(WINE=str(wine), WINESERVER=str(wine.parent / "wineserver"))
     except FileNotFoundError:
-        pass
+        # Winetricks then runs whatever "wine" is on PATH: the system's (R57).
+        on_wine, risky = "on your system's Wine: this prefix has no Wine of its own", True
+        whose = SYSTEM_WARNING + whose
     note = " The manager does not track what it changes; the prefix is checked again when it closes."
+    # Run by bash, not by itself: the store's copy is read-only (0444), not
+    # executable, so running the script gave PermissionError (R81).
+    run = ["bash", str(script)] if own_copy else [str(script)]
     if which("zenity") or which("kdialog"):
-        return Command("Other", "Winetricks", f"{whose}, on this prefix's Wine.{note}",
-                       [script], env=env, changes=True)
+        return Command("Other", "Winetricks", f"{whose}, {on_wine}.{note}",
+                       run, env=env, changes=True, risky=risky)
     term = terminal(which)
     lacking = "Its window needs zenity or kdialog, and neither is installed"
     if term is None:
         return Command("Other", "Winetricks",
-                       f"{whose}. {lacking}, nor a terminal the manager knows: copy this line "
-                       f"and run it in a terminal with a verb, for example corefonts.{note}",
-                       [script], env=env, changes=True)
+                       f"{whose}, {on_wine}. {lacking}, nor a terminal the manager knows: copy "
+                       f"this line and run it in a terminal with a verb, for example corefonts.{note}",
+                       run, env=env, changes=True, risky=risky)
     # The env is in the command, not only the process: gnome-terminal and
     # xfce4-terminal hand the command to a running server, whose environment
-    # it would otherwise get. This winetricks and this Wine come first on PATH.
-    dirs = [str(script.parent)] + ([str(Path(env["WINE"]).parent)] if "WINE" in env else [])
+    # it would otherwise get. This Wine comes first on PATH. The manager's
+    # winetricks is a function running the script with bash, because bash
+    # skips a file on PATH that is not executable, and then ran the system's
+    # winetricks or none (R81).
+    dirs = ([] if own_copy else [str(script.parent)]) \
+        + ([str(Path(env["WINE"]).parent)] if "WINE" in env else [])
     shell_env = dict(env, PATH=":".join([*dirs, os.environ.get("PATH", "/usr/bin:/bin")]))
     message = (f"winetricks for {prefix.name}: type winetricks and a verb, for example "
                "winetricks corefonts")
-    hello = f"echo {shlex.quote(message)}; exec bash -i"
+    function = (f'winetricks() {{ bash {shlex.quote(str(script))} "$@"; }}; export -f winetricks; '
+                if own_copy else "")
+    hello = f"{function}echo {shlex.quote(message)}; exec bash -i"
     argv = [*term, "env", *(f"{k}={v}" for k, v in sorted(shell_env.items())), "bash", "-c", hello]
     return Command("Other", "Winetricks (in a terminal)",
-                   f"{whose}. {lacking}, so this opens a terminal set up for the prefix; "
-                   f"type winetricks and a verb there, for example winetricks corefonts.{note}",
-                   argv, env={}, changes=True)
+                   f"{whose}, {on_wine}. {lacking}, so this opens a terminal set up for the "
+                   f"prefix; type winetricks and a verb there, for example winetricks "
+                   f"corefonts.{note}",
+                   argv, env={}, changes=True, risky=risky)
 
 
 def launch_affinity(prefix, *, wine_build: str | None = None) -> subprocess.Popen:
