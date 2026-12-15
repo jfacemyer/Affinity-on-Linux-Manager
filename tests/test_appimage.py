@@ -1119,3 +1119,33 @@ def test_cancel_on_an_older_appimage_keeps_the_install_on_its_own(env, monkeypat
     answers.append(0)                                     # Start anyway
     assert appimage_cli.main(older) == appimage_cli.EXIT_LAUNCH
     assert str(appimage.inspect(P).image_path) == str(older_file)
+
+
+def _fake_image(tmp_path, body):
+    image = tmp_path / "Old.AppImage"
+    image.write_text("#!/bin/sh\n" + body)
+    image.chmod(0o755)
+    return image
+
+
+def test_an_appimage_that_does_not_answer_is_stopped(tmp_path):
+    """R37: an AppImage that does not know --manage starts Affinity instead;
+    the timeout used to apply only after its stdout closed, so the manager
+    waited until Affinity exited."""
+    import time as _time
+    from affinity_manager import appimagerun
+    image = _fake_image(tmp_path, "sleep 30\n")
+    began = _time.monotonic()
+    with pytest.raises(appimagerun.ImageFailed) as caught:
+        appimagerun.manage(image, tmp_path / "p", "status", timeout=1)
+    assert _time.monotonic() - began < 15
+    assert "did not answer within 1 seconds" in str(caught.value)
+
+
+def test_a_chatty_stderr_cannot_stall_the_manager(tmp_path):
+    """R37: stderr was read only after stdout closed; a child filling the
+    stderr pipe first blocked forever."""
+    from affinity_manager import appimagerun
+    image = _fake_image(tmp_path, 'head -c 300000 /dev/zero | tr "\\0" x >&2\n'
+                                  'echo \'RESULT {"ok": true}\'\n')
+    assert appimagerun.manage(image, tmp_path / "p", "status", timeout=20) == {"ok": True}

@@ -4080,14 +4080,19 @@ class AppImageActions:
             if not chosen:
                 return
             uistate.remember_dir("appimage", chosen)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            status = appimagerun.status(chosen, self.path)
-        except appimagerun.ImageFailed as exc:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self.manager, "Cannot upgrade from this AppImage", str(exc))
-            return
-        QApplication.restoreOverrideCursor()
+        # Off the UI thread (R37): an AppImage too old to know --manage starts
+        # Affinity instead, and the manager froze until that closed.
+        def asked(status, error):
+            if error:
+                QMessageBox.warning(self.manager, "Cannot upgrade from this AppImage", str(error))
+            elif isinstance(status, dict):
+                self._upgrade_confirm(chosen, status)
+
+        self.manager._run_task(self.entry["name"], "Check AppImage",
+                               f"Reading {Path(chosen).name}",
+                               lambda _progress: appimagerun.status(chosen, self.path), asked)
+
+    def _upgrade_confirm(self, chosen, status):
         image, inst = status.get("image") or {}, status.get("install") or {}
         relation = status.get("relation")
         text = (f"Upgrade {self.entry['name']} to AppImage {image.get('version')}: "
