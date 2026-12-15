@@ -56,11 +56,27 @@ Affinity draws with Direct3D, Windows' graphics interface, and Wine turns that i
 
 **Change renderer** switches between them with Affinity closed; it takes effect at the next start, and the prefix's menu entries are rewritten to match. Try OpenGL only if Affinity draws badly on Vulkan with your driver.
 
+### Wine's window colors
+
+The colors of Wine's own windows: file pickers, message boxes, Serif's setup. Wine's default is light gray, which sits oddly beside Affinity's dark interface, so the manager gives them the dark colors the old installer used.
+
+**Change colors** goes back to Wine's own light colors, and that choice sticks: Update all leaves it alone. Colors you set yourself, with Wine's own settings, are left as they are. A change takes effect at Affinity's next start.
+
+### crypt32
+
+Wine's own certificate library, which every HTTPS connection from the prefix relies on: the Canva sign-in, Affinity's update check, the Help window. `winetricks crypt32` replaces it with Microsoft's, which cannot check certificates under Wine, so all of those fail.
+
+The manager never installs it, but a prefix made elsewhere can have it; the row then says so, and **Repair** sets Wine's own back. **Put Microsoft's crypt32 back** undoes the repair.
+
+### Display driver
+
+Wine draws its windows through its X11 driver, or through its newer Wayland driver. Every window fix in our Wine builds is in the X11 driver, and Wine uses X11 first unless a prefix is set otherwise. A prefix set to Wayland runs without those fixes, so the row says **Wayland** and offers **Switch to X11**; it never switches by itself, since you may have set it on purpose.
+
 ### GPU
 
 The graphics card Affinity draws its canvas on and runs its GPU filters on. Most computers have one; on a computer with two, this is where to choose.
 
-It is the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
+It is the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), with `MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE` so Affinity sees only the chosen card, PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
 
 On a laptop whose screen runs on the integrated GPU while a separate, faster one sits idle, the row says **Faster GPU** and offers it with one click. That is only a suggestion: the manager never switches GPUs by itself.
 

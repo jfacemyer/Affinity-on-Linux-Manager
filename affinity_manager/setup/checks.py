@@ -1562,6 +1562,7 @@ GROUPS = (WINE_AND_WINDOWS, AFFINITY, ADD_ONS)
 def components() -> list[Check]:
     """Everything the instant check looks at, in install order, which is the
     order the panel shows it."""
+    from . import winelook
     W, A, X = WINE_AND_WINDOWS, AFFINITY, ADD_ONS
     return [
         WineCheck("wine", "Wine", "The Wine build this prefix runs on.", group=W),
@@ -1580,6 +1581,14 @@ def components() -> list[Check]:
                             requires=("wine",), group=W),
         RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.",
                       requires=("wine",), group=W),
+        winelook.WineColorsCheck("colors", "Wine's window colors",
+                                 "The colors of Wine's own windows: file pickers, message boxes.",
+                                 requires=("wine",), group=W),
+        winelook.Crypt32Check("crypt32", "crypt32",
+                              "Wine's own certificate library, which HTTPS needs.",
+                              requires=("wine",), group=W),
+        winelook.DisplayDriverCheck("display", "Display driver",
+                                    "X11: our window fixes need it.", requires=("wine",), group=W),
         GpuCheck("gpu", "GPU", "The graphics card Affinity runs on.", group=W),
         WinMetadataCheck("winmetadata", "WinRT metadata",
                          "What lets a running Affinity receive documents and the Canva sign-in.",

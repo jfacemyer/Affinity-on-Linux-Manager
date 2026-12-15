@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from affinity_manager.setup import winelook
 from affinity_manager.setup import catalog, checks
 from affinity_manager.setup.engine import Context, State, survey
 
@@ -92,6 +93,7 @@ def build_prefix(root: Path) -> Path:
         r"Software\\Wine\\DllOverrides": {"d3d12": '"native,builtin"', "d3d12core": '"native,builtin"'},
         r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
         r"Software\\Wine\\AppDefaults\\msedgewebview2.exe": {"Version": '"win7"'},
+        r"Control Panel\\Colors": {n: f'"{v}"' for n, v in winelook.DARK.items()},
     }))
     (p / "winetricks.log").write_text("dotnet48\nvcrun2022\ncorefonts\nmsxml3\nmsxml6\n")
     app = p / "drive_c" / "Program Files" / "Affinity" / "Affinity"
