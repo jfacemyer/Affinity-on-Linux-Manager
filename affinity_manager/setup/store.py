@@ -168,7 +168,18 @@ def _download(art: Artifact, target: Path, progress: Progress, fetch) -> Path:
     _drop_stale_partials(target)
     partial = target.with_name(f"{target.name}.partial-{os.getpid()}")
     try:
-        fetch(art.url, partial, progress, art.size)
+        # A connection that closes early gives a short file, not an error
+        # (http.client returns b""), and it was reported as "not the file
+        # that was tested", which reads as tampering, with no retry (R83).
+        for attempt in (1, 2):
+            fetch(art.url, partial, progress, art.size)
+            size = partial.stat().st_size if partial.exists() else 0
+            if not art.size or size >= art.size:
+                break
+            if attempt == 2:
+                raise StoreError(
+                    f"The download of {art.file_name} was cut short twice ({size:,} of "
+                    f"{art.size:,} bytes). Check the connection, then try again.")
         got = sha256_of(partial)
         if got != art.sha256:
             raise StoreError(f"{art.file_name} is not the file that was tested (its SHA-256 "

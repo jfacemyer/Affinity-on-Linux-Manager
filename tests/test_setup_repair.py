@@ -253,6 +253,7 @@ def facades(env, monkeypatch):
     package out of the installer, the second the two DLLs out of that."""
     monkeypatch.setattr(checks, "WINRT_FACADES", {n: sha(d) for n, d in FACADES.items()})
     monkeypatch.setattr(checks, "NDP48_SHA256", sha(NDP48))
+    monkeypatch.setattr(checks, "NDP48_SIZE", len(NDP48))      # the download is size-checked (R83)
     monkeypatch.setattr(checks.shutil, "which", lambda name: f"/usr/bin/{name}")
     runs = []
 

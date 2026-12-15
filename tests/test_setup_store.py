@@ -211,7 +211,7 @@ def test_a_download_is_verified_and_cached(env):
 
 def test_a_tampered_download_is_refused_and_deleted(env):
     art = artifact("winetricks", "1", b"what was tested", name="winetricks")
-    env.served[art.url] = b"something else"
+    env.served[art.url] = b"something else!"           # the same length (R83)
     with pytest.raises(store.StoreError, match="not the file that was tested"):
         store.download(art, fetch=env.fetch)
     assert not any(store.cache_dir().iterdir())
@@ -420,3 +420,20 @@ def test_a_respun_build_is_not_swapped_under_a_running_prefix(env, monkeypatch, 
                         lambda _p: type("A", (), {"state": liveness.QUIET})())
     store.unpack(respun, fetch=env.fetch, base=env.base)
     assert (dest / "bin" / "wine").read_bytes() == b"#!new"
+
+
+def test_a_download_cut_short_is_tried_again_and_said_plainly(env):
+    # R83: a short file read as "not the file that was tested".
+    data = b"x" * 1000
+    art = artifact("piece", "1", data, name="p.bin")
+    answers = [data[:400], data]
+
+    def fetch(url, dest, progress, total):
+        Path(dest).write_bytes(answers.pop(0))
+    assert store.download(art, fetch=fetch).read_bytes() == data
+    art2 = artifact("piece", "2", b"y" * 1000, name="q.bin")
+
+    def short(url, dest, progress, total):
+        Path(dest).write_bytes(b"y" * 10)
+    with pytest.raises(store.StoreError, match="cut short twice"):
+        store.download(art2, fetch=short)
