@@ -21,6 +21,7 @@ called with that plan.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -200,6 +201,31 @@ def protected_builds(prefix) -> set[str]:
     return keep
 
 
+ASIDE_PATTERNS = ("*.bak-*", "*.pre-*", "*.pre*-20*", "*.aside-*", "*.orig-backup", "*.tmp")
+
+
+def _aside_candidates(p: Path):
+    """Files matching a saved-aside name, in the places the manager, the old
+    installer and Wine write them: the prefix's top level (its registry files
+    and launchers), the Wine builds and other folders there, and
+    drive_c/windows. Not the rest of drive_c, where the user folders are."""
+    def matches(name):
+        return any(fnmatch.fnmatch(name, pat) for pat in ASIDE_PATTERNS)
+
+    for entry in p.iterdir():
+        if entry.is_symlink():
+            continue
+        if entry.is_file() and matches(entry.name):
+            yield entry
+        elif entry.is_dir() and entry.name not in ("drive_c", "dosdevices"):
+            for pattern in ASIDE_PATTERNS:
+                yield from entry.rglob(pattern)
+    windows = p / "drive_c" / "windows"
+    if windows.is_dir() and not windows.is_symlink():
+        for pattern in ASIDE_PATTERNS:
+            yield from windows.rglob(pattern)
+
+
 def cleanable(prefix) -> list[Item]:
     """Everything that could be removed from this prefix, largest first.
 
@@ -234,23 +260,25 @@ def cleanable(prefix) -> list[Item]:
             items.append(Item(f, "archive", _du(f),
                               "A downloaded archive, already unpacked beside it"))
 
-    # Copies left by hand or by a previous run of this tool.
-    for pattern in ("*.bak-*", "*.pre-*", "*.pre*-20*", "*.aside-*", "*.orig-backup", "*.tmp"):
-        for f in sorted(p.rglob(pattern)):
-            if f.is_file() and not f.is_symlink():
-                items.append(Item(f, "backup", _du(f),
-                                  "A saved-aside copy"))
+    # Copies left by hand or by a previous run of this tool -- looked for only
+    # where those are written, never in the user folders: a prefix's
+    # Documents or Desktop can be a real folder holding his work, and
+    # "Flyer.pre-press.afpub" matched "*.pre-*" and was deleted, ticked by
+    # default (R68).
+    for f in sorted(_aside_candidates(p)):
+        if f.is_file() and not f.is_symlink():
+            items.append(Item(f, "backup", _du(f), "A saved-aside copy"))
 
-    for sub in ("drive_c/windows/temp", "drive_c/users"):
-        base = p / sub
-        if not base.is_dir():
-            continue
-        for tmp in base.rglob("Temp"):
-            if tmp.is_dir() and not tmp.is_symlink():
-                size = _du(tmp)
-                if size:
-                    items.append(Item(tmp, "temp", size, "Wine's temporary files"))
-        if sub.endswith("temp") and any(base.iterdir()):
+    # Wine's own temporary folders, and each user's %TEMP%: not every folder
+    # named Temp under drive_c/users, which took "Documents/Client A/Temp"
+    # (R68).
+    temps = [p / "drive_c" / "windows" / "temp"]
+    users = p / "drive_c" / "users"
+    if users.is_dir():
+        temps += sorted(u / "AppData" / "Local" / "Temp" for u in users.iterdir()
+                        if u.is_dir() and not u.is_symlink())
+    for base in temps:
+        if base.is_dir() and not base.is_symlink() and any(base.iterdir()):
             size = _du(base)
             if size:
                 items.append(Item(base, "temp", size, "Wine's temporary files"))
