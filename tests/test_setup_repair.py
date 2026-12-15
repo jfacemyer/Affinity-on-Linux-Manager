@@ -973,3 +973,41 @@ def test_change_wine_lists_the_newest_first_whatever_the_catalog_order():
                    ("11.21-r6", "11.21", 6, False, False)]})
     assert [c.payload["id"] for c in wine.choices(st)] == [
         "12.0-rc1-r3", "12.0-rc1-r2", "11.22-r4", "11.22-r3", "11.21-r6"]
+
+
+def test_the_wine_target_of_a_dangling_link_is_the_build_it_named(wine_env, tmp_path):
+    # R82: a dangling link was repaired to the recommended build.
+    env = wine_env
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.symlink_to(env.store_wine / "11.21-r9")                 # gone, and not listed
+    with pytest.raises(checks.InstallError, match="version change"):
+        checks.WineCheck("wine", "Wine", "")._target(env.ctx)
+    link.unlink()
+    link.symlink_to(env.store_wine / "11.22-r2")                 # gone, listed
+    assert checks.WineCheck("wine", "Wine", "")._target(env.ctx).id == "11.22-r3"
+
+
+@pytest.mark.parametrize("name, expect", [
+    ("ElementalWarrior-wine-11.22-r9", "newer than any revision"),
+    ("wine-12.0-rc1-r5", "version change"),                    # no 12.0-rc1 in this list
+])
+def test_the_wine_target_never_downgrades_and_reads_an_rc(wine_env, tmp_path, name, expect):
+    env = wine_env
+    own = tmp_path / "own" / name
+    (own / "bin").mkdir(parents=True)
+    (own / "bin" / "wine").write_text("#!")
+    link = env.prefix / "Affinity-on-Linux-Wine"
+    link.unlink()
+    link.symlink_to(own)
+    with pytest.raises(checks.InstallError, match=expect):
+        checks.WineCheck("wine", "Wine", "")._target(env.ctx)
+
+
+def test_an_rc_folder_name_is_read_as_its_rc_version():
+    # R82: the regex gave "12.0" for "12.0-rc1-r5", so an RC build raised.
+    cat = catalog.load()
+    rcs = [w for w in cat.wine if w.version == "12.0-rc1"]
+    assert rcs
+    got = checks.WineCheck._same_version(cat, "wine-12.0-rc1-r0", cat.recommended_wine())
+    assert got.version == "12.0-rc1" and got.revision == max(w.revision for w in rcs)

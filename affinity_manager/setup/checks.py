@@ -306,6 +306,15 @@ class WineCheck(Check):
         cat = _cat(ctx)
         link = store.wine_link(ctx.prefix)
         rec = cat.recommended_wine()
+        if link is not None and link.is_symlink() and not (link.resolve() / "bin" / "wine").is_file():
+            # A dangling link still says which Wine the prefix ran: repair it
+            # to that build, not to the recommended one, which may be another
+            # version (R82).
+            name = Path(os.readlink(link)).name
+            build = cat.wine_by_id(name)
+            if build is not None:
+                return cat.newer_revision(build) or build
+            return self._same_version(cat, name, rec)
         if link is None or not (link.resolve() / "bin" / "wine").is_file():
             chosen = ctx.options.get("wine_build")       # the detailed install's choice
             if isinstance(chosen, str):
@@ -319,12 +328,25 @@ class WineCheck(Check):
         build = cat.wine_by_id(build_id) if build_id else cat.identify_wine(lambda rel: _sha(target / rel))
         if build is not None:
             return cat.newer_revision(build) or build
-        m = re.search(r"(\d+\.\d+)", target.name)
+        return self._same_version(cat, target.name, rec)
+
+    @staticmethod
+    def _same_version(cat, name: str, rec) -> catalog_mod.WineBuild:
+        """The newest listed revision of the Wine version a build's folder
+        name gives, RC included ("12.0-rc1-r5" is 12.0-rc1, not 12.0), and
+        never an older revision than the name's own (R82)."""
+        m = re.search(r"(\d+\.\d+(?:-rc\d+)?)(?:-r(\d+))?", name)
         version = m[1] if m else ""
+        own = int(m[2]) if m and m[2] else 0
         same = [w for w in cat.wine if w.version == version]
         if same:
-            return max(same, key=lambda w: w.revision)
-        raise InstallError(f"This prefix runs Wine {version or target.name}; moving it to Wine "
+            newest = max(same, key=lambda w: w.revision)
+            if newest.revision >= own:
+                return newest
+            raise InstallError(f"This prefix runs Wine {version}-r{own}, newer than any "
+                               f"revision in this manager's list (r{newest.revision}); "
+                               "it is left as it is.")
+        raise InstallError(f"This prefix runs Wine {version or name}; moving it to Wine "
                            f"{rec.version} is a version change. Use Change Wine on the Wine "
                            "row: it changes a copy unless you say otherwise, so this one stays as "
                            "it is to go back to.")
