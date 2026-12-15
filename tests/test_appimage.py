@@ -273,7 +273,7 @@ def test_upgrade_keeps_the_old_install_and_carries_the_users_files(env):
     assert any("SomePlugin" in n for n in notes)
     # Nothing transient is left.
     assert sorted(p.name for p in P.parent.iterdir() if p.name.startswith(P.name)) == \
-        [P.name, P.name + ".backups", P.name + ".previous"]
+        [P.name, P.name + ".backups", P.name + ".lock", P.name + ".previous"]
 
 
 def _fixed(tmp, home, monkeypatch, login="joe"):
@@ -572,6 +572,63 @@ def test_upgrade_refuses_while_wine_runs(env, monkeypatch):
     with pytest.raises(appimage.Busy):
         appimage.upgrade(plan)
     assert not appimage.read_journal(P)
+
+
+def test_a_start_during_an_upgrade_leaves_the_upgrade_alone(env, monkeypatch):
+    """R34: every AppImage start runs resume(). During an upgrade it used to
+    take the running upgrade for an interrupted one, delete P.upgrading and
+    the journal, and the upgrade then swapped in what was left."""
+    tmp, home = env
+    old, new, P, _ = _two(tmp, home)
+    plan = appimage.plan_upgrade(new, P, keep_previous=False)
+    seen = {}
+    real = appimage._copy_users
+
+    def copy_users(src, dst):
+        seen["notes"] = appimage.resume(P)          # a start of the AppImage, mid-upgrade
+        seen["upgrading"] = (P.parent / (P.name + appimage.UPGRADING)).is_dir()
+        seen["journal"] = appimage.read_journal(P)
+        seen["held"] = appimage.in_progress(P)
+        seen["offered"] = appimage.interrupted(P)      # the manager's Finish or undo
+        return real(src, dst)
+    monkeypatch.setattr(appimage, "_copy_users", copy_users)
+    appimage.upgrade(plan)
+    assert seen["notes"] == [] and seen["upgrading"] and seen["journal"] and seen["held"]
+    assert seen["offered"] is None
+    assert probe.affinity_version(P) == "3.3.2.100"
+    assert (P / "system.reg").is_file()
+    assert not appimage.in_progress(P)
+
+
+def test_a_second_upgrade_or_install_is_refused_while_one_runs(env):
+    tmp, home = env
+    old, new, P, _ = _two(tmp, home)
+    with appimage.operation(P):
+        with pytest.raises(appimage.InProgress):
+            appimage.upgrade(appimage.plan_upgrade(new, P))
+    assert appimage.read_journal(P) is None
+
+
+def test_affinity_started_while_the_new_install_was_built_stops_the_swap(env, monkeypatch):
+    """R34: require_quiet again before the swap, not only at the start."""
+    tmp, home = env
+    old, new, P, _ = _two(tmp, home)
+    plan = appimage.plan_upgrade(new, P)
+    real = appimage._copy_users
+
+    class Running:
+        state = "running"
+
+        def summary(self):
+            return "Affinity is running."
+
+    def copy_users(src, dst):
+        monkeypatch.setattr(appimage.liveness, "scan", lambda p: Running())
+        return real(src, dst)
+    monkeypatch.setattr(appimage, "_copy_users", copy_users)
+    with pytest.raises(appimage.Busy):
+        appimage.upgrade(plan)
+    assert probe.affinity_version(P) == "3.3.1.50"       # not swapped away
 
 
 # ── interrupted ──────────────────────────────────────────────────────────────

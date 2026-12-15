@@ -42,6 +42,8 @@ and an install made by one can be upgraded or rolled back by the other.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -83,9 +85,15 @@ REMOVING = ".removing"
 # Every sibling name this module creates. Anything it deletes must end in one
 # of the transient ones, so a bug can never point rmtree at an install.
 TRANSIENT = (UPGRADING, INSTALLING, SWITCHING, REMOVING)
-SIBLINGS = (PREVIOUS, BACKUPS) + TRANSIENT
+LOCK = ".lock"
+SIBLINGS = (PREVIOUS, BACKUPS, LOCK) + TRANSIENT
 
 JOURNAL = "operation.json"
+# LOCK (above) is held with flock for the whole of an install, upgrade,
+# switch or removal of a previous install, beside P so it outlives the swap.
+# resume() and Finish or undo leave an install alone while another process
+# holds it (R34). The empty file stays: removing a lock file others may have
+# open would let two of them lock two different files.
 KEEP_AUTO_SNAPSHOTS = 5
 WINE_LINK = "ElementalWarriorWine"
 
@@ -432,6 +440,43 @@ def should_offer(image: Image, inst: Install) -> bool:
 # ── checks ───────────────────────────────────────────────────────────────────
 
 
+class InProgress(AppImageError):
+    """Another install, upgrade or switch of this install is running now."""
+
+
+def lock_path(prefix) -> Path:
+    return _sibling(prefix, LOCK)
+
+
+@contextlib.contextmanager
+def operation(prefix):
+    """Hold the install's lock, or raise InProgress. An upgrade, a first
+    install, a switch and resume() all take it, so a start of the AppImage
+    (or the manager's Finish or undo) while an upgrade copies can no longer
+    mistake it for an interrupted one and throw it away."""
+    path = lock_path(prefix)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise InProgress(f"An install or upgrade of {Path(prefix).expanduser()} is running "
+                             "now. Wait for it to finish.") from None
+        yield
+    finally:
+        os.close(fd)                    # closing releases the lock
+
+
+def in_progress(prefix) -> bool:
+    """Whether another process holds the install's lock right now."""
+    try:
+        with operation(prefix):
+            return False
+    except InProgress:
+        return True
+
+
 def require_quiet(prefix) -> None:
     """Nothing at all running in it -- not Affinity, not leftovers.
 
@@ -521,8 +566,13 @@ def _journal_done(prefix) -> None:
 
 
 def interrupted(prefix) -> str | None:
-    """What was interrupted here, in a sentence, or None."""
+    """What was interrupted here, in a sentence, or None. An operation that
+    is running now (its process holds the lock) was not interrupted: the
+    manager's Finish or undo is not offered for it (R34)."""
     j = read_journal(prefix)
+    if (j or any(_sibling(prefix, s).exists() for s in (UPGRADING, INSTALLING, SWITCHING))) \
+            and in_progress(prefix):
+        return None
     if j:
         return f"An {j.get('op', 'operation')} started {j.get('started', '?')} did not finish."
     for suffix in (UPGRADING, INSTALLING, SWITCHING):
@@ -806,6 +856,11 @@ def plan_install(image: Image, target, kind=LINKED) -> InstallPlan:
 def install(plan: InstallPlan, progress=None) -> Install:
     """Build the install under P.installing and rename it into place, so an
     interrupted install never looks like a finished one."""
+    with operation(plan.target):
+        return _install(plan, progress)
+
+
+def _install(plan: InstallPlan, progress=None) -> Install:
     target = plan.target
     staging = _sibling(target, INSTALLING)
     _remove(staging)
@@ -931,7 +986,13 @@ def plan_upgrade(image: Image, prefix, *, keep_previous=True, program=None,
 
 
 def upgrade(plan: UpgradePlan, progress=None) -> list[str]:
-    """Do it. Each phase is written to the journal before it starts."""
+    """Do it. Each phase is written to the journal before it starts, under
+    the install's lock from start to end."""
+    with operation(plan.prefix):
+        return _upgrade(plan, progress)
+
+
+def _upgrade(plan: UpgradePlan, progress=None) -> list[str]:
     P = plan.prefix
     old = plan.install
     require_quiet(P)
@@ -987,11 +1048,16 @@ def upgrade(plan: UpgradePlan, progress=None) -> list[str]:
                  event=f"upgraded from {old.image_version} to {plan.image.version}",
                  image_path=plan.image.path or old.image_path)
 
+    # Affinity may have been started in the old install while the new one
+    # was built: never swap it away, or delete it, from under it.
+    require_quiet(P)
     _journal(P, phase="swap")
     step(94, "Switching to the new install")
     _swap_in(P)
 
     _journal(P, phase="cleanup")
+    if not plan.keep_previous and previous_of(P).exists():
+        require_quiet(previous_of(P))
     notes += _cleanup(P, plan.keep_previous)
     _journal_done(P)
     if plan.extras:
@@ -1041,13 +1107,14 @@ def switch_to_previous(prefix) -> list[str]:
     prev, mid = previous_of(P), _sibling(P, SWITCHING)
     if not probe.is_prefix(prev):
         raise AppImageError(f"There is no previous install beside {P}.")
-    require_quiet(P)
-    require_quiet(prev)
-    _journal(P, op="switch", started=_now(), phase="swap")
-    P.rename(mid)
-    prev.rename(P)
-    mid.rename(prev)
-    _journal_done(P)
+    with operation(P):
+        require_quiet(P)
+        require_quiet(prev)
+        _journal(P, op="switch", started=_now(), phase="swap")
+        P.rename(mid)
+        prev.rename(P)
+        mid.rename(prev)
+        _journal_done(P)
     now, then = inspect(P), inspect(prev)
     return [f"Now using the install with {_what(now)}; "
             f"the other ({_what(then)}) is kept as {prev.name}."]
@@ -1071,9 +1138,10 @@ def remove_previous(prefix) -> list[str]:
     prev = previous_of(P)
     if not prev.exists():
         return ["There is no previous install."]
-    require_quiet(prev)
-    size = maintenance._du(prev)
-    _discard(prev)
+    with operation(P):
+        require_quiet(prev)
+        size = maintenance._du(prev)
+        _discard(prev)
     return [f"Deleted {prev.name}, freeing {probe.human_size(size)}."]
 
 
@@ -1084,8 +1152,21 @@ def resume(prefix) -> list[str]:
 
     Before the swap nothing about P has changed, so the half-built copy is
     simply thrown away. From the swap on, the new install is complete, so the
-    swap is finished and the cleanup run."""
+    swap is finished and the cleanup run.
+
+    An operation another process is running (it holds the lock) is not
+    interrupted: it is left alone, and nothing is said."""
     P = Path(prefix).expanduser()
+    if not P.exists() and not P.parent.exists():
+        return []
+    try:
+        with operation(P):
+            return _resume(P)
+    except InProgress:
+        return []
+
+
+def _resume(P: Path) -> list[str]:
     j = read_journal(P)
     notes = []
     new, mid, prev = _sibling(P, UPGRADING), _sibling(P, SWITCHING), previous_of(P)
