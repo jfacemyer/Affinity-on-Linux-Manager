@@ -17,7 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import signal
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 from . import appimage, commands
@@ -62,10 +66,19 @@ def _env(prefix=None) -> dict:
     return env
 
 
+# How long a status may take. It reads the image and the install, and answers
+# in a second or two; an AppImage that does not know --manage starts Affinity
+# instead, and is stopped after this (R37).
+STATUS_TIMEOUT = 60
+
+
 def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
     """Run one `--manage` command in an AppImage; the RESULT it printed.
 
-    `progress(percent, text)` is called for each PROGRESS line."""
+    `progress(percent, text)` is called for each PROGRESS line. `timeout`
+    covers the whole run: the child's process group is stopped when it is
+    out. stdout and stderr are read at once, on their own threads, so a
+    child that writes much to stderr cannot fill the pipe and stall."""
     argv = [str(image), "--manage", "--json", "--prefix", str(Path(prefix).expanduser()),
             command, *map(str, args)]
     try:
@@ -73,9 +86,36 @@ def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
                                 text=True, env=_env(), start_new_session=True)
     except OSError as exc:
         raise ImageFailed(f"Could not start {image}: {exc}") from exc
+    lines: queue.Queue = queue.Queue()
+    err_parts: list[str] = []
+
+    def pump_out():
+        for raw in proc.stdout or ():
+            lines.put(raw.rstrip("\n"))
+        lines.put(None)
+
+    def pump_err():
+        err_parts.extend(proc.stderr or ())
+
+    readers = [threading.Thread(target=pump_out, daemon=True),
+               threading.Thread(target=pump_err, daemon=True)]
+    for t in readers:
+        t.start()
+    deadline = None if timeout is None else time.monotonic() + timeout
     result = None
-    for line in proc.stdout:
-        line = line.rstrip("\n")
+    timed_out = False
+    while True:
+        wait = None if deadline is None else deadline - time.monotonic()
+        if wait is not None and wait <= 0:
+            timed_out = True
+            break
+        try:
+            line = lines.get(timeout=wait)
+        except queue.Empty:
+            timed_out = True
+            break
+        if line is None:
+            break
         if line.startswith("PROGRESS ") and progress:
             parts = line.split(" ", 2)
             try:
@@ -87,15 +127,22 @@ def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
                 result = json.loads(line[len("RESULT "):])
             except ValueError:
                 result = None
-    err = proc.stderr.read() if proc.stderr else ""
-    proc.wait(timeout=timeout)
+    if timed_out:
+        _stop(proc)
+        raise ImageFailed(f"{Path(image).name} did not answer within {timeout} seconds and "
+                          "was stopped." + TOO_OLD)
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        _stop(proc)
+    for t in readers:
+        t.join(timeout=5)
+    err = "".join(err_parts)
     if result is None:
         tail = err.strip().splitlines()[-3:]
         hint = ""
         if "--manage" in err or "unrecognized" in err or proc.returncode == 127:
-            hint = (" This AppImage may be too old: only AppImages built after "
-                    "3.3.1 can install and upgrade from the manager. Install from "
-                    "AppImage's Download the newest gets one that can.")
+            hint = TOO_OLD
         raise ImageFailed(f"{Path(image).name} exited {proc.returncode} without a "
                           f"result.{hint}" + (f"\n\n{chr(10).join(tail)}" if tail else ""))
     if isinstance(result, dict) and result.get("error"):
@@ -111,7 +158,26 @@ def manage(image, prefix, command, *args, progress=None, timeout=None) -> dict:
 
 
 def status(image, prefix) -> dict:
-    return manage(image, prefix, "status", timeout=120)
+    return manage(image, prefix, "status", timeout=STATUS_TIMEOUT)
+
+
+TOO_OLD = (" This AppImage may be too old: only AppImages built after 3.3.1 can install "
+           "and upgrade from the manager. Install from AppImage's Download the newest gets "
+           "one that can.")
+
+
+def _stop(proc) -> None:
+    """End the child and everything it started (its own session)."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            proc.wait(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def can_launch(inst: appimage.Install) -> str | None:

@@ -269,7 +269,7 @@ def test_release_api_urls_are_spelled_for_the_service():
 def test_the_docstring_and_readme_give_the_command_the_code_uses():
     """The curl line is what people copy; it must name this file on main, and
     -f, so a failed download stops curl instead of feeding a 404 page to python3."""
-    url = run.raw_url(run.REPO, "main", "affinity-on-linux-manager.py")
+    url = f"{run.REPO}/raw/main/affinity-on-linux-manager.py"
     assert f"curl -fsSL {url} | python3" in run.__doc__
     assert f"curl -fsSL {url} | python3" in (ROOT / "README.md").read_text()
 

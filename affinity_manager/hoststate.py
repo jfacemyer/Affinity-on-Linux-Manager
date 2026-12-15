@@ -243,20 +243,6 @@ class NotOurs(PermissionError):
     never without the previous copy being kept."""
 
 
-def all_artifacts(prefix_names=()) -> list[Artifact]:
-    """Every Affinity-related artifact on the host, ours and not.
-
-    The one list an asset browser shows. Ours come first, grouped by prefix,
-    then the foreign ones, then the shared handlers -- which have no file and so
-    can be inspected but not edited here."""
-    out: list[Artifact] = []
-    for name in prefix_names:
-        out.extend(artifacts_for(name))
-    out.extend(foreign_artifacts())
-    out.extend(default_handlers())
-    return out
-
-
 def read(artifact: Artifact) -> str:
     """The artifact's text, for viewing or editing."""
     if artifact.path is None:
@@ -365,78 +351,3 @@ def clear_handlers(entry_name: str, types=DOCUMENT_TYPES) -> list[str]:
             except OSError as exc:
                 changed.append("could not rewrite %s: %s" % (path, exc))
     return changed
-
-
-# ───────────────────────────────────────────── who opens Affinity documents
-
-
-@dataclass
-class HandoverPlan:
-    """What changing the document association would do.
-
-    Shown before anything is called, because this is the one action here that
-    takes something away from another prefix: there is exactly one default
-    handler per MIME type, system-wide."""
-    to_prefix: str
-    entry: str                          # the .desktop that would become default
-    from_prefix: str | None             # the prefix losing it, if we can tell
-    from_entry: str | None              # what is default now
-    types: tuple = DOCUMENT_TYPES
-    foreign_current: bool = False       # current handler is not one of ours
-
-    @property
-    def summary(self) -> str:
-        if self.from_entry is None:
-            return f"Affinity documents will open in {self.to_prefix}."
-        if self.from_prefix:
-            return (f"Affinity documents open in {self.from_prefix} now. "
-                    f"They would open in {self.to_prefix} instead.")
-        return (f"Affinity documents are handled by {self.from_entry}, which this "
-                f"application did not create. They would open in {self.to_prefix} "
-                f"instead.")
-
-
-def plan_handover(prefix_name: str, command_label: str, handlers=None) -> HandoverPlan:
-    """Work out what pointing the document types at this prefix would change.
-
-    Nothing is called. The caller shows plan.summary, and only then applies it."""
-    entry = desktopentry.entry_path(prefix_name, command_label)
-    current = handlers if handlers is not None else default_handlers()
-    from_entry = next((a.value for a in current if a.value), None)
-    from_prefix = handler_prefix(current)
-    return HandoverPlan(
-        to_prefix=prefix_name,
-        entry=entry.name,
-        from_prefix=from_prefix,
-        from_entry=from_entry,
-        foreign_current=bool(from_entry) and from_prefix is None,
-    )
-
-
-def apply_handover(plan: HandoverPlan) -> list[str]:
-    """Make the prefix in the plan the handler for Affinity documents.
-
-    One xdg-mime call per type, and the desktop database records the choice --
-    so it survives without this application running, which a dispatcher process
-    would not."""
-    entry = applications_dir() / plan.entry
-    if not entry.is_file():
-        raise FileNotFoundError(
-            f"{plan.entry} does not exist; write the menu entry for "
-            f"{plan.to_prefix} before making it the default handler."
-        )
-    problems: list[str] = []
-    for mime in plan.types:
-        try:
-            result = subprocess.run(["xdg-mime", "default", plan.entry, mime],
-                                    capture_output=True, text=True, timeout=30)
-            if result.returncode != 0:
-                problems.append(
-                    f"{mime}: xdg-mime exited {result.returncode}"
-                    + (f" ({result.stderr.strip().splitlines()[-1]})"
-                       if result.stderr.strip() else "")
-                )
-        except (OSError, subprocess.SubprocessError) as exc:
-            problems.append(f"{mime}: {exc}")
-    desktopentry.refresh_menu()
-    return problems

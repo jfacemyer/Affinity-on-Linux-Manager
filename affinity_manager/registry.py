@@ -299,7 +299,7 @@ class Registry:
         if clash is not None and clash is not entry:
             raise PathInUse(f"{resolved} is already managed as {clash['name']!r}.")
         entry["path"] = resolved
-        entry["moved"] = _now()
+        entry.pop("moved", None)            # written once and never read
         self.save()
         return entry
 
@@ -399,7 +399,6 @@ class Registry:
             raise KeyError(name)
         entry["state"] = "working"
         entry["operation"] = operation
-        entry["operation_started"] = _now()
         if log_offset is not None:
             entry["log_offset"] = log_offset
         self.save()
@@ -410,6 +409,7 @@ class Registry:
         entry = self.by_name(name)
         if entry is None:
             raise KeyError(name)
+        # operation_started is no longer written; older lists may hold it.
         for key in ("state", "operation_started", "log_offset", "paused"):
             entry.pop(key, None)
         if not keep_operation:

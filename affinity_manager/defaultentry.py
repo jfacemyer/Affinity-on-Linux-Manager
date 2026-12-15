@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import commands, desktopentry, hoststate, probe, registry
+from . import commands, desktopentry, exeicon, hoststate, probe, registry
 
 DEFAULT_MARKER = "X-AffinityManager-Default"
 MAIN = "Affinity.desktop"
@@ -202,6 +202,33 @@ def _set_aside(path: Path, notes: list[str]) -> None:
     notes.append(f"{path.name} was not the manager's; moved to {dest}")
 
 
+# The old installer copied its menu entry to ~/Desktop when that folder
+# exists, and new installs do so again (R6, his word 2026-12-15): the
+# Default's entry, so Make Default moves it to the new Default. Laid once;
+# deleted by the user, it stays deleted.
+DESKTOP_LAID = "desktop_icon_laid"
+
+
+def lay_desktop_copy(lines: list[str], notes: list[str]) -> None:
+    """The Default's entry on the Desktop: written when ~/Desktop exists, and
+    rewritten whenever the Default changes. Somebody else's copy there is set
+    aside first; one the user deleted after it was laid is not put back."""
+    from . import settings
+    path = desktopentry.desktop_copy()
+    if not path.parent.is_dir():
+        return
+    if not path.exists() and settings.get(DESKTOP_LAID):
+        return
+    try:
+        _set_aside(path, notes)
+        _write(path, lines)
+        path.chmod(0o755)               # a launcher Plasma and GNOME trust
+    except OSError as exc:
+        notes.append(f"The Desktop icon was not written: {exc}")
+        return
+    settings.set(DESKTOP_LAID, True)
+
+
 def _exec(command, field: str) -> str:
     return f"{desktopentry.exec_line(command)} {field}".rstrip()
 
@@ -212,15 +239,79 @@ def _write(path: Path, lines: list[str]) -> None:
     tmp.replace(path)
 
 
+def _config_dir() -> Path:
+    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    return Path(config).expanduser() if config else Path.home() / ".config"
+
+
+MIMEAPPS_DEFAULTS = "[Default Applications]"
+
+
+def mimeapps_default(mime: str) -> str:
+    """The user's own default for a type in mimeapps.list, "" for none: what
+    xdg-mime would answer, for a system without it."""
+    try:
+        lines = (_config_dir() / "mimeapps.list").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    section = ""
+    for line in lines:
+        text = line.strip()
+        if text.startswith("["):
+            section = text
+        elif section == MIMEAPPS_DEFAULTS and text.partition("=")[0].strip() == mime:
+            return text.partition("=")[2].split(";")[0].strip()
+    return ""
+
+
+def write_mimeapps_default(entry_name: str, mime: str) -> str | None:
+    """Set one default in the user's mimeapps.list directly, as the old
+    installer did: for a system without xdg-mime (R3). Other lines and
+    sections are kept. An error message, or None."""
+    path = _config_dir() / "mimeapps.list"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"{mime}: {exc}"
+    line = f"{mime}={entry_name};"
+    out, section, done = [], "", False
+    for raw in lines:
+        text = raw.strip()
+        if text.startswith("["):
+            if section == MIMEAPPS_DEFAULTS and not done:
+                out.append(line)
+                done = True
+            section = text
+        elif section == MIMEAPPS_DEFAULTS and text.partition("=")[0].strip() == mime:
+            if not done:
+                out.append(line)
+                done = True
+            continue
+        out.append(raw)
+    if not done:
+        if section != MIMEAPPS_DEFAULTS:
+            if out and out[-1].strip():
+                out.append("")
+            out.append(MIMEAPPS_DEFAULTS)
+        out.append(line)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write(path, out)
+    except OSError as exc:
+        return f"{mime}: {exc}"
+    return None
+
+
 def xdg_mime_default(entry_name: str, mime: str) -> str | None:
     """Set one default handler; an error message, or None.
 
     xdg-mime writes mimeapps.list in the config directory and, where that
-    directory does not exist yet, fails while still exiting 0."""
-    config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    directory does not exist yet, fails while still exiting 0. Without
+    xdg-mime (xdg-utils is not on every system) the file is written here."""
+    if shutil.which("xdg-mime") is None:
+        return write_mimeapps_default(entry_name, mime)
     try:
-        (Path(config).expanduser() if config else Path.home() / ".config").mkdir(
-            parents=True, exist_ok=True)
+        _config_dir().mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
     try:
@@ -371,7 +462,10 @@ def _write_url_handler(notes: list[str]) -> None:
 
 def query_default(mime: str) -> str | None:
     """The desktop entry the desktop opens a type with: its file name, "" for
-    none, or None when xdg-mime cannot say."""
+    none, or None when xdg-mime cannot say. Without xdg-mime, the user's
+    mimeapps.list says."""
+    if shutil.which("xdg-mime") is None:
+        return mimeapps_default(mime)
     try:
         result = subprocess.run(["xdg-mime", "query", "default", mime],
                                 capture_output=True, text=True, timeout=30, check=False)
@@ -422,7 +516,16 @@ def _managers(file: Path) -> bool:
                (DEFAULT_MARKER, desktopentry.MARKER, desktopentry.SIGNIN_MARKER))
 
 
+# Wine's menu builder writes this for a prefix whose Affinity registered
+# affinity://. It runs `wine start`, which crashes on the long sign-in link,
+# so it never counts as a working handler, and the router's taking the link
+# sets it aside (R7; the old installer deleted it).
+WINE_PROTOCOL_ENTRY = "wine-protocol-affinity.desktop"
+
+
 def _works(file: Path) -> bool:
+    if file.name.startswith("wine-protocol-"):
+        return False
     target = launched_prefix(file)
     return target is None or Path(target).expanduser().is_dir()
 
@@ -450,6 +553,7 @@ def take_sign_in(name: str, path) -> list[str]:
     desktopentry.applications_dir().mkdir(parents=True, exist_ok=True)
     write_routes()
     _write_url_handler(notes)
+    _set_aside(desktopentry.applications_dir() / WINE_PROTOCOL_ENTRY, notes)
     problem = xdg_mime_default(URL_HANDLER, URL_SCHEME)
     desktopentry.refresh_menu()
     notes.append(f"Could not set a default: {problem}" if problem else
@@ -475,6 +579,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
     `definitions` installs the document types and thumbnailer instead of the
     manager's own copies: an AppImage install carries its own."""
     command, takes_files = launch_command(p.to_path)
+    lay_icon(p.to_path)
     notes: list[str] = (definitions or install_document_definitions)()
     apps = desktopentry.applications_dir()
     apps.mkdir(parents=True, exist_ok=True)
@@ -499,6 +604,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
     if takes_files:
         lines.append("MimeType=" + "".join(f"{t};" for t in DOCUMENT_TYPES))
     _write(main_entry(), lines + markers)
+    lay_desktop_copy(lines + markers, notes)
 
     if p.sign_in or router_installed():
         write_routes(also=(p.to_name, p.to_path))      # it may be one the registry does not list
@@ -510,7 +616,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
         problems += [e for t in DOCUMENT_TYPES if (e := xdg_mime_default(MAIN, t))]
     else:
         notes.append(f"{p.to_name} has no affinity-on-linux.exe, so double-clicked "
-                     "documents are not handed to it; run Setup there to add it.")
+                     "documents are not handed to it; its Launcher row's Install adds it.")
     if p.sign_in:
         problem = xdg_mime_default(URL_HANDLER, URL_SCHEME)
         if problem:
@@ -530,8 +636,18 @@ def has_menu_entry(prefix_name: str) -> bool:
     return desktopentry.entry_path(prefix_name, MENU_LABEL).is_file()
 
 
+def lay_icon(path) -> None:
+    """Affinity's icon from this prefix's own Affinity.exe, when the system
+    has none yet (R25). Never in the way of writing the entry."""
+    try:
+        exeicon.install_from(path)
+    except OSError:
+        pass
+
+
 def add_menu_entry(prefix_name: str, path) -> Path:
     """A launcher named after the prefix. It does not take document types."""
+    lay_icon(path)
     command, _ = launch_command(path)
     return desktopentry.write(prefix_name, command, name=menu_name(prefix_name),
                               comment=f"Affinity in the {prefix_name} prefix")

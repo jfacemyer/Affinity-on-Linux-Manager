@@ -46,6 +46,7 @@ def fake_catalog():
 
 
 FONTS_KEY = r"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"
+FONTS_KEY_WIN = r"Software\\Microsoft\\Windows\\CurrentVersion\\Fonts"   # real prefixes have both
 
 
 def reg(sections: dict[str, dict[str, str]]) -> str:
@@ -80,6 +81,7 @@ def build_prefix(root: Path) -> Path:
         fonts[f"{name} (TrueType)"] = f'"{file}"'
     (p / "system.reg").write_text(reg({
         FONTS_KEY: fonts,
+        FONTS_KEY_WIN: dict(fonts),
         r"Software\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full": {"Release": "dword:00080eb1"},
         r"Software\\Microsoft\\Windows NT\\CurrentVersion": {"ProductName": '"Microsoft Windows 11"',
                                                              "CurrentBuild": '"22000"'},
@@ -318,3 +320,18 @@ def test_wine_mono_and_wines_own_cpp_runtime_are_not_mistaken_for_microsofts(pre
     (win / "system32/vcruntime140.dll").write_bytes(b"MZ Wine builtin DLL")
     problems = only_problem(prefix)
     assert problems["dotnet48"][0] is State.MISSING and problems["vcrun2022"][0] is State.MISSING
+
+
+def test_a_fonts_full_name_is_read_from_the_file(tmp_path):
+    """The name table's full name (ID 4), Windows English first."""
+    import struct
+    name = "Extra Sans Bold".encode("utf-16-be")
+    records = struct.pack(">HHHHHH", 3, 1, 0x409, 4, len(name), 0)
+    table = struct.pack(">HHH", 0, 1, 6 + len(records)) + records + name
+    head = struct.pack(">IHHHH", 0x00010000, 1, 0, 0, 0)
+    entry = struct.pack(">4sIII", b"name", 0, 12 + 16, len(table))
+    font = tmp_path / "x.ttf"
+    font.write_bytes(head + entry + table)
+    assert checks.regfile.font_full_name(font) == "Extra Sans Bold"
+    (tmp_path / "bad.ttf").write_bytes(b"ttf")
+    assert checks.regfile.font_full_name(tmp_path / "bad.ttf") is None

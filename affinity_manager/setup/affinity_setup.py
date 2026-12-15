@@ -53,6 +53,16 @@ def _version_key(v: str) -> tuple[int, ...]:
     return tuple(int(n) for n in v.split("."))
 
 
+def kept_version(path: Path) -> str | None:
+    """The Affinity version a kept installer is named by, or None for any
+    other file."""
+    p = Path(path)
+    if p.parent != kept_dir() or not p.name.startswith("Affinity-x64-") or p.suffix != ".exe":
+        return None
+    version = p.stem[len("Affinity-x64-"):]
+    return version if re.fullmatch(r"\d+(?:\.\d+){1,3}", version) else None
+
+
 def kept() -> list[tuple[str, Path]]:
     """[(Affinity version, installer)], newest first."""
     out = []
@@ -104,8 +114,22 @@ def kept_current(url: str = DOWNLOAD_URL, ranged: Ranged = _ranged,
     return None
 
 
+# What to do when the download fails (R31): the old installer gave the
+# address and pointed at installing from a file of one's own.
+DOWNLOAD_HELP = ("You can download it yourself from {url} and install from that file: in "
+                 "New prefix, under Options, choose Affinity: An installer file of your own.")
+
+
 def download(url: str, dest: Path, progress: Callable[[int, int], None] | None = None) -> Path:
-    """Fetch into dest through a .part file; a PE file or an error."""
+    """Fetch into dest through a .part file; a PE file or an error, which
+    says how to get the installer by hand."""
+    try:
+        return _download(url, dest, progress)
+    except InstallError as exc:
+        raise InstallError(f"{exc} " + DOWNLOAD_HELP.format(url=url)) from exc
+
+
+def _download(url: str, dest: Path, progress: Callable[[int, int], None] | None = None) -> Path:
     part = dest.with_name(dest.name + ".part")
     part.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -282,9 +306,18 @@ def _install_with(ctx: Context, installer: Path, downloaded: bool) -> None:
                                f"the MSI package was not installed. See {KNOWN_ISSUES_URL}")
         install_from_msi(ctx, installer)
     version = probe.affinity_version(ctx.prefix)
+    if not version:
+        raise InstallError("Affinity.exe is there, but its version cannot be read: the install "
+                           f"did not finish properly. See {winerun.LOG_NAME} in the prefix folder.")
+    # Decision 9: Affinity.exe at the expected version. A kept installer is
+    # named by the version it installs.
+    expected = kept_version(installer)
+    if expected and version != expected:
+        raise InstallError(f"The installer for Affinity {expected} left Affinity {version} in "
+                           "the prefix.")
     if downloaded:
         keep(installer, version)
-    ctx.log(f"Affinity {version} installed" if version else "Affinity installed")
+    ctx.log(f"Affinity {version} installed")
 
 
 UPDATE_MSI_QUESTION = (

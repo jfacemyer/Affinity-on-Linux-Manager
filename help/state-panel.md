@@ -20,8 +20,8 @@ says so.
 
 Some rows also carry their own choices, in a menu button at the right:
 **Change Wine**, **Change renderer**, **Change GPU**, **Change size**, and on
-the Affinity row **Update to …**, **Update a copy instead** and **Undo
-update**. When one choice is the suggested one, it is a button of its own
+the Affinity row **Update to …**, **Update a copy instead**, **Update from an
+installer file of your own…** and **Undo update**. When one choice is the suggested one, it is a button of its own
 beside the menu. See [Components](components.md) for each.
 
 **Share** appears on Wine when the prefix holds its own copy of a Wine build
@@ -46,7 +46,8 @@ prefix links to any more is offered in every prefix's **Clean**, marked Shared.
 
 Changes need the prefix to be quiet. If Affinity is open there, close it.
 If Wine processes are left over after Affinity has closed (an Edge updater,
-for example), use **Commands**, then **Shut the prefix down**. That ends
-everything in the prefix, so save your work in Affinity first.
+for example), a bar above the panel says so: **End them…** ends them, after
+asking. **Commands**, then **Shut the prefix down**, does the same. Either
+ends everything in the prefix, so save your work in Affinity first.
 
 Double-click a row to read more about that part in [Components](components.md).

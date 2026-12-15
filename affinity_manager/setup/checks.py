@@ -6,8 +6,9 @@ makes the check instant, safe on a prefix that is running (Wine rewrites its
 registry files when it stops, so a value changed in the last few seconds may
 not be on disk yet; nothing worse), and safe on the user's real prefixes.
 
-install() comes later, component by component (the skeleton's step 4). Until
-a component has one it says so rather than pretending.
+install() sets a component up or puts it right. The few that have none (the
+interface size, the GPU, the sign-in, OpenCL, the menu) are changed through
+their row's own choices, or by the user; their rows say what to do.
 
 What the states mean here:
   OK        present and right
@@ -22,6 +23,7 @@ What the states mean here:
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import shutil
@@ -31,7 +33,16 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import affinityupdate, commands, gpus, liveness, probe, regfile, renderer
+from .. import (
+    affinityupdate,
+    commands,
+    gpus,
+    hosttools,
+    liveness,
+    probe,
+    regfile,
+    renderer,
+)
 from . import affinity_setup, prefetch, store, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
@@ -111,11 +122,15 @@ def _piece(ctx: Context, kind: str) -> Path:
     return _piece_artifact(ctx, art)
 
 
-def _winetricks(ctx: Context, *verbs: str) -> None:
+def _winetricks(ctx: Context, *verbs: str,
+                installed: Callable[[str], bool] | None = None) -> None:
+    """installed(verb) says whether the verb's files are in the prefix, for
+    a verb winetricks reports failed twice (see winerun.winetricks)."""
     require_quiet(ctx.prefix)
     script = _piece(ctx, "winetricks") / "winetricks"
     for verb in verbs:
-        winerun.winetricks(ctx, verb, script)
+        check = (lambda v=verb: installed(v)) if installed is not None else None
+        winerun.winetricks(ctx, verb, script, installed=check)
 
 
 def _place(source: Path, dest: Path) -> None:
@@ -140,12 +155,16 @@ class Check:
     requires: tuple[str, ...] = ()
     needs_interaction: bool = False
     group: str = ""          # the heading it sits under in the panel
+    # Affinity works without it, so a failure on the way through an install
+    # is logged and the install carries on (decision 7: WebView2); its row
+    # shows it missing, with the button to try again.
+    carries_on: bool = False
 
     def status(self, ctx: Context) -> Status:
         raise NotImplementedError
 
     def install(self, ctx: Context) -> None:
-        raise InstallError(f"Setting up {self.title} from the manager is not built yet.")
+        raise InstallError(f"{self.title} is not set up by the manager: its row says what to do.")
 
     def action_label(self, status: Status) -> str | None:
         """The panel button's word, when the state's own (Update, Install,
@@ -488,7 +507,10 @@ def wine_env(prefix: Path) -> dict[str, str]:
                # and no Mono or Gecko download dialog: on a system without
                # wine-mono it waits, unseen, until wineboot's timeout. .NET 4.8
                # replaces Mono anyway, as the old installer's overrides knew.
-               WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=;mshtml=")
+               WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=;mshtml=",
+               # Our builds (patch 0148) then skip "The Wine configuration is
+               # being updated", which popped up over the manager (R28).
+               WINEBOOT_HIDE_DIALOG="1")
     return env
 
 
@@ -568,7 +590,7 @@ class VcRuntimeCheck(Check):
         return Status(State.OK, "Visual C++ 2022 runtime")
 
     def install(self, ctx: Context) -> None:
-        _winetricks(ctx, "vcrun2022")
+        _winetricks(ctx, "vcrun2022", installed=lambda _v: self.status(ctx).state is State.OK)
 
 
 class MsxmlCheck(Check):
@@ -577,7 +599,8 @@ class MsxmlCheck(Check):
 
     def status(self, ctx: Context) -> Status:
         logged = winetricks_log(ctx.prefix)
-        missing = [v for v in ("msxml3", "msxml6") if v not in logged]
+        missing = [v for v in ("msxml3", "msxml6")
+                   if v not in logged and not msxml_on_disk(ctx.prefix, v)]
         if len(missing) == 2:
             return Status(State.MISSING, "MSXML 3 and 6 are not installed")
         if missing:
@@ -586,7 +609,17 @@ class MsxmlCheck(Check):
 
     def install(self, ctx: Context) -> None:
         logged = winetricks_log(ctx.prefix)
-        _winetricks(ctx, *[v for v in ("msxml3", "msxml6") if v not in logged])
+        _winetricks(ctx, *[v for v in ("msxml3", "msxml6")
+                           if v not in logged and not msxml_on_disk(ctx.prefix, v)],
+                    installed=lambda verb: msxml_on_disk(ctx.prefix, verb))
+
+
+def msxml_on_disk(prefix: Path, verb: str) -> bool:
+    """Microsoft's msxml3.dll or msxml6.dll (not Wine's) in both system
+    folders: what the verb puts in."""
+    windows = prefix / "drive_c" / "windows"
+    dlls = [windows / sub / f"{verb}.dll" for sub in ("system32", "syswow64")]
+    return all(d.is_file() and not is_wine_builtin(d) for d in dlls)
 
 
 # The registrations the installer's font step writes: (name in the Fonts key, file).
@@ -615,8 +648,7 @@ class FontsCheck(Check):
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         missing = [name for name, file in CORE_FONTS
                    if f"{name} (TrueType)" not in regs or not (fonts_dir / file).is_file()]
-        foreign = [name.removesuffix(" (TrueType)") for name, data in regs.items()
-                   if regfile.is_other_wines_font(_string(data) or "", ctx.prefix)]
+        foreign = regfile.other_wines_fonts(ctx.prefix)
         if foreign:
             return Status(State.BROKEN, "fonts registered from another Wine's folder: "
                           + ", ".join(sorted(foreign)[:3]) + (" …" if len(foreign) > 3 else ""))
@@ -625,6 +657,10 @@ class FontsCheck(Check):
         if missing:
             return Status(State.BROKEN, f"{len(missing)} of {len(CORE_FONTS)} core fonts not "
                           "registered, e.g. " + ", ".join(missing[:3]))
+        loose = regfile.unregistered_font_files(ctx.prefix)
+        if loose:
+            return Status(State.BROKEN, f"{len(loose)} font file(s) in windows\\Fonts not registered "
+                          "in both Fonts keys, e.g. " + ", ".join(f.name for f in loose[:3]))
         return Status(State.OK, f"all {len(CORE_FONTS)} core fonts registered")
 
     def install(self, ctx: Context) -> None:
@@ -633,21 +669,25 @@ class FontsCheck(Check):
         into the wrong face), then register the core fonts whose files are
         there, getting the files with winetricks first when they are not."""
         require_quiet(ctx.prefix)
-        regs = _reg(ctx.prefix, "system.reg", regfile.FONTS_KEY)
-        foreign = [name for name, data in regs.items()
-                   if regfile.is_other_wines_font(_string(data) or "", ctx.prefix)]
-        if foreign:
-            gone = regfile.remove_values(ctx.prefix / "system.reg", regfile.FONTS_KEY, foreign)
-            ctx.log("Removed font registrations from another Wine's folder: "
-                    + ", ".join(n.strip('"').removesuffix(" (TrueType)") for n in gone))
+        gone = regfile.remove_other_wines_fonts(ctx.prefix)
+        if gone:
+            ctx.log("Removed font registrations from another Wine's folder: " + ", ".join(gone))
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
-            _winetricks(ctx, "corefonts", "tahoma")
+            files = {"corefonts": [f for _, f in CORE_FONTS if not f.startswith("tahoma")],
+                     "tahoma": ["tahoma.ttf", "tahomabd.ttf"]}
+            _winetricks(ctx, "corefonts", "tahoma",
+                        installed=lambda verb: all((fonts_dir / f).is_file() for f in files[verb]))
         on_disk = {f'"{name} (TrueType)"': f'"{name} (TrueType)"="{file}"\n'
                    for name, file in CORE_FONTS if (fonts_dir / file).is_file()}
         if not on_disk:
             raise InstallError("winetricks finished, but the core font files are not in the prefix.")
         for note in regfile.add_font_registrations(ctx.prefix, {"system.reg": on_disk}):
+            ctx.log(note)
+        # Every font file there, in both 64-bit keys, as the old repair did
+        # (R5): the core ones under the names above, others by their own.
+        for note in regfile.register_every_font(
+                ctx.prefix, {file: name for name, file in CORE_FONTS}):
             ctx.log(note)
 
 
@@ -933,9 +973,7 @@ class WinRtFacadesCheck(Check):
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
-        if not shutil.which("7z"):
-            raise InstallError("Taking .NET's WinRT facades out of Microsoft's .NET 4.8 installer "
-                               "needs 7z (7-Zip). Install it, then try again.")
+        hosttools.require((hosttools.SEVEN_ZIP,), InstallError)
         installer = _ndp48(ctx)
         run = ctx.options.get("run")
         runner = run if callable(run) else subprocess.run
@@ -975,6 +1013,11 @@ class AffinityCheck(Check):
         if not probe.has_affinity(ctx.prefix):
             return Status(State.MISSING, "Affinity is not installed")
         version = probe.affinity_version(ctx.prefix)
+        if not version:
+            # Decision 9: there, at a version. A file whose version cannot be
+            # read is a damaged or unfinished install.
+            return Status(State.BROKEN, "Affinity.exe is there, but its version cannot be read: "
+                          "the install is damaged or did not finish")
         found = ctx.options.get("affinity_latest")
         latest = found.get("version") if isinstance(found, dict) else None
         rec = affinityupdate.record(ctx.prefix)
@@ -998,6 +1041,13 @@ class AffinityCheck(Check):
             out.append(Choice("Update a copy instead", "update-copy", v["latest"],
                               tooltip="Clone this prefix and update the clone; this one stays "
                                       "as it is"))
+        # The old Update and AffinityUpdater.sh could do this; New prefix's
+        # Options was the only place left that took a file of one's own (R26).
+        if v.get("version"):
+            out.append(Choice("Update from an installer file of your own…", "update-file",
+                              tooltip="Back up Affinity and its settings, then run the "
+                                      "Affinity setup you choose over it, then check "
+                                      "everything again"))
         if v.get("undo"):
             out.append(Choice(f"Undo update (back to {v['undo']})", "undo", v["undo"],
                               tooltip="Put back the Affinity and settings backed up before the "
@@ -1005,7 +1055,7 @@ class AffinityCheck(Check):
         return out
 
     def choices_label(self, status: Status) -> str:
-        return "Undo update"        # the only choice there is without an update out
+        return "Update…"            # an installer file of one's own, or Undo update
 
     def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
         if key == "update":
@@ -1036,6 +1086,9 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
     before = probe.affinity_version(ctx.prefix)
     found = ctx.options.get("affinity_latest")
     target = (found.get("version") if isinstance(found, dict) else None) or "the current release"
+    own = ctx.options.get("affinity_installer")
+    if isinstance(own, (str, Path)):
+        target = f"the setup in {Path(own).name}"
     made = None
     if backup:
         ctx.log("Backing up Affinity and its settings before the update (Program level)")
@@ -1459,12 +1512,74 @@ def _gpus(ctx: Context) -> list[gpus.Gpu]:
     return gpus.listing()
 
 
+def last_used_gpu(ctx: Context) -> str:
+    """What the newest Start and check of this prefix saw Affinity use
+    (decision 13: the GPU actually used), as "last start: Vulkan on the
+    Intel driver, through i915"; "" when it was never checked here. The
+    folder comes in the startchecks option (the panel passes it)."""
+    folder = ctx.options.get("startchecks")
+    if not isinstance(folder, (str, Path)):
+        return ""
+    from .. import startcheck
+    found = startcheck.saved(ctx.prefix, Path(folder))
+    if not found:
+        return ""
+    data = found[-1][1]
+    by_what = {f.get("what"): f for f in data.get("findings", []) if isinstance(f, dict)}
+    parts = []
+    vulkan = by_what.get("Vulkan", {}).get("detail", "")
+    m = re.search(r"on (?:the )?(.+?)(?: driver)?[.:]", vulkan)
+    if m:
+        parts.append(f"Vulkan on {m.group(1)}")
+    gpu = by_what.get("GPU", {}).get("detail", "")
+    m = re.search(r"through (.+)\.$", gpu)
+    if m:
+        parts.append(f"through {m.group(1)}")
+    if not parts:
+        return ""
+    when = str(data.get("started", "")).replace("T", " ")[:16]
+    return f"last start ({when}): " + ", ".join(parts)
+
+
+class DesktopCheck(Check):
+    """The menu and the Default (decision 15): shown, not changed here. Make
+    Default and the menu entries have their own buttons."""
+
+    def status(self, ctx: Context) -> Status:
+        from .. import defaultentry, desktopentry
+        here = ctx.prefix.resolve()
+
+        def runs_here(f: Path) -> bool:
+            target = defaultentry.launched_prefix(f)
+            return bool(target) and Path(target).expanduser().resolve() == here
+        main = defaultentry.main_entry()
+        is_default = main.is_file() and runs_here(main)
+        try:
+            files = sorted(desktopentry.applications_dir().glob("*.desktop"))
+        except OSError:
+            files = []
+        in_menu = [f for f in files if f != main and desktopentry.is_ours(f) and runs_here(f)
+                   and defaultentry.URL_HANDLER != f.name]
+        parts = ["the Default: the menu's Affinity and double-clicked documents open it"
+                 if is_default else "not the Default"]
+        parts.append("has its own menu entry" if in_menu else "no menu entry of its own")
+        return Status(State.OK, "; ".join(parts), action=False,
+                      values={"default": is_default, "menu": bool(in_menu)})
+
+
 class GpuCheck(Check):
     """The GPU Affinity runs on (decision 13): the system default unless one
     is chosen here. A hybrid laptop running Affinity on its integrated GPU
     gets a suggestion (advice), never a switch."""
 
     def status(self, ctx: Context) -> Status:
+        st = self._status(ctx)
+        used = last_used_gpu(ctx)
+        if used:
+            st = dataclasses.replace(st, detail=f"{st.detail}; {used}")
+        return st
+
+    def _status(self, ctx: Context) -> Status:
         found = _gpus(ctx)
         key = gpus.chosen(ctx.prefix)
         values = {"gpus": found, "chosen": key}
@@ -1544,13 +1659,48 @@ class OpenClCheck(Check):
         if why:
             return Status(State.OK, why, advice=OPENCL_OFF)
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
-        icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
+        listed = sorted(vendors.glob("*.icd")) if vendors.is_dir() else []
+        dirs = ctx.options.get("opencl_lib_dirs")
+        icds = [p.name for p in listed
+                if icd_library_present(p, dirs if isinstance(dirs, (list, tuple)) else None)]
         if not icds:
             found = _gpus(ctx)
             gpu = gpus.find(gpus.chosen(ctx.prefix), found) or gpus.default(found)
-            return Status(State.OK, "no OpenCL driver is installed on this system; "
-                          + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
+            what = ("no OpenCL driver is installed on this system; " if not listed else
+                    f"{', '.join(p.name for p in listed)} name{'s' if len(listed) == 1 else ''} "
+                    "an OpenCL driver whose library is not installed; ")
+            return Status(State.OK, what + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
+
+
+LIBRARY_DIRS = ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/lib", "/lib64",
+                "/lib/x86_64-linux-gnu", "/usr/local/lib", "/usr/local/lib64")
+
+
+def icd_library_present(icd: Path, dirs=None) -> bool:
+    """Whether the library an OpenCL .icd file names is there: the file
+    alone is left behind when a driver package goes (R30). A full path is
+    looked at; a bare name in the usual library folders, then in ld.so's
+    cache when the caller did not give the folders."""
+    try:
+        name = icd.read_text(errors="replace").strip()
+    except OSError:
+        return False
+    if not name:
+        return False
+    if name.startswith("/"):
+        return Path(name).is_file()
+    for d in (dirs if dirs is not None else LIBRARY_DIRS):
+        if (Path(d) / name).is_file():
+            return True
+    if dirs is not None:
+        return False
+    try:
+        cache = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True,
+                               timeout=5, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True                     # cannot tell: do not call a driver missing on a guess
+    return any(line.strip().startswith(name + " ") for line in cache.splitlines())
 
 
 WINE_AND_WINDOWS = "Wine and Windows"
@@ -1590,7 +1740,8 @@ def components() -> list[Check]:
                           requires=("wine", "dotnet48"), group=W),
         AffinityCheck("affinity", "Affinity", "Affinity itself.",
                       requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
-        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),
+        WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A,
+                      carries_on=True),
         SignInCheck("signin", "Canva sign-in",
                     "Affinity asks for a free Canva account; each prefix is signed in once.",
                     requires=("affinity", "winrt-facades"), group=A),
@@ -1604,6 +1755,9 @@ def components() -> list[Check]:
         LauncherCheck("launcher", "Launcher", "Opens documents from the file manager and completes the sign-in.",
                       requires=("affinity",), group=X),
         OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters.", group=X),
+        DesktopCheck("desktop", "Menu and Default",
+                     "Whether the menu's Affinity and double-clicked documents open this prefix, "
+                     "and whether it has a menu entry of its own.", group=A),
     ]
 
 
@@ -1615,12 +1769,25 @@ def fixable(component: Check) -> bool:
 StepListener = Callable[[Check, str], None]
 
 
+def dependents(keys: Collection[str]) -> list[str]:
+    """Every component that requires one of keys, directly or through
+    another, in install order: what a row's Repair runs after it (decision
+    18), when they need it."""
+    found = set(keys)
+    out = []
+    for comp in components():           # install order: a dependent follows what it needs
+        if comp.key not in found and any(r in found for r in comp.requires):
+            found.add(comp.key)
+            out.append(comp.key)
+    return out
+
+
 def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = True,
         include_optional: bool = False, skip: Collection[str] = (),
-        on_step: StepListener | None = None):
+        on_step: StepListener | None = None, with_dependents: bool = False):
     """Install, repair or update the chosen components (all that can, if
-    keys is None), in order, checking each again afterwards. Unlike
-    engine.run, an OUTDATED component is updated: the user asked for it.
+    keys is None), in order, checking each again afterwards. An OUTDATED
+    component is updated, with include_updates: the user asked for it.
     An optional one that is not installed (OFF) is installed when named in
     keys, or with include_optional; Update all leaves it out. With
     include_optional, an optional one that fails is logged and skipped.
@@ -1634,7 +1801,12 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     Returns [(component, before, after)]. Stops at the first failure with
     InstallError, after anything before it was done."""
     every = components()
-    wanted = [c for c in every if (keys is None or c.key in keys) and c.key not in skip]
+    # A row's Repair also sets up again what depends on it, when that now
+    # needs it (decision 18): only what is missing or broken, never an
+    # optional piece that is off, and never a step that asks the user.
+    follow = set(dependents(keys)) if (with_dependents and keys is not None) else set()
+    wanted = [c for c in every
+              if (keys is None or c.key in keys or c.key in follow) and c.key not in skip]
     by_key = {c.key: c for c in every}
     done = []
     for comp in wanted:
@@ -1642,6 +1814,12 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         if keys is None and any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
             continue                    # its prerequisite is not there yet: nothing to build on
         before = comp.status(ctx)
+        if comp.key in follow:
+            if (comp.needs_interaction or not before.state.needs_install or not before.action
+                    or not fixable(comp)):
+                continue
+            if any(by_key[r].status(ctx).state.needs_install for r in comp.requires):
+                continue
         due = (before.state.needs_install or (include_updates and before.state is State.OUTDATED)
                or (before.state is State.OFF and (include_optional or keys is not None)))
         if not due:
@@ -1653,7 +1831,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         if not fixable(comp):
             if keys is None:
                 continue
-            raise InstallError(f"Setting up {comp.title} from the manager is not built yet.")
+            raise InstallError(f"{comp.title} is not set up by the manager: its row says what "
+                               "to do.")
         if on_step:
             on_step(comp, "start")
         # An optional piece that fails on the way through an install is said
@@ -1663,10 +1842,14 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         try:
             comp.install(ctx)
         except InstallError as exc:
-            if not optional:
+            if optional:
+                ctx.log(f"{comp.title} was not installed: {exc}. It is optional: the install "
+                        "carries on without it, and its Install button adds it later.")
+            elif comp.carries_on and keys is None:
+                ctx.log(f"{comp.title} was not set up: {exc}. Affinity works without it, so the "
+                        "install carries on; its row's button tries again.")
+            else:
                 raise
-            ctx.log(f"{comp.title} was not installed: {exc}. It is optional: the install carries "
-                    "on without it, and its Install button adds it later.")
             if on_step:
                 on_step(comp, "done")
             continue
@@ -1738,6 +1921,15 @@ def install_new(ctx: Context, *, skip: Collection[str] = (),
     finally:
         if queue is not None:
             queue.stop()
+    # Rows done early can be undone by later steps: wineboot puts back the
+    # per-namespace winmds, a later Wine start dropped font registrations
+    # under wine-tkg. The old installer re-ran those repairs at the very
+    # end; here every row is looked at once more and anything that now needs
+    # it is set up again (R4). Not the ones that ask the user something, and
+    # not one already let go on the way (WebView2).
+    again = set(skip) | {c.key for c in components() if c.needs_interaction or c.carries_on}
+    ctx.log("Checking every part once more")
+    done += fix(ctx, None, include_updates=False, skip=again, on_step=step)
     by_key = {c.key: c for c in components()}
     st = by_key["affinity"].status(ctx)
     if st.state is not State.OK:

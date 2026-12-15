@@ -273,7 +273,7 @@ def test_upgrade_keeps_the_old_install_and_carries_the_users_files(env):
     assert any("SomePlugin" in n for n in notes)
     # Nothing transient is left.
     assert sorted(p.name for p in P.parent.iterdir() if p.name.startswith(P.name)) == \
-        [P.name, P.name + ".backups", P.name + ".previous"]
+        [P.name, P.name + ".backups", P.name + ".lock", P.name + ".previous"]
 
 
 def _fixed(tmp, home, monkeypatch, login="joe"):
@@ -572,6 +572,62 @@ def test_upgrade_refuses_while_wine_runs(env, monkeypatch):
     with pytest.raises(appimage.Busy):
         appimage.upgrade(plan)
     assert not appimage.read_journal(P)
+
+
+def test_a_start_during_an_upgrade_leaves_the_upgrade_alone(env, monkeypatch):
+    """R34: every AppImage start runs resume(). During an upgrade it used to
+    take the running upgrade for an interrupted one, delete P.upgrading and
+    the journal, and the upgrade then swapped in what was left."""
+    tmp, home = env
+    _old, new, P, _ = _two(tmp, home)
+    plan = appimage.plan_upgrade(new, P, keep_previous=False)
+    seen = {}
+    real = appimage._copy_users
+
+    def copy_users(src, dst):
+        seen["notes"] = appimage.resume(P)          # a start of the AppImage, mid-upgrade
+        seen["upgrading"] = (P.parent / (P.name + appimage.UPGRADING)).is_dir()
+        seen["journal"] = appimage.read_journal(P)
+        seen["held"] = appimage.in_progress(P)
+        seen["offered"] = appimage.interrupted(P)      # the manager's Finish or undo
+        return real(src, dst)
+    monkeypatch.setattr(appimage, "_copy_users", copy_users)
+    appimage.upgrade(plan)
+    assert seen["notes"] == [] and seen["upgrading"] and seen["journal"] and seen["held"]
+    assert seen["offered"] is None
+    assert probe.affinity_version(P) == "3.3.2.100"
+    assert (P / "system.reg").is_file()
+    assert not appimage.in_progress(P)
+
+
+def test_a_second_upgrade_or_install_is_refused_while_one_runs(env):
+    tmp, home = env
+    _old, new, P, _ = _two(tmp, home)
+    with appimage.operation(P), pytest.raises(appimage.InProgress):
+        appimage.upgrade(appimage.plan_upgrade(new, P))
+    assert appimage.read_journal(P) is None
+
+
+def test_affinity_started_while_the_new_install_was_built_stops_the_swap(env, monkeypatch):
+    """R34: require_quiet again before the swap, not only at the start."""
+    tmp, home = env
+    _old, new, P, _ = _two(tmp, home)
+    plan = appimage.plan_upgrade(new, P)
+    real = appimage._copy_users
+
+    class Running:
+        state = "running"
+
+        def summary(self):
+            return "Affinity is running."
+
+    def copy_users(src, dst):
+        monkeypatch.setattr(appimage.liveness, "scan", lambda p: Running())
+        return real(src, dst)
+    monkeypatch.setattr(appimage, "_copy_users", copy_users)
+    with pytest.raises(appimage.Busy):
+        appimage.upgrade(plan)
+    assert probe.affinity_version(P) == "3.3.1.50"       # not swapped away
 
 
 # ── interrupted ──────────────────────────────────────────────────────────────
@@ -1023,3 +1079,75 @@ def test_an_install_can_be_managed_as_a_regular_prefix_and_still_upgraded(env):
 def test_only_an_appimage_install_can_be_made_regular(tmp_path):
     with pytest.raises(appimage.AppImageError, match="not an AppImage install"):
         appimage.make_regular(make_prefix(tmp_path / "plain"))
+
+
+def test_an_appimage_install_is_managed_in_place_never_moved(tmp_path):
+    """R35: the AppImage runs only $AFFINITY_APPIMAGE_PREFIX or its default
+    path, so a moved install was stranded and a fresh one built at the old
+    path on the next start."""
+    from affinity_manager import coldstart, maintenance
+    P = tmp_path / ".affinity-appimage-wineprefix"
+    (P / "drive_c").mkdir(parents=True)
+    (P / "dosdevices").mkdir()
+    (P / appimage.MARKER).write_text(json.dumps({"kind": "linked"}))
+    with pytest.raises(maintenance.AppImageInstall):
+        maintenance.plan_relocate(P, tmp_path / "base" / "Affinity")
+    lines = coldstart.explain_move({"path": str(P)}, "Affinity", base=tmp_path / "base", size=1)
+    assert any("managed in place and never moved" in line for line in lines)
+
+
+def test_cancel_on_an_older_appimage_keeps_the_install_on_its_own(env, monkeypatch):
+    """R38: remember_image ran before the "older" question, so Cancel still
+    re-pointed the install, and the manager's Launch then ran the older file."""
+    tmp, home = env
+    old = make_image(tmp, "old", version="1", built="2026-10-01T00:00:00+00:00")
+    new = make_image(tmp, "new", version="2", built="2026-11-07T00:00:00+00:00")
+    P = home / ".affinity-appimage-wineprefix"
+    answers = []
+    monkeypatch.setattr(appimage_cli.Ui, "choose",
+                        lambda self, text, options, default=0, title="": answers.pop(0))
+    monkeypatch.setattr(appimage_cli.Ui, "info", lambda self, *a, **k: None)
+    newer_file, older_file = tmp / "Affinity-2.AppImage", tmp / "Affinity-1.AppImage"
+    assert appimage_cli.main(["--prefix", str(P), "--image-root", str(new.root),
+                              "--image-path", str(newer_file), "prepare"]) == appimage_cli.EXIT_LAUNCH
+    older = ["--prefix", str(P), "--image-root", str(old.root), "--image-path", str(older_file),
+             "prepare"]
+    answers.append(1)                                     # Cancel
+    assert appimage_cli.main(older) == appimage_cli.EXIT_STOP
+    inst = appimage.inspect(P)
+    assert inst is not None and str(inst.image_path) == str(newer_file)
+    answers.append(0)                                     # Start anyway
+    assert appimage_cli.main(older) == appimage_cli.EXIT_LAUNCH
+    inst = appimage.inspect(P)
+    assert inst is not None and str(inst.image_path) == str(older_file)
+
+
+def _fake_image(tmp_path, body):
+    image = tmp_path / "Old.AppImage"
+    image.write_text("#!/bin/sh\n" + body)
+    image.chmod(0o755)
+    return image
+
+
+def test_an_appimage_that_does_not_answer_is_stopped(tmp_path):
+    """R37: an AppImage that does not know --manage starts Affinity instead;
+    the timeout used to apply only after its stdout closed, so the manager
+    waited until Affinity exited."""
+    import time as _time
+
+    from affinity_manager import appimagerun
+    image = _fake_image(tmp_path, "sleep 30\n")
+    began = _time.monotonic()
+    with pytest.raises(appimagerun.ImageFailed) as caught:
+        appimagerun.manage(image, tmp_path / "p", "status", timeout=1)
+    assert _time.monotonic() - began < 15
+    assert "did not answer within 1 seconds" in str(caught.value)
+
+
+def test_a_chatty_stderr_cannot_stall_the_manager(tmp_path):
+    """R37: stderr was read only after stdout closed; a child filling the
+    stderr pipe first blocked forever."""
+    from affinity_manager import appimagerun
+    image = _fake_image(tmp_path, 'head -c 300000 /dev/zero | tr "\\0" x >&2\n'
+                                  'echo \'RESULT {"ok": true}\'\n')
+    assert appimagerun.manage(image, tmp_path / "p", "status", timeout=20) == {"ok": True}

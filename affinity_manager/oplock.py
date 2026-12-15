@@ -1,10 +1,9 @@
 """One operation at a time, across every prefix.
 
-Not a preference. Provisioning a prefix runs the distro package manager --
-pacman, apt, dnf, zypper -- and those take a system-wide lock, so two prefixes
-installing at once collide there whatever this application thinks. winetricks
-and `wineserver -k` are no better behaved, and two wineservers started a second
-apart will fight over the same ~/.cache entries. A warning that two things are
+Not a preference. Two installs at once would unpack into the same shared
+store and download into the same caches; winetricks and `wineserver -k` are
+no better behaved, and two wineservers started a second apart will fight over
+the same ~/.cache entries. A warning that two things are
 happening would be describing a problem rather than preventing it.
 
 So there is one lock, held by name, and every mutating action passes through

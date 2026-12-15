@@ -309,8 +309,9 @@ def test_winrt_facades_refuse_files_that_are_not_the_tested_ones(facades, monkey
 
 def test_winrt_facades_need_7z(facades, monkeypatch):
     monkeypatch.setattr(checks.shutil, "which", lambda name: None)
-    with pytest.raises(InstallError, match="7z"):
+    with pytest.raises(InstallError, match="7z") as caught:
         checks.WinRtFacadesCheck("winrt-facades", "", "").install(facades.ctx)
+    assert str(caught.value) == checks.hosttools.advice([checks.hosttools.SEVEN_ZIP])   # R9
 
 
 def test_lowercase_shadow_is_seen_by_the_check(env):
@@ -345,6 +346,40 @@ def test_a_font_from_another_wine_is_removed_by_the_repair(env):
     assert state(env, "fonts") is State.OK
     assert "Yahei" not in reg.read_text()
     assert any("Microsoft Yahei" in line for line in env.log)
+
+
+def test_every_font_file_is_registered_in_both_keys(env, monkeypatch):
+    """R5: the old repair registered every file in windows\\Fonts in both
+    64-bit keys, an extra font under its own name."""
+    reg = env.prefix / "system.reg"
+    win_key = "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Fonts]"
+    text = reg.read_text()
+    head, _, rest = text.partition(win_key)
+    rest = rest.replace('"Verdana (TrueType)"="verdana.ttf"\n', "", 1)
+    reg.write_text(head + win_key + rest)
+    (env.prefix / "drive_c/windows/Fonts/extra.ttf").write_bytes(b"ttf")
+    assert state(env, "fonts") is State.BROKEN
+    regfile_mod = checks.regfile
+    monkeypatch.setattr(regfile_mod, "font_full_name", lambda path: "Extra Sans")
+    checks.fix(env.ctx, ["fonts"])
+    assert state(env, "fonts") is State.OK
+    for key in regfile_mod.FONT_KEYS_64:
+        values = regfile_mod.read_values(reg, key)
+        assert values['"Extra Sans (TrueType)"'].strip() == '"Extra Sans (TrueType)"="extra.ttf"'
+        assert '"Verdana (TrueType)"' in values
+
+
+def test_another_wines_external_fonts_are_removed(env):
+    """R5: the user's External Fonts entries from another Wine go too."""
+    user = env.prefix / "user.reg"
+    user.write_text(user.read_text() + "\n[Software\\\\Wine\\\\Fonts\\\\External Fonts] 1700000000\n"
+                    '"Webdings (TrueType)"="Z:\\\\opt\\\\old-wine\\\\share\\\\wine\\\\fonts\\\\webdings.ttf"\n'
+                    '"Host Font (TrueType)"="Z:\\\\usr\\\\share\\\\fonts\\\\host.ttf"\n')
+    assert state(env, "fonts") is State.BROKEN
+    checks.fix(env.ctx, ["fonts"])
+    assert state(env, "fonts") is State.OK
+    text = user.read_text()
+    assert "old-wine" not in text and "host.ttf" in text
 
 
 def test_nothing_is_changed_while_something_runs(env, monkeypatch):
@@ -407,6 +442,29 @@ def test_a_failed_verb_is_retried_once_then_reported(env):
     with pytest.raises(InstallError, match="failed twice"):
         checks.fix(env.ctx, ["msxml"])
     assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "--force", "msxml6"]] * 2
+
+
+def test_a_verb_that_failed_twice_but_installed_counts_as_done(env):
+    """R2: winetricks reports failure, but msxml6.dll is Microsoft's in both
+    system folders: the old installer went on, and so does the manager."""
+    log = env.prefix / "winetricks.log"
+    log.write_text(log.read_text().replace("msxml6\n", ""))
+    windows = env.prefix / "drive_c/windows"
+
+    class InstallsButFails(FakeWine):
+        def __call__(self, argv, **kw):
+            if argv[0] == "bash":
+                for sub in ("system32", "syswow64"):
+                    (windows / sub).mkdir(parents=True, exist_ok=True)
+                    (windows / sub / "msxml6.dll").write_bytes(b"MZ microsoft")
+            return super().__call__(argv, **kw)
+
+    wine = InstallsButFails(fails=5)
+    env.ctx.options["run"] = wine
+    checks.fix(env.ctx, ["msxml"])
+    assert len(wine.verbs()) == 2
+    assert state(env, "msxml") is State.OK
+    assert any("counts as done" in line for line in env.log)
 
 
 def test_a_stray_upper_case_temp_folder_is_folded_back(env):

@@ -367,3 +367,21 @@ def test_launcher_scan_ignores_files_too_big_to_be_a_launcher(tmp_path):
     big.write_text(f"{p}/wine-a/bin/wine\n" + "#" * (maintenance.LAUNCHER_MAX_BYTES + 1))
     named = maintenance.builds_named_by_launchers(p, dirs=[str(d)])
     assert named == {"wine-b"}                # the big one was not read
+
+
+def test_the_old_installers_kept_setup_is_offered_not_ticked(tmp_path, monkeypatch):
+    """R32: <prefix>/Installer/Affinity-x64*.exe (about 650 MB) was neither
+    reused nor offered for removal."""
+    p = make_prefix(tmp_path, builds=("wine-a",), link_to="wine-a")
+    (p / "Installer").mkdir()
+    (p / "Installer" / "Affinity-x64.exe").write_bytes(b"MZ" + b"\0" * 4096)
+    (p / "Installer" / "notes.txt").write_text("kept")
+    items = {i.path.name: i for i in maintenance.cleanable(p)}
+    assert items["Affinity-x64.exe"].kind == "old-installer"
+    assert "notes.txt" not in items
+    import AffinityLinuxManager as app
+    assert "old-installer" not in app.CleanDialog.SAFE_BY_DEFAULT
+    monkeypatch.setattr(maintenance, "_require_idle", lambda _p: None)
+    maintenance.clean(p, [items["Affinity-x64.exe"]])
+    assert not (p / "Installer" / "Affinity-x64.exe").exists()
+    assert (p / "Installer" / "notes.txt").exists()

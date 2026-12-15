@@ -34,7 +34,9 @@ def test_begin_returns_the_offset_the_operation_started_at(logs):
     prefixlog.write("Working", "before the operation")
     start = prefixlog.begin("Working", "Install Affinity")
     prefixlog.write("Working", "during the operation")
-    text = prefixlog.read_from("Working", start)
+    with open(prefixlog.path_for("Working"), "rb") as f:
+        f.seek(start)
+        text = f.read().decode()
     assert "Install Affinity" in text and "during" in text
     assert "before the operation" not in text
 

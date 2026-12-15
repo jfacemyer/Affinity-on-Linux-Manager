@@ -55,8 +55,16 @@ def env(prefix: Path, wine: Path) -> dict[str, str]:
              WINE=str(wine / "bin" / "wine"), WINESERVER=str(wine / "bin" / "wineserver"),
              PATH=f"{wine / 'bin'}:{e.get('PATH', '')}",
              WINEDLLOVERRIDES="winemenubuilder.exe=d",
-             WINETRICKS_GUI="none", W_OPT_UNATTENDED="1")
+             WINETRICKS_GUI="none", W_OPT_UNATTENDED="1",
+             # No "The Wine configuration is being updated" window over the
+             # manager when a step's Wine start updates the prefix (patch 0148).
+             WINEBOOT_HIDE_DIALOG="1")
     e.pop("WINEARCH", None)
+    # winetricks reads only W_CACHE: name the cache the manager looks in
+    # (WINETRICKS_DIR's, when that is how the user set it), so a download
+    # is not made twice and the stall watch sees it (R7).
+    from .. import managerfiles
+    e["W_CACHE"] = str(managerfiles.winetricks_cache())
     return e
 
 
@@ -226,8 +234,12 @@ def stop_unless_affinity(ctx: Context, what: str) -> None:
     stop(ctx)
 
 
-def winetricks(ctx: Context, verb: str, script: Path) -> None:
-    """One winetricks verb, from a quiet prefix, retried once."""
+def winetricks(ctx: Context, verb: str, script: Path,
+               installed: Callable[[], bool] | None = None) -> None:
+    """One winetricks verb, from a quiet prefix, retried once. installed()
+    looks at the disk after a second failure: a verb whose files are there
+    did its job whatever winetricks said (the old installer counted it done
+    too), so the install goes on."""
     hosttools.require(hosttools.FOR_WINETRICKS, InstallError)
     temp_dir(ctx.prefix)
     what = f"winetricks {verb}"
@@ -239,8 +251,9 @@ def winetricks(ctx: Context, verb: str, script: Path) -> None:
     argv.append(verb)
     ctx.log(f"Running winetricks {verb} (this can take several minutes)")
     # winetricks' download of the verb's files counts as activity.
-    base = os.environ.get("XDG_CACHE_HOME", "").strip() or str(Path.home() / ".cache")
-    download = Path(base) / "winetricks" / verb.split("=", 1)[0]
+    from .. import managerfiles
+    cache = managerfiles.winetricks_cache()
+    download = cache / verb.split("=", 1)[0]
 
     def attempt() -> bool:
         return run(ctx, argv, extra=(download,), count_compiler=verb.startswith("dotnet"),
@@ -254,6 +267,10 @@ def winetricks(ctx: Context, verb: str, script: Path) -> None:
         stop_unless_affinity(ctx, what)
         return
     stop_unless_affinity(ctx, what)
+    if installed is not None and installed():
+        ctx.log(f"winetricks {verb} reported a failure twice, but what it installs is in the "
+                "prefix, so it counts as done")
+        return
     raise InstallError(f"winetricks {verb} failed twice. The details are in {LOG_NAME} "
                        "in the prefix folder.")
 

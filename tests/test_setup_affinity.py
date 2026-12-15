@@ -119,3 +119,39 @@ def test_a_downloaded_installer_is_kept_under_the_version_it_installed(tmp_path,
     f.write_bytes(b"MZ")
     affinity_setup.keep(f, "3.3.3.5004")
     assert [v for v, _ in affinity_setup.kept()] == ["3.3.3.5004"] and not f.exists()
+
+
+def test_an_affinity_whose_version_cannot_be_read_is_broken(env, monkeypatch):
+    """R20, decision 9: the row checks the version, not only that the file is there."""
+    monkeypatch.setattr(checks.probe, "affinity_version", lambda p: None)
+    assert state(env, "affinity") is State.BROKEN
+
+
+def test_a_kept_installer_must_leave_its_own_version(no_affinity, tmp_path, monkeypatch):
+    e = no_affinity
+    monkeypatch.setattr(affinity_setup, "kept_dir", lambda: tmp_path / "kept")
+    kept = tmp_path / "kept" / "Affinity-x64-3.3.1.4000.exe"
+    kept.parent.mkdir()
+    kept.write_bytes(b"MZ setup")
+    e.ctx.options["affinity_installer"] = kept
+
+    def setup(argv, **kw):
+        e.exe.write_bytes(b"MZ")                    # installs 3.3.3.5004 (the probe says)
+        return type("R", (), {"returncode": 0})()
+    e.ctx.options["run"] = setup
+    with pytest.raises(InstallError, match="installer for Affinity 3.3.1.4000 left Affinity 3.3.3.5004"):
+        checks.fix(e.ctx, ["affinity"])
+    assert affinity_setup.kept_version(kept) == "3.3.1.4000"
+    assert affinity_setup.kept_version(tmp_path / "Affinity x64.exe") is None
+
+
+def test_a_failed_download_gives_the_address_and_the_own_file_option(tmp_path, monkeypatch):
+    """R31: the old installer gave the manual URL and pointed at the own-installer option."""
+    def offline(req, timeout):
+        raise OSError("Name or service not known")
+    monkeypatch.setattr(affinity_setup.urllib.request, "urlopen", offline)
+    with pytest.raises(InstallError) as caught:
+        affinity_setup.download(affinity_setup.DOWNLOAD_URL, tmp_path / "a.exe")
+    text = str(caught.value)
+    assert text.startswith("Could not download Affinity: Name or service not known")
+    assert affinity_setup.DOWNLOAD_URL in text and "An installer file of your own" in text

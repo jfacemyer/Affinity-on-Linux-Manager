@@ -134,15 +134,6 @@ def test_a_missing_handler_does_not_raise(data_home):
 # until asked for, and nothing is ever lost.
 
 
-def test_all_artifacts_lists_ours_foreign_and_shared(data_home, monkeypatch):
-    our_mime(hoststate.mime_path("Alpha"), "Alpha")
-    (hoststate.applications_dir() / "Affinity.desktop").write_text("[Desktop Entry]\n")
-    monkeypatch.setattr(hoststate, "default_handlers", lambda: [
-        hoststate.Artifact("default-handler", None, hoststate.SHARED, None, "af -> x")])
-    owners = {a.owner for a in hoststate.all_artifacts(["Alpha"])}
-    assert owners == {hoststate.OURS, hoststate.FOREIGN, hoststate.SHARED}
-
-
 def test_editing_ours_keeps_the_previous_copy(data_home):
     path = hoststate.mime_path("Alpha")
     our_mime(path, "Alpha")
@@ -190,58 +181,3 @@ def test_a_shared_handler_cannot_be_edited_as_a_file(data_home):
                  lambda: hoststate.delete(art)):
         with pytest.raises(ValueError):
             call()
-
-
-# ----------------------------------------------------------------------------
-# The document association. One global value, so changing it always takes it
-# away from somebody -- the plan has to say from whom before anything is called.
-
-
-def test_handover_plan_names_both_sides(data_home):
-    apps = hoststate.applications_dir()
-    losing = apps / "affinity-manager-working-launch.desktop"
-    losing.write_text(f"[Desktop Entry]\nExec=/bin/true\n{desktopentry.MARKER}=Working\n")
-    handlers = [hoststate.Artifact("default-handler", None, hoststate.SHARED,
-                                   None, "", value=losing.name)]
-    plan = hoststate.plan_handover("3.3 Test", "Launch", handlers=handlers)
-    assert plan.from_prefix == "Working" and plan.to_prefix == "3.3 Test"
-    assert "Working" in plan.summary and "3.3 Test" in plan.summary
-    assert not plan.foreign_current
-
-
-def test_handover_plan_says_so_when_the_current_handler_is_not_ours(data_home):
-    apps = hoststate.applications_dir()
-    (apps / "Affinity.desktop").write_text("[Desktop Entry]\nExec=/bin/true\n")
-    handlers = [hoststate.Artifact("default-handler", None, hoststate.SHARED,
-                                   None, "", value="Affinity.desktop")]
-    plan = hoststate.plan_handover("3.3 Test", "Launch", handlers=handlers)
-    assert plan.foreign_current and plan.from_prefix is None
-    assert "did not create" in plan.summary
-
-
-def test_handover_refuses_when_the_entry_does_not_exist(data_home):
-    """Pointing the desktop at a .desktop that is not there gives you documents
-    that silently do not open."""
-    plan = hoststate.plan_handover("Ghost", "Launch", handlers=[])
-    with pytest.raises(FileNotFoundError):
-        hoststate.apply_handover(plan)
-
-
-def test_handover_calls_xdg_mime_once_per_type(data_home, monkeypatch):
-    apps = hoststate.applications_dir()
-    entry = apps / desktopentry.entry_path("Alpha", "Launch").name
-    entry.write_text(f"[Desktop Entry]\nExec=/bin/true\n{desktopentry.MARKER}=Alpha\n")
-    calls = []
-
-    class Done:
-        returncode = 0
-        stderr = ""
-
-    monkeypatch.setattr(hoststate.subprocess, "run",
-                        lambda cmd, **k: calls.append(cmd) or Done())
-    monkeypatch.setattr(hoststate.desktopentry, "refresh_menu", lambda: None)
-    plan = hoststate.plan_handover("Alpha", "Launch", handlers=[])
-    assert hoststate.apply_handover(plan) == []
-    assert len(calls) == len(hoststate.DOCUMENT_TYPES)
-    assert all(c[:2] == ["xdg-mime", "default"] for c in calls)
-    assert {c[3] for c in calls} == set(hoststate.DOCUMENT_TYPES)

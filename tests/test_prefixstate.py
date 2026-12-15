@@ -26,13 +26,12 @@ def facts(**over):
 def test_ready_reports_what_is_there(tmp_path):
     s = prefixstate.classify(tmp_path, facts=facts())
     assert s.name == prefixstate.READY
-    assert "3.3.0.4850" in s.detail and not s.needs_attention
-    assert not s.blocks_operations
+    assert "3.3.0.4850" in s.detail
 
 
 def test_missing_directory(tmp_path):
     s = prefixstate.classify(tmp_path / "gone", facts=facts(exists=False))
-    assert s.name == prefixstate.MISSING and s.blocks_operations and s.suggestion
+    assert s.name == prefixstate.MISSING and s.suggestion
 
 
 def test_a_directory_that_is_not_a_prefix_is_not_told_to_install_affinity(tmp_path):
@@ -48,7 +47,7 @@ def test_worst_first_no_wine_outranks_no_affinity(tmp_path):
 
 def test_running_blocks_operations_and_names_the_pid(tmp_path):
     s = prefixstate.classify(tmp_path, facts=facts(running=True, pids=[4242]))
-    assert s.name == prefixstate.RUNNING and s.blocks_operations
+    assert s.name == prefixstate.RUNNING
     assert "4242" in s.detail
 
 
@@ -58,7 +57,7 @@ def test_an_interrupted_install_does_not_report_ready(tmp_path):
     entry = {"state": prefixstate.INCOMPLETE, "operation": "Install Affinity"}
     s = prefixstate.classify(tmp_path, entry=entry, facts=facts())
     assert s.name == prefixstate.INCOMPLETE
-    assert s.needs_attention and s.last_operation == "Install Affinity"
+    assert s.last_operation == "Install Affinity"
     assert "did not finish" in s.detail
 
 
@@ -76,7 +75,7 @@ def test_the_suggestion_fits_the_operation_that_was_interrupted(tmp_path):
 def test_working_blocks_operations_and_names_the_operation(tmp_path):
     entry = {"state": prefixstate.WORKING, "operation": "Install Affinity"}
     s = prefixstate.classify(tmp_path, entry=entry, facts=facts())
-    assert s.name == prefixstate.WORKING and s.blocks_operations
+    assert s.name == prefixstate.WORKING
     assert "Install Affinity" in s.detail
 
 
@@ -132,7 +131,6 @@ def test_a_new_entry_does_not_read_missing(tmp_path):
     s = prefixstate.classify(tmp_path / "nothing-here", entry=entry,
                              facts=facts(exists=False, is_prefix=False))
     assert s.name == prefixstate.NEW
-    assert s.needs_setup and not s.needs_attention
     assert "setup" in s.suggestion.lower()
 
 
@@ -154,7 +152,7 @@ def test_a_stopped_install_needs_attention_and_says_why(tmp_path):
     pending = {"options": {}, "skip": [], "stopped": {"reason": "failed", "detail": "no network"}}
     entry = {"install_pending": pending}
     s = prefixstate.classify(tmp_path, entry=entry, facts=facts(has_affinity=False))
-    assert s.name == prefixstate.STOPPED and s.label == "Install failed" and s.needs_attention
+    assert s.name == prefixstate.STOPPED and s.label == "Install failed"
     assert "no network" in s.detail and "Resume install" in s.suggestion
     # Cancelled during the Wine download: no drive_c yet, still not "Not a Wine prefix".
     pending["stopped"] = {"reason": "cancelled", "detail": ""}

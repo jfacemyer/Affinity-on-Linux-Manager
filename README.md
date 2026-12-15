@@ -136,20 +136,21 @@ prefix does not use (often 3 GB instead of 11).
 
 **Copy settings…** brings preferences, workspaces, shortcuts, recent files and
 drive letters (such as a `W:` your projects live on) into a prefix from another
-prefix or a folder. Use it after Setup and before Affinity's first start in the
+prefix or a folder. Use it after an install and before Affinity's first start in the
 new prefix. A new prefix can also copy them from an existing one as it is
 created.
 
 ### Repairs and tidying
 
-- **Check fonts** finds fonts that are on disk but not registered, or registered
-  from another Wine's folder, and fixes them. Affinity's interface uses the
-  wrong typeface otherwise.
+- **Check fonts** registers the fonts in the prefix's `windows/Fonts` folder
+  that are not registered, and removes registrations that point into another
+  Wine's folder. Affinity's interface uses the wrong typeface otherwise.
 - **Renderer**: a prefix that has lost its renderer setting runs Affinity on
   Wine's OpenGL renderer. The manager puts Vulkan back while nothing runs in it,
   and notes it in the prefix's log. A renderer you chose is kept.
 - **Clean** reclaims space: Wine builds the prefix no longer uses, downloads
-  already unpacked, and Wine's temporary files, each listed with its size. The
+  already unpacked, Wine's temporary files, and the Affinity installer the old
+  installer kept in `Installer/`, each listed with its size. The
   Wine build a prefix runs is never offered. It also offers what every prefix
   shares, marked Shared: Wine builds in the shared store that no prefix links
   to, downloads already unpacked, pieces this manager no longer installs, and
@@ -162,7 +163,7 @@ created.
 ### One thing at a time
 
 Only one install, update or repair runs at a time, across all prefixes. Two
-installs at once would collide in the system package manager and in Wine. The
+at once would fight over the shared store, the download caches and Wine. The
 running operation is named at the bottom of the window, with how long it has
 taken, and every prefix keeps its own log.
 
@@ -173,13 +174,27 @@ taken, and every prefix keeps its own log.
   Manager/
     prefixes.json                 the list of prefixes
     settings.json                 theme, backup location
-    logs/                         one log per prefix
+    logs/                         one log per prefix, each prefix's install log
+                                  (<name>.runs.json), and manager-errors.log
     snapshots/                    settings snapshots
     backups.json                  where the backups are
     restores/                     what each restore replaced
+    startchecks/                  the last Start and check of each prefix
+    sign-in/                      the Canva sign-in router and its log
+    host-backups/                 menu entries and file types set aside
+  Store/                          Wine builds and pieces every prefix shares
+  Backups/                        backups (the default backup location)
   AffinityLinux_2026-10-16/       a prefix
   My_Test_Build/                  another
 ```
+
+Outside it, in `~/.cache/AffinityOnLinux/`: `downloads/` (what the Store was
+unpacked from), `installers/` (kept Affinity installers) and winetricks'
+downloads. **Manager Files…** lists all of these. Run from its one-line install,
+the manager also keeps the releases it downloaded in
+`~/.cache/AffinityOnLinux/manager/` and a copy of its starter in
+`~/.local/share/AffinityOnLinux/manager/`; both can be deleted, and the next
+start downloads again.
 
 Adopted prefixes can stay where they are; the list records their full path.
 `$AFFINITY_MANAGER_HOME` overrides the base folder.

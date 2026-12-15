@@ -16,21 +16,34 @@ it.
    that it uses your GPU.
 
 Under **Options** the New prefix window shows what the install will do,
-and lets you change it: the Wine build, an older Affinity from an installer
-you kept, whether to set up the Help window and the document's name in the
-menu bar, whether the new prefix becomes the Default, and whose settings to
-start with. Settings are copied from the Default prefix, or with no Default
-from the prefix you used Affinity in last; choose **Start with Affinity's
-stock settings** for a clean start. You can leave them all alone.
+and lets you change it: the Wine build, the Affinity to install (the current
+release, an older one from an installer you kept, or **An installer file of
+your own…**), whether to set up the Help window and the document's name in
+the menu bar, whether the new prefix becomes the Default, whose settings to
+start with, and the interface size. Settings are copied from the Default
+prefix, or with no Default from the prefix you used Affinity in last; choose
+**Start with Affinity's stock settings** for a clean start. You can leave
+them all alone.
+
+While it installs, **Pause** stops after the step that is running and waits
+there; **Resume** carries on. **Cancel** stops the install and keeps the
+prefix. A paused or stopped install, even one the manager was closed in the
+middle of, is carried on later with **Resume install** in the state panel,
+with the choices it was started with; the steps already done are not done
+again. **Install log…** shows every install and update run on the prefix:
+what each step did and how long it took.
 
 ## Every day
 
 - **Launch** starts Affinity in the selected prefix.
-- **Make Default** decides which prefix the menu's Affinity entry and a
-  double-clicked document use. A new prefix becomes the Default when its
+- **Make Default** decides which prefix the menu's Affinity entry, the
+  Affinity icon on your Desktop (when you have a Desktop folder) and a
+  double-clicked document use. Delete the Desktop icon and it stays deleted. A new prefix becomes the Default when its
   install finishes, unless you uncheck that under Options. The Canva sign-in
   does not depend on it: it comes back to whichever Affinity asked for it,
   even with the manager closed.
+- **Stop managing** takes a prefix off the list and leaves its folder alone;
+  **Find prefixes** brings it back. **Delete** is the one that removes files.
 - The **state panel** under the list shows what is in the selected prefix
   and what needs doing. See [The state panel](state-panel.md).
 - **Commands** lists every way the prefix can be run, and Wine's own tools:
@@ -53,7 +66,8 @@ stock settings** for a clean start. You can leave them all alone.
 ## Disk space
 
 - **Clean**, under Maintenance, removes what the selected prefix no longer
-  needs: Wine builds it does not use, archives, saved-aside copies.
+  needs: Wine builds it does not use, archives, saved-aside copies, and the
+  Affinity installer the old installer kept in the prefix.
 - **Manager Files…**, under Maintenance, shows everything the manager keeps
   outside the prefixes: the shared Wine builds and pieces, downloads, kept
   Affinity installers, winetricks' cache and what the earlier installer left.

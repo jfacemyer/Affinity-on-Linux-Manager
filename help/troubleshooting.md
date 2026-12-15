@@ -82,7 +82,8 @@ Something is still running in the prefix. See
 The prefix is kept. **Retry** carries on where it stopped; the steps
 already done are not done again. What happened is in the prefix's log,
 `Manager/logs/<prefix name>.log` in the base folder (normally
-`~/.AffinityLinuxManager`). To give up, choose **Remove this prefix…**.
+`~/.AffinityLinuxManager`), and step by step in **Install log…** in the state
+panel. To give up, choose **Remove this prefix…**.
 **Report this…** opens an issue about it with the prefix's logs to attach;
 see [Reporting a problem](#reporting-a-problem).
 
@@ -100,6 +101,12 @@ hung setup usually goes through the second time.
 To wait longer before a step counts as stuck, start the manager with
 `AFFINITY_STALL_TIMEOUT` set to the seconds to allow, for example
 `AFFINITY_STALL_TIMEOUT=900`.
+
+## The manager itself went wrong
+
+An error inside the manager does not close it: it is written to
+`Manager/logs/manager-errors.log` in the base folder, with the manager's
+version, and the manager carries on. Attach that file when you report it.
 
 ## Reporting a problem
 

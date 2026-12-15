@@ -1,8 +1,8 @@
-"""The install engine: components that check themselves, and a runner.
+"""The install engine: components that check themselves.
 
 An install is a list of components (Wine, Windows components, Affinity, the
 loader...). Each one can say what state it is in and can bring itself to the
-right state. The runner asks each in turn and installs only what is not
+right state. checks.fix asks each in turn and installs only what is not
 already there, so running an install again after a failure carries on where
 it stopped, and running it on a finished prefix repairs whatever is missing.
 
@@ -164,17 +164,6 @@ def ordered(components: Iterable[Component]) -> list[Component]:
     return out
 
 
-class Event(enum.Enum):
-    CHECKING = "checking"
-    SKIPPED = "skipped"      # already in the right state
-    INSTALLING = "installing"
-    INSTALLED = "installed"
-    FAILED = "failed"
-
-
-Listener = Callable[[Event, Component, Status | None, str], None]
-
-
 def survey(components: Sequence[Component], ctx: Context) -> list[tuple[Component, Status]]:
     """Every component's status, for the prefix's state panel. A component
     whose check itself fails is reported UNKNOWN rather than stopping the
@@ -186,35 +175,3 @@ def survey(components: Sequence[Component], ctx: Context) -> list[tuple[Componen
         except Exception as exc:  # noqa: BLE001 -- reported, not swallowed
             out.append((c, Status(State.UNKNOWN, f"could not check: {exc}")))
     return out
-
-
-def run(components: Sequence[Component], ctx: Context,
-        listener: Listener = lambda *_: None) -> None:
-    """Bring every component to an installed state, in requirement order.
-
-    A component already OK or OUTDATED is skipped. After installing, its
-    status is checked again: a component that says it installed but still
-    reports MISSING or BROKEN is a failure, not a success, because the next
-    step would build on it. Raises InstallError on the first failure and
-    Cancelled if ctx.cancelled() turns true between components."""
-    for c in ordered(components):
-        if ctx.cancelled():
-            raise Cancelled()
-        listener(Event.CHECKING, c, None, "")
-        before = c.status(ctx)
-        if not before.state.needs_install:
-            listener(Event.SKIPPED, c, before, "")
-            continue
-        listener(Event.INSTALLING, c, before, "")
-        try:
-            c.install(ctx)
-        except InstallError as exc:
-            listener(Event.FAILED, c, before, str(exc))
-            raise
-        after = c.status(ctx)
-        if after.state.needs_install:
-            message = (f"{c.title} still reports {after.state.value} after "
-                       f"installing" + (f": {after.detail}" if after.detail else ""))
-            listener(Event.FAILED, c, after, message)
-            raise InstallError(message)
-        listener(Event.INSTALLED, c, after, "")

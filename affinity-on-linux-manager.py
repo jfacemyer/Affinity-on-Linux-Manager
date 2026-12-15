@@ -52,7 +52,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-# The public home: a fork of the upstream installer that carries this work.
+# The public home of the manager.
 REPO = "https://github.com/jfacemyer/Affinity-on-Linux-Manager"
 
 ENTRY = Path("AffinityLinuxManager.py")
@@ -79,17 +79,6 @@ def repo() -> str:
 def branch() -> str | None:
     """A branch to run instead of the latest release, or None."""
     return os.environ.get("AFFINITY_MANAGER_BRANCH", "").strip() or None
-
-
-def raw_url(repo_url: str, for_branch: str, path: str) -> str:
-    """A file on a branch, as the hosting service spells it.
-
-    GitHub serves <repo>/raw/<branch>/<path> (a redirect to
-    raw.githubusercontent.com); Forgejo and Gitea want
-    <repo>/raw/branch/<branch>/<path>."""
-    if repo_url.startswith("https://github.com/"):
-        return f"{repo_url}/raw/{for_branch}/{path}"
-    return f"{repo_url}/raw/branch/{for_branch}/{path}"
 
 
 def cache_root(for_branch: str | None) -> Path:

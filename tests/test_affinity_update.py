@@ -48,14 +48,17 @@ def test_an_update_out_is_advice_with_update_first(env):  # noqa: F811
     assert st.state is State.OK and st.advice == "Update"
     assert st.detail == "Affinity 3.3.3.5004; 3.3.4.5100 is out (2026-12-01)"
     assert [(c.label, c.primary) for c in AFF.choices(st)] == [
-        ("Update to 3.3.4.5100", True), ("Update a copy instead", False)]
+        ("Update to 3.3.4.5100", True), ("Update a copy instead", False),
+        ("Update from an installer file of your own…", False)]
     assert "affinity" not in [c.key for c, *_ in checks.fix(env.ctx, None)]   # not in Update all
 
 
-def test_no_choices_when_up_to_date(env):  # noqa: F811
+def test_up_to_date_offers_only_an_installer_of_his_own(env):  # noqa: F811
+    """R26: an update from a file he has is always there, when Affinity is."""
     env.ctx.options["affinity_latest"] = {"version": "3.3.3.5004"}
     st = AFF.status(env.ctx)
-    assert not st.advice and AFF.choices(st) == []
+    assert not st.advice and [c.key for c in AFF.choices(st)] == ["update-file"]
+    assert AFF.choices_label(st) == "Update…"
 
 
 @pytest.fixture
@@ -94,7 +97,8 @@ def test_an_update_backs_up_first_and_offers_undo(updating):
     rec = affinityupdate.record(u.prefix)
     assert rec is not None and rec.backup == u.made[0] and rec.from_version == "3.3.3.5004"
     st = AFF.status(u.ctx)
-    assert [c.label for c in AFF.choices(st)] == ["Undo update (back to 3.3.3.5004)"]
+    assert [c.label for c in AFF.choices(st)] == ["Update from an installer file of your own…",
+                                                  "Undo update (back to 3.3.3.5004)"]
 
 
 def test_the_next_update_deletes_the_backup_from_the_one_before(updating, monkeypatch):

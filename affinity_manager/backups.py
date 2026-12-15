@@ -26,6 +26,7 @@ A backup is a directory:
         .affinity-manager-backup   marker, written first
         prefix/                    the prefix, copied exactly
         host/                      the desktop files, at their paths under $HOME
+        wine/<build>/              the shared Wine build the prefix links to
         backup.json                the manifest, written last
 
 It is taken at one of three levels, because most of a prefix can be had again
@@ -456,6 +457,9 @@ class Backup:
     notes: list = field(default_factory=list)
     level: str = LEVEL_FULL
     affinity_rel: str = ""      # where Affinity's folder was, in the prefix
+    # The shared Wine build the prefix linked to, carried in wine/<name>:
+    # {"name": "12.0-rc1-r5", "path": "/home/.../Store/wine/12.0-rc1-r5"}.
+    wine: dict = field(default_factory=dict)
 
     @property
     def name(self) -> str:
@@ -538,10 +542,32 @@ def settings_size(prefix) -> int:
     return total + 8 * 1024 * 1024          # and the Fonts folder, roughly
 
 
+def linked_wine(prefix) -> Path | None:
+    """The Wine build outside the prefix that its Wine link points to (the
+    shared store's), or None: a link into the prefix, or none, is copied
+    with the prefix anyway."""
+    from .setup import store
+    p = Path(prefix).expanduser()
+    link = store.wine_link(p)
+    if link is None or not link.is_symlink():
+        return None
+    try:
+        target = link.resolve(strict=True)
+    except OSError:
+        return None
+    try:
+        target.relative_to(p.resolve())
+        return None
+    except ValueError:
+        pass
+    return target if (target / "bin" / "wine").is_file() else None
+
+
 def level_size(prefix, level) -> int:
     p = Path(prefix).expanduser()
     if level == LEVEL_FULL:
-        return maintenance._du(p)
+        wine = linked_wine(p)
+        return maintenance._du(p) + (maintenance._du(wine) if wine else 0)
     size = settings_size(p)
     if level == LEVEL_PROGRAM:
         size += maintenance._du(probe.affinity_dir(p))
@@ -614,9 +640,19 @@ def create(plan: BackupPlan, *, progress=None) -> Backup:
     _remember_location(plan.dest.parent)
 
     affinity_rel = ""
+    wine = {}
     if plan.level == LEVEL_FULL:
-        maintenance.copy_tree(plan.source, partial / "prefix", progress=progress,
-                              hard_links=True)
+        build = linked_wine(plan.source)
+        maintenance.copy_tree(plan.source, partial / "prefix",
+                              progress=(lambda p: progress(int(p * 0.9))) if progress and build
+                              else progress, hard_links=True)
+        # The link is copied as a link: carry what it points to as well, or
+        # a restore after Clean removed that build has a dangling link (R11,
+        # decision 4: "Wine and all").
+        if build is not None:
+            maintenance.copy_tree(build, partial / "wine" / build.name,
+                                  progress=(lambda p: progress(90 + p // 10)) if progress else None)
+            wine = {"name": build.name, "path": str(build)}
     else:
         if plan.level == LEVEL_PROGRAM:
             app = probe.affinity_dir(plan.source)
@@ -647,6 +683,7 @@ def create(plan: BackupPlan, *, progress=None) -> Backup:
         "level": plan.level,
         "affinity_rel": affinity_rel,
         "affinity_version": probe.affinity_version(plan.source),
+        "wine": wine,
     }
     (partial / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     partial.rename(plan.dest)
@@ -670,7 +707,11 @@ def _take_settings(plan: BackupPlan, partial: Path) -> None:
 
 def _measure_level(path: Path, level: str) -> tuple[int, int]:
     if level == LEVEL_FULL:
-        return _measure(path / "prefix")
+        files, size = _measure(path / "prefix")
+        if (path / "wine").is_dir():
+            f, s = _measure(path / "wine")
+            files, size = files + f, size + s
+        return files, size
     files = size = 0
     for part in ("program", "settings"):
         if (path / part).is_dir():
@@ -749,13 +790,17 @@ def read(path) -> Backup:
     host = data.get("host_files")
     mimeapps = data.get("mimeapps")
     level = text("level", LEVEL_FULL)
+    wine = data.get("wine")
+    wine = wine if (isinstance(wine, dict) and isinstance(wine.get("name"), str)
+                    and isinstance(wine.get("path"), str)
+                    and Path(wine["name"]).name == wine["name"]) else {}
     return Backup(
         p, text("prefix_name", _guess_name(p)), text("prefix_path"),
         text("label"), text("taken"), number("files"), number("bytes"),
         host if isinstance(host, list) else [],
         mimeapps if isinstance(mimeapps, dict) else {},
         text("machine"), level=level if level in LEVELS else LEVEL_FULL,
-        affinity_rel=text("affinity_rel"))
+        affinity_rel=text("affinity_rel"), wine=wine)
 
 
 def _guess_name(p: Path) -> str:
@@ -1011,10 +1056,34 @@ def restore(plan: RestorePlan, *, progress=None) -> list[str]:
             notes.append(f"The prefix that was there is now {plan.moved_aside_to}")
         staging.rename(plan.target)
         notes.append(f"Restored {plan.target} from {plan.backup}")
+        notes += _restore_wine(plan.backup)
 
     if plan.restore_host:
         notes += _restore_host(plan)
     return notes
+
+
+def _restore_wine(backup: Backup) -> list[str]:
+    """Put the Wine build the backup carried back where the prefix's link
+    points, when it is not there any more (Clean removed it). A build that
+    is there is left alone: the store's builds never change under an id."""
+    name, where = backup.wine.get("name"), backup.wine.get("path")
+    carried = backup.path / "wine" / name if name else None
+    if not name or not where or carried is None or not carried.is_dir():
+        return []
+    target = Path(where)
+    if (target / "bin" / "wine").is_file():
+        return []
+    staging = target.with_name(target.name + ".restoring")
+    if staging.exists():
+        shutil.rmtree(staging, ignore_errors=True)
+    try:
+        maintenance.copy_tree(carried, staging)
+        staging.rename(target)
+    except (OSError, maintenance.CloneFailed) as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        return [f"Wine {name} could not be put back at {target}: {exc}"]
+    return [f"Wine {name} put back at {target}, from the backup"]
 
 
 def _restore_level(plan: RestorePlan, progress=None) -> list[str]:

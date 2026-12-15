@@ -1065,6 +1065,18 @@ class FirstRunDialog(SizedDialog):
         move.clicked.connect(lambda: self._choose(self.MOVE))
         row.addWidget(move)
         layout.addLayout(row)
+        self.move_button = move
+        self._move_allowed()
+
+    def _move_allowed(self):
+        """An AppImage's install runs only where the AppImage looks for it:
+        it is managed in place (R35)."""
+        from affinity_manager import appimage
+        stays = appimage.is_install(Path(self.install["path"]))
+        self.move_button.setEnabled(not stays)
+        if stays:
+            self.move_button.setToolTip("An AppImage's install runs only where the AppImage "
+                                        "looks for it, so it is managed in place.")
 
     def _section(self, title):
         self.layout().addSpacing(10)
@@ -1083,6 +1095,8 @@ class FirstRunDialog(SizedDialog):
         self.install = chosen
         self.name_edit.setText(chosen.get("suggested_name") or "Affinity")
         self._retell()
+        if hasattr(self, "move_button"):
+            self._move_allowed()
 
     def _size_of(self, install):
         """Measured once per install, not once per keystroke."""
@@ -1148,7 +1162,7 @@ def default_settings_source(reg, offered) -> tuple[int, str]:
 class CarrySettingsDialog(SizedDialog):
     """Bring preferences, recent files and drive letters across from another prefix.
 
-    Run after Setup, before Affinity's first launch in the destination. After,
+    Run after an install, before Affinity's first launch in the destination. After,
     because drive letters cannot exist until Wine has initialised the prefix --
     see prefsseed.is_initialised. Before first launch, because that is when the
     destination still holds only stock settings.
@@ -2120,12 +2134,28 @@ class NewPrefixDialog(SizedDialog):
                              "one tested most; the previous one is there to go back to.")
         try:
             cat = setup_catalog.load()
-            builds = sorted(cat.wine, key=lambda w: (not w.recommended, w.id))
+            # Recommended first, then the newest version and revision first
+            # (by version: "11.9" is older than "11.22").
+            builds = sorted(cat.wine, reverse=True,
+                            key=lambda w: (setup_checks.wine_version_key(w.version), w.revision))
+            builds.sort(key=lambda w: (not w.recommended, w.testing))
         except (OSError, ValueError):
             builds = []
         for w in builds:
-            self.wine.addItem(f"Wine {w.id}" + (" (recommended)" if w.recommended else ""), w.id)
+            mark = " (recommended)" if w.recommended else " (for testing)" if w.testing else ""
+            self.wine.addItem(f"Wine {w.id}{mark}", w.id)
+            if w.note:
+                self.wine.setItemData(self.wine.count() - 1, w.note, Qt.ItemDataRole.ToolTipRole)
         opts.addRow("Wine", self.wine)
+        # What the chosen build brings: the catalog's note for it (R19).
+        self.wine_note = QLabel()
+        self.wine_note.setObjectName("descriptionLabel")
+        self.wine_note.setWordWrap(True)
+        notes = {w.id: w.note for w in builds}
+        self.wine.currentIndexChanged.connect(
+            lambda _i: self.wine_note.setText(notes.get(self.wine.currentData(), "")))
+        self.wine_note.setText(notes.get(self.wine.currentData(), ""))
+        opts.addRow("", self.wine_note)
 
         self.installer = QComboBox()
         self.installer.setToolTip("Affinity's download site only offers the current release; "
@@ -2316,7 +2346,7 @@ class NewPrefixDialog(SizedDialog):
                 uistate.start_dir("affinity-installer", Path.home()),
                 "Installers (*.exe);;All files (*)")
             if chosen:
-                uistate.remember_dir("affinity-installer", chosen)
+                uistate.remember_dir("installer", chosen)
                 self.own_installer = chosen
                 self.installer.setItemText(self.installer.currentIndex(), chosen)
             elif not self.own_installer:
@@ -3287,7 +3317,7 @@ class BackupDialog(SizedDialog):
                     self.sizes[level] = 0
         finally:
             QApplication.restoreOverrideCursor()
-        self.size = self.sizes[backups.LEVEL_FULL]
+        self.backup_size = self.sizes[backups.LEVEL_FULL]
 
         layout = QVBoxLayout(self)
         layout.addWidget(kinds_legend("backup", KEEPING_KINDS))
@@ -3388,11 +3418,11 @@ class BackupDialog(SizedDialog):
 
     def _level_changed(self):
         uistate.put("backup-level", self.level())
-        self.size = self.sizes[self.level()]
+        self.backup_size = self.sizes[self.level()]
         full = self.level() == backups.LEVEL_FULL
         self.host.setEnabled(full)
         self.host.setChecked(full)
-        self.where_label.setText(f"<b>Where</b> — about {probe.human_size(self.size)}")
+        self.where_label.setText(f"<b>Where</b> — about {probe.human_size(self.backup_size)}")
         self._check()
 
     def _add_location(self, loc):
@@ -3400,10 +3430,10 @@ class BackupDialog(SizedDialog):
         radio.setProperty("location", loc)
         self.group.addButton(radio)
         self.locations_box.addWidget(radio)
-        note = QLabel(loc.describe(self.size))
+        note = QLabel(loc.describe(self.backup_size))
         note.setWordWrap(True)
         note.setObjectName("cautionText" if (loc.same_disk or not loc.usable
-                                             or loc.free < self.size * 1.05)
+                                             or loc.free < self.backup_size * 1.05)
                            else "descriptionLabel")
         note.setContentsMargins(26, 0, 0, 4)
         self.locations_box.addWidget(note)
@@ -3428,7 +3458,7 @@ class BackupDialog(SizedDialog):
         # Only Affinity itself stops a backup. Leftovers from old sessions
         # with no wineserver write nothing, so they cannot tear the copy.
         loc = self.chosen_location()
-        ok = bool(loc) and not self.banner.blocks() and loc.usable and loc.free >= self.size * 1.05
+        ok = bool(loc) and not self.banner.blocks() and loc.usable and loc.free >= self.backup_size * 1.05
         self.ok.setEnabled(ok)
         if loc and loc.same_disk:
             self.status.setText(
@@ -3449,7 +3479,7 @@ class BackupDialog(SizedDialog):
             self.plan = backups.plan_backup(
                 self.entry["name"], self.prefix, loc.path,
                 label=self.label.text(), include_host=self.host.isChecked(),
-                size=self.size, level=self.level())
+                size=self.backup_size, level=self.level())
         except (backups.BackupError, maintenance.NotEnoughSpace, OSError) as exc:
             QMessageBox.warning(self, "Cannot back up there", str(exc))
             return
@@ -4050,14 +4080,19 @@ class AppImageActions:
             if not chosen:
                 return
             uistate.remember_dir("appimage", chosen)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            status = appimagerun.status(chosen, self.path)
-        except appimagerun.ImageFailed as exc:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self.manager, "Cannot upgrade from this AppImage", str(exc))
-            return
-        QApplication.restoreOverrideCursor()
+        # Off the UI thread (R37): an AppImage too old to know --manage starts
+        # Affinity instead, and the manager froze until that closed.
+        def asked(status, error):
+            if error:
+                QMessageBox.warning(self.manager, "Cannot upgrade from this AppImage", str(error))
+            elif isinstance(status, dict):
+                self._upgrade_confirm(chosen, status)
+
+        self.manager._run_task(self.entry["name"], "Check AppImage",
+                               f"Reading {Path(chosen).name}",
+                               lambda _progress: appimagerun.status(chosen, self.path), asked)
+
+    def _upgrade_confirm(self, chosen, status):
         image, inst = status.get("image") or {}, status.get("install") or {}
         relation = status.get("relation")
         text = (f"Upgrade {self.entry['name']} to AppImage {image.get('version')}: "
@@ -4376,9 +4411,9 @@ class ManagerWindow(QMainWindow):
         self.reg = registry.Registry()
         self.probe_thread = None
         # One operation at a time, across every prefix. See oplock: two
-        # prefixes provisioning at once collide in the distro package manager
-        # whatever this application believes, so this is a correctness matter
-        # and not a preference.
+        # prefixes provisioning at once collide in the shared store and the
+        # caches whatever this application believes, so this is a correctness
+        # matter and not a preference.
         self.lock = oplock.OperationLock()
         # The release the launcher started, when there is one: that is the number
         # the update bar and the release pages talk about.
@@ -4489,7 +4524,7 @@ class ManagerWindow(QMainWindow):
     def _update_and_restart(self):
         """Never in the middle of an operation: an install or a backup cut
         off by a restart is exactly the damage the lock is there to stop."""
-        if self.lock.held() is not None:
+        if self.lock.held is not None:
             self._restart_pending = True
             self.update_now.setEnabled(False)
             self.update_label.setText(
@@ -4498,7 +4533,7 @@ class ManagerWindow(QMainWindow):
         self._restart()
 
     def _restart_if_free(self):
-        if self._restart_pending and self.lock.held() is None:
+        if self._restart_pending and self.lock.held is None:
             self._restart_pending = False
             self._restart()
 
@@ -5112,8 +5147,9 @@ class ManagerWindow(QMainWindow):
             "Affinity installers and caches, what each is for, and removing what is not needed")
         self.fonts_button = self._action(
             "Check fonts", self.check_fonts_selected,
-            "Make sure every font in the prefix is registered, and remove fonts "
-            "left by a different Wine -- the fix for bold text drawn in the wrong face")
+            "Register the fonts in the prefix's Fonts folder that are not registered, and "
+            "remove registrations left by a different Wine -- the fix for text drawn in the "
+            "wrong face")
 
         self.refresh_button = self._action(
             "Refresh", self.refresh, "Re-read the registry and re-inspect every prefix")
@@ -5234,11 +5270,8 @@ class ManagerWindow(QMainWindow):
         # there is not -- a copy can report bytes, a prefix scan cannot, and a
         # bar that sits still reads as a hung application.
         #
-        # Built here, but added at the foot of the window rather than to this
-        # page, because it belongs to both states: an install running on the
-        # Setup page reports through the same line the list uses, and a status
-        # bar that vanished on the way into Setup would be the one moment it
-        # was most wanted.
+        # Built here, but added at the foot of the window: an install running
+        # in the state panel reports through the same line the list uses.
         status_row = QWidget()
         status_row_layout = QHBoxLayout(status_row)
         status_row_layout.setContentsMargins(20, 8, 20, 14)
@@ -5543,7 +5576,7 @@ class ManagerWindow(QMainWindow):
             self, "Something else is running",
             f"{exc}\n\n"
             "Only one prefix can be worked on at a time: installing into two "
-            "at once collides in the package manager and in wineserver, "
+            "at once collides in the shared store, the downloads and wineserver, "
             "whichever prefixes they are.\n\n"
             "Wait for it to finish, or release it from the bar at the foot of "
             "the window if you are certain it has stopped.")
@@ -6730,7 +6763,7 @@ class ManagerWindow(QMainWindow):
         old = entry["name"]
         held = self.lock.held
         if held is not None:
-            # The running operation, its Setup page and its log are all keyed by
+            # The running operation, its state panel run and its log are keyed by
             # name and path; changing either under it would split one job in two.
             QMessageBox.information(
                 self, "Not now",
@@ -7087,7 +7120,7 @@ class ManagerWindow(QMainWindow):
                 QApplication.restoreOverrideCursor()
 
         def remove(chosen):
-            held = self.lock.held()
+            held = self.lock.held
             if held is not None:
                 QMessageBox.warning(
                     self, "Something else is running",
@@ -7290,7 +7323,7 @@ class ManagerWindow(QMainWindow):
             ctx = setup_engine.Context(prefix=path, log=notes.append, ask=asker.ask,
                                        options={"base": registry.base_dir(), **chosen})
             try:
-                return setup_checks.fix(ctx, keys, on_step=on_step)
+                return setup_checks.fix(ctx, keys, on_step=on_step, with_dependents=True)
             except setup_engine.InstallError as exc:
                 raise RuntimeError(str(exc)) from exc
 
@@ -7468,6 +7501,9 @@ class ManagerWindow(QMainWindow):
         if choice == "update-copy":
             self._update_affinity_copy(entry, payload, version)
             return
+        if choice == "update-file":
+            self._update_affinity_from_file(entry, version)
+            return
         if choice != "update":
             return
         where = backups.default_location()
@@ -7488,6 +7524,30 @@ class ManagerWindow(QMainWindow):
         elif box.clickedButton() is copy:
             self._update_affinity_copy(entry, payload, version)
 
+    def _update_affinity_from_file(self, entry, version):
+        """Update from an Affinity installer he already has (R26), as the old
+        Update and AffinityUpdater.sh did: the same backup, setup window and
+        checks as Update."""
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        start = uistate.start_dir("affinity-installer", Path.home())
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, "An Affinity installer", start,
+            "Installers (*.exe);;All files (*)")
+        if not chosen:
+            return
+        uistate.remember_dir("affinity-installer", chosen)
+        where = backups.default_location()
+        if QMessageBox.question(
+                self, "Update Affinity",
+                f"Run {Path(chosen).name} over Affinity {version} in {name}?\n\n"
+                f"First Affinity and its settings are backed up (a few GB) to {where}. Then "
+                "Serif's setup window opens: click Install in it, and Close when it is done. "
+                "Afterwards everything is checked again, and anything the update undid is set "
+                f"up again.\n\nUndo update puts {version} back from that backup.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        self._update_affinity_in(name, path, backup=True, installer=chosen)
+
     def _update_affinity_copy(self, entry, target, version):
         name = entry["name"]
         self.clone_selected(
@@ -7497,7 +7557,7 @@ class ManagerWindow(QMainWindow):
             then=lambda new_name, new_path: self._update_affinity_in(
                 new_name, Path(new_path), backup=False, copy_of=name))
 
-    def _update_affinity_in(self, name, path, *, backup, copy_of=None):
+    def _update_affinity_in(self, name, path, *, backup, copy_of=None, installer=None):
         activity = liveness.scan(path)
         if activity.state != liveness.QUIET:
             QMessageBox.information(
@@ -7510,6 +7570,8 @@ class ManagerWindow(QMainWindow):
                    "affinity_latest": affinityupdate.latest(),
                    "backup_location": str(backups.default_location()),
                    **StatePanel.check_options()}
+        if installer:
+            options["affinity_installer"] = str(installer)
 
         def work(_progress, note):
             def say(line):

@@ -328,7 +328,7 @@ def test_working_is_recorded_before_the_work(tmp_path):
     row = again.by_name("Working")
     assert row["state"] == "working"
     assert row["operation"] == "Install Affinity"
-    assert row["log_offset"] == 4096 and row["operation_started"]
+    assert row["log_offset"] == 4096
 
 
 def test_clearing_forgets_the_operation_happened(tmp_path):

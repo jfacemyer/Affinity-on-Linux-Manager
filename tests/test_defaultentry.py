@@ -406,3 +406,73 @@ def test_the_entry_falls_back_to_a_notification_and_an_older_entry_is_rewritten(
                                   f"/usr/bin/python3 -I {router} %u"))
     assert defaultentry.keep_router()
     assert entry.read_text() == text
+
+
+def test_without_xdg_mime_the_default_is_written_to_mimeapps_list(tmp_path, monkeypatch):
+    """R3: xdg-utils is not on every system; the old installer wrote
+    mimeapps.list itself. Other sections and lines are kept."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(defaultentry.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(defaultentry.subprocess, "run",
+                        lambda *a, **k: pytest.fail("xdg-mime is not there to run"))
+    mimeapps = tmp_path / "config" / "mimeapps.list"
+    mimeapps.parent.mkdir()
+    mimeapps.write_text("[Added Associations]\ntext/plain=kate.desktop;\n\n"
+                        "[Default Applications]\nx-scheme-handler/affinity=old.desktop;\n"
+                        "text/html=firefox.desktop;\n")
+    assert defaultentry.mimeapps_default("x-scheme-handler/affinity") == "old.desktop"
+    assert defaultentry.xdg_mime_default("aolm-signin.desktop", "x-scheme-handler/affinity") is None
+    assert defaultentry.xdg_mime_default("Affinity.desktop", "application/af") is None
+    text = mimeapps.read_text()
+    assert "x-scheme-handler/affinity=aolm-signin.desktop;" in text and "old.desktop" not in text
+    assert "text/plain=kate.desktop;" in text and "text/html=firefox.desktop;" in text
+    assert defaultentry.mimeapps_default("application/af") == "Affinity.desktop"
+    assert defaultentry.mimeapps_default("image/png") == ""
+
+
+def test_without_xdg_mime_a_new_mimeapps_list_is_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(defaultentry.shutil, "which", lambda _name: None)
+    assert defaultentry.xdg_mime_default("Affinity.desktop", "application/af") is None
+    assert (tmp_path / "config" / "mimeapps.list").read_text() == \
+        "[Default Applications]\napplication/af=Affinity.desktop;\n"
+
+
+def test_wines_own_protocol_entry_is_not_a_working_handler(host):
+    """R7: winemenubuilder's wine-protocol-affinity.desktop runs `wine start`,
+    which crashes on the long sign-in link. A plain launch of an adopted
+    prefix takes the link from it, and it is kept aside."""
+    root, defaults = host
+    work, other = make_prefix(root, "Work"), make_prefix(root, "Other")
+    _register(root, "Work")
+    wine_entry = desktopentry.applications_dir() / defaultentry.WINE_PROTOCOL_ENTRY
+    wine_entry.parent.mkdir(parents=True, exist_ok=True)
+    wine_entry.write_text(f"[Desktop Entry]\nName=Affinity\nExec=env WINEPREFIX={other} wine start "
+                          "/ProgIDOpen affinity %u\nMimeType=x-scheme-handler/affinity;\n")
+    assert defaultentry.sign_in_elsewhere(query=lambda mime: defaultentry.WINE_PROTOCOL_ENTRY) is None
+    defaultentry.claim_sign_in("Work", work, query=lambda mime: defaultentry.WINE_PROTOCOL_ENTRY)
+    assert defaults == {"x-scheme-handler/affinity": "affinity-url-handler.desktop"}
+    assert not wine_entry.exists()
+    assert len(list(defaultentry.backup_dir().glob("wine-protocol-affinity.desktop.*"))) == 1
+
+
+def test_the_default_is_on_the_desktop_and_follows_make_default(host, tmp_path):
+    """R6: as the old installer did, when ~/Desktop exists."""
+    root, _ = host
+    desk = desktopentry.desktop_copy()
+    work, test = make_prefix(root, "Work"), make_prefix(root, "Test")
+    defaultentry.apply(defaultentry.plan("Work", work))
+    assert not desk.parent.exists() and not desk.exists()       # no Desktop folder, no icon
+    desk.parent.mkdir(parents=True)
+    desk.write_text("[Desktop Entry]\nName=Affinity\nExec=wine Affinity.exe\n")   # the old installer's
+    notes = defaultentry.apply(defaultentry.plan("Work", work))
+    assert f"WINEPREFIX={work}" in desk.read_text() and desk.stat().st_mode & 0o111
+    assert any("was not the manager's" in n for n in notes)
+    defaultentry.apply(defaultentry.plan("Test", test))
+    assert f"WINEPREFIX={test}" in desk.read_text()             # Make Default moves it
+    desk.unlink()
+    defaultentry.apply(defaultentry.plan("Work", work))
+    assert not desk.exists()                                    # deleted by him: stays deleted
+    defaultentry.apply(defaultentry.plan("Test", test))      # not on the Desktop now
+    desk.write_text(defaultentry.main_entry().read_text())
+    assert desk in desktopentry.entries_for("Test")             # Delete takes it with the prefix

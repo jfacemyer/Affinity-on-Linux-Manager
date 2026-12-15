@@ -59,7 +59,7 @@ def test_a_list_with_entries_asks_nothing(clean_home):
     reg.entries = [{"name": "Working", "path": str(clean_home / "Working")}]
     situation = coldstart.look(reg, search=False)
     assert situation.state == coldstart.MANAGED
-    assert situation.asks_anything is False
+    assert situation.state == coldstart.MANAGED
 
 
 def test_nothing_found_and_no_list_is_a_fresh_start(clean_home, monkeypatch):
@@ -233,7 +233,7 @@ def test_settings_are_found_whatever_the_user_is_called(tmp_path):
     make_settings(prefix, user="someone-else")
     found = prefsseed.settings_in(prefix)
     assert len(found) == 1 and found[0].version == "3.0"
-    assert found[0].has_recents and found[0].files == 3
+    assert (found[0].path / "RecentFiles.xml").is_file() and found[0].files == 3
 
 
 def test_the_destination_prefix_is_not_offered_as_a_source(tmp_path):

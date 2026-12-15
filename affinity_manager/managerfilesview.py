@@ -47,7 +47,8 @@ class ManagerFilesDialog(QDialog):
             "What the manager keeps outside the prefixes: the shared Wine builds and pieces, "
             "downloads, kept Affinity installers and the caches around them. Tick what to "
             "remove; anything still in use cannot be ticked, and hovering over it says why. "
-            "Everything here can be downloaded again.")
+            "Everything here can be downloaded again except an older Affinity installer: "
+            "only Affinity's current release can be downloaded.")
         intro.setObjectName("descriptionLabel")
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -210,6 +211,12 @@ class ManagerFilesDialog(QDialog):
         wine = [e.title for e in chosen if e.group == managerfiles.WINE and e.kind == "store-wine"]
         extra = (f"\n\n{', '.join(wine)}: Change Wine and Undo download it again if it is "
                  "wanted later." if wine else "")
+        kept = [e.title for e in chosen if e.group == managerfiles.INSTALLERS
+                and e.kind == "kept-installer"]
+        if kept:
+            extra += (f"\n\n{', '.join(kept)}: only Affinity's current release can be "
+                      "downloaded again. An older version removed here cannot be installed "
+                      "again or gone back to.")
         if QMessageBox.question(
             self, "Remove these?",
             f"Permanently remove {len(chosen)} item(s), freeing about {size}.{extra}\n\n"
