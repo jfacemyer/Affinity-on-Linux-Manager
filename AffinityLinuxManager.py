@@ -2616,6 +2616,19 @@ class CommandsDialog(SizedDialog):
         command = self.selected_command()
         if not command:
             return
+        # The dialog is modeless, so it can be open when an operation starts:
+        # checked here too, not only when it opened (R46). "Shut the prefix
+        # down" mid-install kills the install's Wine half-way.
+        lock = getattr(self.parent(), "lock", None)
+        held = lock.held if lock is not None else None
+        if held is not None:
+            QMessageBox.information(
+                self, "Something is running",
+                f"{held.label} is running on {held.prefix}.\n\n"
+                "The commands here start Wine processes and end Wine sessions, "
+                "which is not safe against a prefix being worked on. Wait for "
+                "it to finish.")
+            return
         if command.risky:
             reply = QMessageBox.question(
                 self,
@@ -6849,6 +6862,12 @@ class ManagerWindow(QMainWindow):
         what = ([f"renamed from {old}"] if new != old else []) + \
                ([f"moved to {moved}"] if moved != before else [])
         if what:
+            # An open Commands window holds the old name and paths; a tool run
+            # from it would make a fresh prefix at the old place (R46).
+            commands_dialog = getattr(self, "_commands_dialog", None)
+            if commands_dialog is not None:
+                commands_dialog.close()
+                self._commands_dialog = None
             prefixlog.write(new, "Prefix " + " and ".join(what))
             self.status.setText(f"{new}: " + " and ".join(what) + ".")
         self.refresh()

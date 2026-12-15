@@ -141,3 +141,21 @@ def test_sign_in_help_refuses_a_wine_that_cannot_take_it(tmp_path, monkeypatch):
     dialog.link.setText("affinity://auth?code=x")
     dialog.hand_over()
     assert launched == [] and "cannot take the Canva sign-in" in dialog.outcome.text()
+
+
+def test_an_open_commands_window_waits_for_a_running_operation(monkeypatch):
+    # R46: run_selected checked only for a running Affinity.
+    import types
+
+    from affinity_manager import oplock
+    lock = oplock.OperationLock()
+    lock.claim("P", "Installing")
+    ran, said = [], []
+    command = types.SimpleNamespace(risky=False, group="Wine tools", label="winecfg",
+                                    run=lambda: ran.append(True), changes=False)
+    monkeypatch.setattr(app.QMessageBox, "information",
+                        lambda _p, title, text: said.append(title))
+    dialog = types.SimpleNamespace(selected_command=lambda: command,
+                                   parent=lambda: types.SimpleNamespace(lock=lock))
+    app.CommandsDialog.run_selected(dialog)
+    assert ran == [] and said == ["Something is running"]
