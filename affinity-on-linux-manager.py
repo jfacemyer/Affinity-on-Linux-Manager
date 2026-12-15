@@ -258,6 +258,31 @@ def in_use(path: Path) -> bool:
     return False
 
 
+# The tag the release API last named, kept in the releases folder. The
+# highest version here is not always the one to start: a release can be
+# withdrawn, and latest is then an older one again (R40).
+LATEST = "latest-release"
+
+
+def remember_latest(root: Path, tag: str) -> None:
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / LATEST).write_text(tag + "\n", encoding="utf-8")
+    except OSError:
+        pass                        # only costs the choice of the copy offline
+
+
+def preferred(root: Path) -> list[Path]:
+    """copies(root), with the release the API last named first when it is here."""
+    found = copies(root)
+    try:
+        tag = (root / LATEST).read_text(encoding="utf-8").strip()
+    except OSError:
+        return found
+    named = [p for p in found if p.name == tag]
+    return named + [p for p in found if p.name != tag]
+
+
 def prune(root: Path, keep: int = KEEP, current: Path | None = None) -> list[Path]:
     removed = []
     for path in copies(root)[keep:]:
@@ -608,7 +633,7 @@ FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException,
 
 
 def _newest_or_refuse(root: Path, why: str) -> Path:
-    existing = copies(root)
+    existing = preferred(root)
     if not existing:
         raise Refused(f"{why}\nThere is no earlier copy to fall back to.")
     when = time.strftime("%Y-%m-%d %H:%M",
@@ -636,6 +661,7 @@ def obtain_release(root: Path, repo_url: str) -> Path:
         tag = latest_release(repo_url)
     except FETCH_ERRORS as exc:
         return _newest_or_refuse(root, f"could not ask for the latest release ({exc})")
+    remember_latest(root, tag)
     dest = root / tag
     if (dest / ENTRY).is_file():
         os.utime(dest)
@@ -712,7 +738,7 @@ def main(argv=None, run=None) -> int:
         qt_path = ensure_pyqt()
         root = cache_root(name)
         if cached and copies(root):
-            copy = copies(root)[0]
+            copy = preferred(root)[0]
         elif name is None:
             copy = obtain_release(root, repo())
         else:

@@ -315,3 +315,17 @@ def test_a_good_start_clears_an_earlier_failure(env, monkeypatch):
     monkeypatch.setenv(run.FETCH_FAILED, "earlier")
     env.go()
     assert run.FETCH_FAILED not in os.environ
+
+
+def test_cached_starts_latest_not_a_withdrawn_higher_release(env):
+    # R40: v1.1.0 was withdrawn; latest is v1.0.0 again.
+    env.served["tag"] = "v1.1.0"
+    env.go()
+    env.served["tag"] = "v1.0.0"
+    env.go()
+    assert copy_of(env.started[1]).name == "v1.0.0"
+    env.go("--cached")
+    assert copy_of(env.started[2]).name == "v1.0.0"
+    env.served["tag"] = OSError("offline")
+    env.go()
+    assert copy_of(env.started[3]).name == "v1.0.0"
