@@ -222,7 +222,7 @@ def test_ending_the_step_leaves_wines_services_and_affinity(tmp_path):
     try:
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and step.pid not in [
-                p.pid for p in stallwatch.liveness.scan(prefix).procs]:
+                p.pid for p in stallwatch.liveness.scan(prefix, wine_only=False).procs]:
             time.sleep(0.05)
         assert stallwatch.end_step(prefix, grace=3) == []
         assert step.wait(timeout=5) is not None

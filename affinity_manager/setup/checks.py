@@ -335,6 +335,7 @@ class WineCheck(Check):
         sharing = self.status(ctx).available == f"{build.id}, {SHARED}"
         ctx.log(f"Getting Wine {build.id}")
         unpacked = _piece_artifact(ctx, build)
+        require_quiet(ctx.prefix)           # again, after the download (R78)
         link = store.wine_link(ctx.prefix) or (ctx.prefix / new_link_name(ctx.prefix))
         if link.exists() and not link.is_symlink():
             raise InstallError(f"{link.name} in this prefix is a folder, not a link; "
@@ -413,6 +414,7 @@ def change_wine(ctx: Context, build_id: str) -> list[str]:
         return [f"This prefix already runs Wine {build.id}."]
     ctx.log(f"Getting Wine {build.id}")
     unpacked = _piece_artifact(ctx, build)
+    require_quiet(ctx.prefix)               # again, after the download (R78)
     _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
     _repoint(link, unpacked)
     ctx.log(f"{link.name} now points to Wine {build.id}")
@@ -435,6 +437,7 @@ def undo_wine(ctx: Context) -> list[str]:
             raise InstallError(f"The Wine this prefix ran before ({previous}) is gone, and this "
                                "manager's list does not have it to fetch again.")
         target = _piece_artifact(ctx, build)       # Clean removed it: fetch it again
+    require_quiet(ctx.prefix)               # again, after any download (R78)
     old_target = link.resolve()
     old_id = store.linked_build(ctx.prefix, _base(ctx))
     _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
@@ -501,6 +504,7 @@ def update_prefix(ctx: Context, wine_dir: Path) -> None:
     run = ctx.options.get("run")
     runner = run if callable(run) else subprocess.run
     env = wine_env(ctx.prefix)
+    require_quiet(ctx.prefix)               # wineboot ends what runs there (R78)
     ctx.log("Updating the prefix for this Wine (wineboot)")
     try:
         runner([str(wine_dir / "bin" / "wine"), "wineboot", "-u"], env=env,
