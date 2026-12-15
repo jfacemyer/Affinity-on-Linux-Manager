@@ -207,3 +207,23 @@ def test_closing_during_an_operation_waits_for_it(monkeypatch):
     lock.release("P")
     app.ManagerWindow._close_if_free(win)
     assert closed == [True]
+
+
+def test_a_restore_failing_after_the_swap_says_so_and_lists_what_it_set_aside(tmp_path, monkeypatch):
+    # R61: it said "has not been moved", and the set-aside prefix was unlisted.
+    import types
+
+    from affinity_manager import backups, registry
+    reg = registry.Registry(tmp_path / "prefixes.json")
+    target, aside = tmp_path / "P", tmp_path / "P.before-restore-1"
+    target.mkdir()
+    aside.mkdir()
+    plan = types.SimpleNamespace(moved_aside_to=aside, target=target, restore_prefix=True,
+                                 backup=types.SimpleNamespace(prefix_name="P"))
+    said = []
+    monkeypatch.setattr(app.QMessageBox, "critical", lambda _p, title, text: said.append(text))
+    win = types.SimpleNamespace(reg=reg, refresh=lambda: None)
+    win._list_set_aside = lambda p: app.ManagerWindow._list_set_aside(win, p)
+    app.ManagerWindow._restore_finished(win, plan, None, "copying a desktop file failed")
+    assert "swapped before this failed" in said[0] and "has not been moved" not in said[0]
+    assert reg.by_path(aside)["name"] == backups.aside_name("P")

@@ -6678,27 +6678,42 @@ class ManagerWindow(QMainWindow):
             lambda progress: backups.restore(plan, progress=progress),
             lambda result, error: self._restore_finished(plan, result, error))
 
+    def _list_set_aside(self, plan) -> list[str]:
+        """The prefix a restore set aside goes into the list, so it can be
+        launched if the restore turns out to be the wrong one, or removed with
+        everything else it left on the host. Whether the restore finished or
+        not: one that failed after the swap had set it aside too (R61)."""
+        if not (plan.moved_aside_to and plan.moved_aside_to.exists()):
+            return []
+        if self.reg.by_path(plan.moved_aside_to) is not None:
+            return []
+        aside_name = backups.aside_name(plan.backup.prefix_name)
+        try:
+            self.reg.add(aside_name, plan.moved_aside_to)
+            return [f"The prefix that was there is listed as '{aside_name}'."]
+        except (registry.InvalidName, registry.DuplicateName,
+                registry.PathInUse) as exc:
+            return [f"The prefix that was there is at {plan.moved_aside_to} ({exc})."]
+
     def _restore_finished(self, plan, notes, error):
         if error:
-            QMessageBox.critical(
-                self, "Restore failed",
-                f"{error}\n\nThe prefix that was there has not been moved.")
+            # Said from what is on disk: a failure in the desktop files comes
+            # after the prefix was swapped, and "has not been moved" was then
+            # untrue (R61).
+            if plan.moved_aside_to and plan.moved_aside_to.exists():
+                where = (f"{plan.target} holds the restored copy."
+                         if plan.target.exists() else
+                         f"{plan.target} is missing; the restored copy is at "
+                         f"{plan.target.with_name(plan.target.name + '.restoring')}.")
+                said = (f"The prefix was swapped before this failed: the one that was there "
+                        f"is now {plan.moved_aside_to}, and {where}")
+                said = "\n".join([said, *self._list_set_aside(plan)])
+            else:
+                said = "The prefix that was there has not been moved."
+            QMessageBox.critical(self, "Restore failed", f"{error}\n\n{said}")
             self.refresh()
             return
-        # The prefix that was replaced goes into the list, so it can be
-        # launched if the restore turns out to be the wrong one, or removed
-        # with everything else it left on the host.
-        extra = []
-        if plan.moved_aside_to and plan.moved_aside_to.exists():
-            aside_name = backups.aside_name(plan.backup.prefix_name)
-            try:
-                self.reg.add(aside_name, plan.moved_aside_to)
-                extra.append(f"The prefix that was there is listed as "
-                             f"'{aside_name}'.")
-            except (registry.InvalidName, registry.DuplicateName,
-                    registry.PathInUse) as exc:
-                extra.append(f"The prefix that was there is at "
-                             f"{plan.moved_aside_to} ({exc}).")
+        extra = self._list_set_aside(plan)
         if plan.restore_prefix and self.reg.by_path(plan.target) is None:
             for candidate in (plan.backup.prefix_name,
                               plan.backup.prefix_name + " restored"):
