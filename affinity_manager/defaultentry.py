@@ -202,6 +202,33 @@ def _set_aside(path: Path, notes: list[str]) -> None:
     notes.append(f"{path.name} was not the manager's; moved to {dest}")
 
 
+# The old installer copied its menu entry to ~/Desktop when that folder
+# exists, and new installs do so again (R6, his word 2026-12-15): the
+# Default's entry, so Make Default moves it to the new Default. Laid once;
+# deleted by the user, it stays deleted.
+DESKTOP_LAID = "desktop_icon_laid"
+
+
+def lay_desktop_copy(lines: list[str], notes: list[str]) -> None:
+    """The Default's entry on the Desktop: written when ~/Desktop exists, and
+    rewritten whenever the Default changes. Somebody else's copy there is set
+    aside first; one the user deleted after it was laid is not put back."""
+    from . import settings
+    path = desktopentry.desktop_copy()
+    if not path.parent.is_dir():
+        return
+    if not path.exists() and settings.get(DESKTOP_LAID):
+        return
+    try:
+        _set_aside(path, notes)
+        _write(path, lines)
+        path.chmod(0o755)               # a launcher Plasma and GNOME trust
+    except OSError as exc:
+        notes.append(f"The Desktop icon was not written: {exc}")
+        return
+    settings.set(DESKTOP_LAID, True)
+
+
 def _exec(command, field: str) -> str:
     return f"{desktopentry.exec_line(command)} {field}".rstrip()
 
@@ -577,6 +604,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
     if takes_files:
         lines.append("MimeType=" + "".join(f"{t};" for t in DOCUMENT_TYPES))
     _write(main_entry(), lines + markers)
+    lay_desktop_copy(lines + markers, notes)
 
     if p.sign_in or router_installed():
         write_routes(also=(p.to_name, p.to_path))      # it may be one the registry does not list

@@ -176,6 +176,11 @@ def owner_of(path: Path) -> str | None:
     return None
 
 
+def desktop_copy() -> Path:
+    """The Default's entry on the Desktop (defaultentry.lay_desktop_copy)."""
+    return Path.home() / "Desktop" / "Affinity.desktop"
+
+
 def entries_for(prefix_name: str) -> list[Path]:
     """Every entry this application wrote for ONE prefix.
 
@@ -191,7 +196,8 @@ def entries_for(prefix_name: str) -> list[Path]:
     # marker is in them: removing the prefix the menu's Affinity entry runs
     # would otherwise leave it starting a prefix that is gone.
     candidates = list(directory.glob("affinity-manager-*.desktop"))
-    candidates += [directory / "Affinity.desktop", directory / "affinity-url-handler.desktop"]
+    candidates += [directory / "Affinity.desktop", directory / "affinity-url-handler.desktop",
+                   desktop_copy()]
     for path in candidates:
         if path.is_file() and owner_of(path) == prefix_name:
             out.append(path)

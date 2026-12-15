@@ -454,3 +454,25 @@ def test_wines_own_protocol_entry_is_not_a_working_handler(host):
     assert defaults == {"x-scheme-handler/affinity": "affinity-url-handler.desktop"}
     assert not wine_entry.exists()
     assert len(list(defaultentry.backup_dir().glob("wine-protocol-affinity.desktop.*"))) == 1
+
+
+def test_the_default_is_on_the_desktop_and_follows_make_default(host, tmp_path):
+    """R6: as the old installer did, when ~/Desktop exists."""
+    root, _ = host
+    desk = desktopentry.desktop_copy()
+    work, test = make_prefix(root, "Work"), make_prefix(root, "Test")
+    defaultentry.apply(defaultentry.plan("Work", work))
+    assert not desk.parent.exists() and not desk.exists()       # no Desktop folder, no icon
+    desk.parent.mkdir(parents=True)
+    desk.write_text("[Desktop Entry]\nName=Affinity\nExec=wine Affinity.exe\n")   # the old installer's
+    notes = defaultentry.apply(defaultentry.plan("Work", work))
+    assert f"WINEPREFIX={work}" in desk.read_text() and desk.stat().st_mode & 0o111
+    assert any("was not the manager's" in n for n in notes)
+    defaultentry.apply(defaultentry.plan("Test", test))
+    assert f"WINEPREFIX={test}" in desk.read_text()             # Make Default moves it
+    desk.unlink()
+    defaultentry.apply(defaultentry.plan("Work", work))
+    assert not desk.exists()                                    # deleted by him: stays deleted
+    defaultentry.apply(defaultentry.plan("Test", test))      # not on the Desktop now
+    desk.write_text(defaultentry.main_entry().read_text())
+    assert desk in desktopentry.entries_for("Test")             # Delete takes it with the prefix

@@ -36,8 +36,9 @@ what each step did and how long it took.
 ## Every day
 
 - **Launch** starts Affinity in the selected prefix.
-- **Make Default** decides which prefix the menu's Affinity entry and a
-  double-clicked document use. A new prefix becomes the Default when its
+- **Make Default** decides which prefix the menu's Affinity entry, the
+  Affinity icon on your Desktop (when you have a Desktop folder) and a
+  double-clicked document use. Delete the Desktop icon and it stays deleted. A new prefix becomes the Default when its
   install finishes, unless you uncheck that under Options. The Canva sign-in
   does not depend on it: it comes back to whichever Affinity asked for it,
   even with the manager closed.
