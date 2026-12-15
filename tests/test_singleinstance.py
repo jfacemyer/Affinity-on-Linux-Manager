@@ -112,3 +112,22 @@ def test_our_own_pid_is_not_a_conflict(manager_dir):
     finds was written by this very process."""
     write_lock(manager_dir, os.getpid(), "0.9")
     assert si.check("1.0").action == si.CLEAR
+
+
+def test_a_reused_pid_of_another_python_is_not_a_manager(manager_dir, monkeypatch):
+    # R51: after a crash the pid can belong to any Python program; its start
+    # time differs from the one the lock recorded.
+    (manager_dir / "manager.lock").write_text(json.dumps(
+        {"pid": os.getpid(), "version": "1.0", "started": "then",
+         "process": "another-boot:12345"}))
+    monkeypatch.setattr(si.os, "getpid", lambda: 1)
+    monkeypatch.setattr(si, "find_standalone_installer", lambda *a, **k: [])
+    assert si.check("1.0").action == si.CLEAR
+
+
+def test_the_lock_records_which_process_holds_it(manager_dir, monkeypatch):
+    si.acquire("1.0")
+    data = json.loads((manager_dir / "manager.lock").read_text())
+    assert data["process"] == si.process_start(os.getpid()) is not None
+    monkeypatch.setattr(si.os, "getpid", lambda: 1)    # seen from another manager
+    assert si.check("1.0").action == si.REFUSE
