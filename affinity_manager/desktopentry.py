@@ -44,8 +44,9 @@ def find_icon() -> str | None:
     """An icon name already present on this system, or None.
 
     Only ever a name, never a bundled file: the Affinity artwork is Serif's and
-    is not ours to ship. If AffinityOnLinux has installed one, referring to it
-    by name is free; if not, the entry goes without."""
+    is not ours to ship. The old installer's download counts, and so does the
+    one exeicon takes out of the user's own Affinity.exe when an entry is
+    written; without either, the entry goes without."""
     names = ("Affinity", "affinity", "AffinityPhoto", "affinity-photo")
     roots = [
         Path.home() / ".local" / "share" / "icons",

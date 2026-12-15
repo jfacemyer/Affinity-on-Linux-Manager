@@ -31,7 +31,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import commands, desktopentry, hoststate, probe, registry
+from . import commands, desktopentry, exeicon, hoststate, probe, registry
 
 DEFAULT_MARKER = "X-AffinityManager-Default"
 MAIN = "Affinity.desktop"
@@ -552,6 +552,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
     `definitions` installs the document types and thumbnailer instead of the
     manager's own copies: an AppImage install carries its own."""
     command, takes_files = launch_command(p.to_path)
+    lay_icon(p.to_path)
     notes: list[str] = (definitions or install_document_definitions)()
     apps = desktopentry.applications_dir()
     apps.mkdir(parents=True, exist_ok=True)
@@ -607,8 +608,18 @@ def has_menu_entry(prefix_name: str) -> bool:
     return desktopentry.entry_path(prefix_name, MENU_LABEL).is_file()
 
 
+def lay_icon(path) -> None:
+    """Affinity's icon from this prefix's own Affinity.exe, when the system
+    has none yet (R25). Never in the way of writing the entry."""
+    try:
+        exeicon.install_from(path)
+    except OSError:
+        pass
+
+
 def add_menu_entry(prefix_name: str, path) -> Path:
     """A launcher named after the prefix. It does not take document types."""
+    lay_icon(path)
     command, _ = launch_command(path)
     return desktopentry.write(prefix_name, command, name=menu_name(prefix_name),
                               comment=f"Affinity in the {prefix_name} prefix")

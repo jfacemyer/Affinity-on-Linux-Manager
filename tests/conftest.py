@@ -28,6 +28,14 @@ def no_document_definitions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_icon_theme(tmp_path, monkeypatch):
+    """Writing a menu entry lays Affinity's icon into ~/.local/share/icons
+    when none is there (R25). Tests get a folder of their own."""
+    from affinity_manager import exeicon
+    monkeypatch.setattr(exeicon, "icons_dir", lambda: tmp_path / "icons" / "hicolor")
+
+
+@pytest.fixture(autouse=True)
 def no_real_sign_in_handler(monkeypatch):
     """Starting or installing a prefix takes the affinity:// link when no
     handler works, which would write the real ~/.local/share. xdg-mime is
