@@ -21,8 +21,9 @@ def clear(env):  # noqa: F811
 class Ngen(FakeWine):
     """ngen install makes Affinity's image, or nothing when it fails."""
 
-    def __init__(self, works=True):
+    def __init__(self, prefix, works=True):
         super().__init__()
+        self.prefix = prefix
         self.works = works
 
     def __call__(self, argv, **kw):
@@ -47,8 +48,7 @@ def test_no_images_is_optional_and_a_new_install_makes_them(env):  # noqa: F811
     st = row().status(env.ctx)
     assert st.state is State.OFF and st.action and "slower" in st.detail
     assert checks.fix(env.ctx) == []                    # Update all leaves it out
-    ngen = Ngen()
-    ngen.prefix = env.prefix
+    ngen = Ngen(env.prefix)
     env.ctx.options["run"] = ngen
     checks.fix(env.ctx, ["native-images"])
     runs = [a for a in ngen.argv if any(x.endswith("ngen.exe") for x in a)]
@@ -70,8 +70,7 @@ def test_an_affinity_update_makes_the_recorded_images_stale(env, monkeypatch):  
 
 def test_a_failed_ngen_is_said_and_a_new_install_carries_on(env):  # noqa: F811
     clear(env)
-    ngen = Ngen(works=False)
-    ngen.prefix = env.prefix
+    ngen = Ngen(env.prefix, works=False)
     env.ctx.options["run"] = ngen
     checks.fix(env.ctx, None, include_updates=False, include_optional=True)
     assert any("ngen made no native images" in line for line in env.log)

@@ -26,7 +26,7 @@ class FakeX:
 def test_the_window_of_this_prefix_is_activated(tmp_path):
     x = FakeX({"11": 100, "22": 200}, after=2)
     stop = threading.Event()
-    stop.wait = lambda _t: False                              # no real waiting
+    stop.wait = lambda timeout=None: False                              # no real waiting
     lines = []
     assert raisewindow.bring_forward(tmp_path, stop, run=x, owns=lambda pid, _p: pid == 200,
                                      log=lines.append)
@@ -38,7 +38,7 @@ def test_the_window_of_this_prefix_is_activated(tmp_path):
 def test_another_prefixs_window_is_left_alone_and_it_gives_up(tmp_path):
     x = FakeX({"11": 100})
     stop = threading.Event()
-    stop.wait = lambda _t: False
+    stop.wait = lambda timeout=None: False
     assert not raisewindow.bring_forward(tmp_path, stop, run=x, owns=lambda _pid, _p: False, wait=0.05)
     assert not any(c[1] == "windowactivate" for c in x.calls)
 

@@ -29,6 +29,7 @@ import tempfile
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 from .. import hosttools, probe
 from . import raisewindow, store, winerun
@@ -218,6 +219,13 @@ def keep(installer: Path, version: str | None) -> None:
         installer.replace(target)
 
 
+def _which(ctx: Context) -> Callable[[str], str | None]:
+    which = ctx.options.get("which")
+    if callable(which):
+        return cast("Callable[[str], str | None]", which)
+    return shutil.which
+
+
 def windows_path(path: Path) -> str:
     """Z: is the host's root in every Wine prefix."""
     return "Z:" + str(Path(path).resolve()).replace("/", "\\")
@@ -270,7 +278,7 @@ def _install_with(ctx: Context, installer: Path, downloaded: bool) -> None:
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        with raisewindow.while_setup_runs(ctx.prefix, ctx.log, ctx.options.get("which") or shutil.which):
+        with raisewindow.while_setup_runs(ctx.prefix, ctx.log, _which(ctx)):
             winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
                                  watch=False)
     finally:
@@ -313,7 +321,7 @@ def _update_with(ctx: Context, installer: Path, downloaded: bool,
     ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
              "says it is done.")
     try:
-        with raisewindow.while_setup_runs(ctx.prefix, ctx.log, ctx.options.get("which") or shutil.which):
+        with raisewindow.while_setup_runs(ctx.prefix, ctx.log, _which(ctx)):
             winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,
                                  watch=False)
     finally:

@@ -358,5 +358,5 @@ def test_the_window_offers_the_fresh_profile_and_acts_only_on_yes(tmp_path, monk
                           [("end", {"include_affinity": True}), "aside", "again"])):
         calls.clear()
         monkeypatch.setattr(app.QMessageBox, "question", lambda *a, ans=answer, **k: ans)
-        app.ManagerWindow._offer_fresh_profile(win, "Work", tmp_path)
+        app.ManagerWindow._offer_fresh_profile(win, "Work", tmp_path)  # ty: ignore[invalid-argument-type]
         assert calls == want

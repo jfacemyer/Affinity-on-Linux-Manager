@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 TITLE = "^Affinity$"
@@ -73,7 +73,7 @@ def bring_forward(prefix: Path, stop: threading.Event, run: Runner = _run,
 
 @contextlib.contextmanager
 def while_setup_runs(prefix: Path, log: Callable[[str], None] = lambda _l: None,
-                     which: Callable[[str], str | None] = shutil.which) -> Iterator[None]:
+                     which: Callable[[str], str | None] = shutil.which) -> Generator[None]:
     """Raise the setup window, if it shows and xdotool is there, while the
     body runs Serif's setup."""
     if which("xdotool") is None:
