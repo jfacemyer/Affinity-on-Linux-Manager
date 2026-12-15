@@ -125,7 +125,7 @@ def _piece(ctx: Context, kind: str) -> Path:
 def _winetricks(ctx: Context, *verbs: str,
                 installed: Callable[[str], bool] | None = None) -> None:
     """installed(verb) says whether the verb's files are in the prefix, for
-    a verb winetricks reports failed twice (see winerun.winetricks)."""
+    a verb winetricks reports failed (see winerun.winetricks)."""
     require_quiet(ctx.prefix)
     script = _piece(ctx, "winetricks") / "winetricks"
     for verb in verbs:
@@ -596,7 +596,10 @@ class DotNetCheck(Check):
         # 11.22): put back the Windows 11 it had.
         winver = WindowsVersionCheck("winver", "", "")
         was_right = winver.status(ctx).state is State.OK
-        _winetricks(ctx, "dotnet48")
+        # Go by what is in the prefix, not by winetricks' exit: .NET can be
+        # complete while its setup reports an error (the old installer's
+        # _configure_wine_component, queue O5).
+        _winetricks(ctx, "dotnet48", installed=lambda _v: self.status(ctx).state is State.OK)
         if was_right and winver.status(ctx).state is not State.OK:
             winver.install(ctx)
             ctx.log("Set the Windows version back to Windows 11 after .NET")
@@ -699,14 +702,11 @@ class FontsCheck(Check):
             ctx.log("Removed font registrations from another Wine's folder: " + ", ".join(gone))
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
-            files = {"corefonts": [f for _, f in CORE_FONTS if not f.startswith("tahoma")],
-                     "tahoma": ["tahoma.ttf", "tahomabd.ttf"]}
-            _winetricks(ctx, "corefonts", "tahoma",
-                        installed=lambda verb: all((fonts_dir / f).is_file() for f in files[verb]))
+            self._get_files(ctx, fonts_dir)
         on_disk = {f'"{name} (TrueType)"': f'"{name} (TrueType)"="{file}"\n'
                    for name, file in CORE_FONTS if (fonts_dir / file).is_file()}
         if not on_disk:
-            raise InstallError("winetricks finished, but the core font files are not in the prefix.")
+            raise InstallError("The core font files are not in the prefix.")
         for note in regfile.add_font_registrations(ctx.prefix, {"system.reg": on_disk}):
             ctx.log(note)
         # Every font file there, in both 64-bit keys, as the old repair did
@@ -714,6 +714,26 @@ class FontsCheck(Check):
         for note in regfile.register_every_font(
                 ctx.prefix, {file: name for name, file in CORE_FONTS}):
             ctx.log(note)
+
+    @staticmethod
+    def _get_files(ctx: Context, fonts_dir: Path) -> None:
+        """Microsoft's installers from our mirror, then their origin, unpacked
+        directly (queue R12); winetricks only when that cannot be done."""
+        from . import corefonts
+        wanted = {file for _, file in CORE_FONTS if not (fonts_dir / file).is_file()}
+        packages = tuple(p for p in _cat(ctx).fonts if wanted & set(p.fonts))
+        if packages:
+            try:
+                placed = corefonts.install(ctx, packages, fonts_dir)
+                corefonts.record(ctx.prefix, packages)
+                ctx.log(f"Installed {len(placed)} core font files directly")
+                return
+            except corefonts.Unavailable as exc:
+                ctx.log(f"The core fonts could not be installed directly ({exc}); using winetricks")
+        files = {"corefonts": [f for _, f in CORE_FONTS if not f.startswith("tahoma")],
+                 "tahoma": ["tahoma.ttf", "tahomabd.ttf"]}
+        _winetricks(ctx, "corefonts", "tahoma",
+                    installed=lambda verb: all((fonts_dir / f).is_file() for f in files[verb]))
 
 
 WIN11_KEYS = (r"Software\\Microsoft\\Windows NT\\CurrentVersion",
@@ -1530,15 +1550,26 @@ class LauncherCheck(Check):
             label = (f"affinity-on-linux.exe {have}" if have and not have.startswith("0.0")
                      else "affinity-on-linux.exe, an earlier build")
             return Status(State.OUTDATED, label, available=art.version)
+        from . import winelook
+        if winelook.url_command_broken(ctx):
+            return Status(State.BROKEN, "Windows' own affinity:// registration names an "
+                          "Affinity.exe that is not there, so a sign-in link the router "
+                          "misses goes nowhere")
         return Status(State.OK, f"affinity-on-linux.exe ({art.version})")
 
     def install(self, ctx: Context) -> None:
+        from . import winelook
         require_quiet(ctx.prefix)
         if not probe.has_affinity(ctx.prefix):
             raise InstallError("Affinity is not installed, and the launcher goes beside it.")
-        unpacked = _piece(ctx, "launcher")
-        _place(unpacked / LAUNCHER_EXE, probe.affinity_dir(ctx.prefix) / LAUNCHER_EXE)
-        ctx.log(f"Installed affinity-on-linux.exe {_cat(ctx)['launcher'].version}")
+        exe = probe.affinity_dir(ctx.prefix) / LAUNCHER_EXE
+        art = _cat(ctx)["launcher"]
+        if _sha(exe) != art.files.get(LAUNCHER_EXE, art.sha256):
+            unpacked = _piece(ctx, "launcher")
+            _place(unpacked / LAUNCHER_EXE, exe)
+            ctx.log(f"Installed affinity-on-linux.exe {art.version}")
+        if winelook.repair_url_command(ctx, probe.affinity_dir(ctx.prefix) / "Affinity.exe"):
+            ctx.log("Pointed Windows' affinity:// registration at Affinity.exe")
 
 
 def _gpus(ctx: Context) -> list[gpus.Gpu]:
@@ -1617,7 +1648,7 @@ class GpuCheck(Check):
 
     def _status(self, ctx: Context) -> Status:
         found = _gpus(ctx)
-        key = gpus.chosen(ctx.prefix)
+        key = gpus.chosen(ctx.prefix, found)
         values = {"gpus": found, "chosen": key}
         if not found:
             return Status(State.UNKNOWN, "the kernel lists no GPU", values=values)
@@ -1628,7 +1659,8 @@ class GpuCheck(Check):
                 return Status(State.OK, f"the GPU chosen here ({key}) is not in this computer "
                               f"now, so Affinity runs on the default, {first.name if first else '?'}",
                               advice="Gone", values=values)
-            return Status(State.OK, f"{picked.name}, chosen here", values=values)
+            where = "here" if gpus.chosen_here(ctx.prefix) else "in the old installer"
+            return Status(State.OK, f"{picked.name}, chosen {where}", values=values)
         faster = gpus.suggestion(found)
         if faster is not None and first is not None:
             values["suggest"] = faster.key
@@ -1694,6 +1726,9 @@ class OpenClCheck(Check):
         why = commands.opencl_off(build, _cat(ctx))
         if why:
             return Status(State.OK, why, advice=OPENCL_OFF)
+        if self._stale_override(ctx):
+            return Status(State.BROKEN, "a setting left in this prefix from an older Wine turns "
+                          "OpenCL off; this Wine does not need it")
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
         listed = sorted(vendors.glob("*.icd")) if vendors.is_dir() else []
         dirs = ctx.options.get("opencl_lib_dirs")
@@ -1701,12 +1736,29 @@ class OpenClCheck(Check):
                 if icd_library_present(p, dirs if isinstance(dirs, (list, tuple)) else None)]
         if not icds:
             found = _gpus(ctx)
-            gpu = gpus.find(gpus.chosen(ctx.prefix), found) or gpus.default(found)
+            gpu = gpus.find(gpus.chosen(ctx.prefix, found), found) or gpus.default(found)
             what = ("no OpenCL driver is installed on this system; " if not listed else
                     f"{', '.join(p.name for p in listed)} name{'s' if len(listed) == 1 else ''} "
                     "an OpenCL driver whose library is not installed; ")
             return Status(State.OK, what + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
+
+    # The old installer wrote opencl="" (off) into the prefix on the Wine
+    # builds where OpenCL hangs Affinity's start, and a Wine change swaps
+    # only the Wine: the setting stayed, and OpenCL stayed off for good on
+    # a build that works (queue O3, its disable_opencl_if_needed). The
+    # manager turns it off at launch instead, so the registry's is always
+    # a leftover when the launch would leave OpenCL on.
+    OVERRIDES = r"Software\\Wine\\DllOverrides"
+
+    def _stale_override(self, ctx: Context) -> bool:
+        data = _reg(ctx.prefix, "user.reg", self.OVERRIDES).get("opencl")
+        return data is not None and _string(data) == ""
+
+    def install(self, ctx: Context) -> None:
+        require_quiet(ctx.prefix)
+        if regfile.remove_values(ctx.prefix / "user.reg", self.OVERRIDES, ["opencl"]):
+            ctx.log("Removed the leftover setting that turned OpenCL off")
 
 
 LIBRARY_DIRS = ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/lib", "/lib64",
@@ -1748,6 +1800,7 @@ GROUPS = (WINE_AND_WINDOWS, AFFINITY, ADD_ONS)
 def components() -> list[Check]:
     """Everything the instant check looks at, in install order, which is the
     order the panel shows it."""
+    from . import precompile, winelook
     W, A, X = WINE_AND_WINDOWS, AFFINITY, ADD_ONS
     return [
         WineCheck("wine", "Wine", "The Wine build this prefix runs on.", group=W),
@@ -1766,6 +1819,14 @@ def components() -> list[Check]:
                             requires=("wine",), group=W),
         RendererCheck("renderer", "Wine renderer", "How Wine draws: Vulkan, or OpenGL.",
                       requires=("wine",), group=W),
+        winelook.WineColorsCheck("colors", "Wine's window colors",
+                                 "The colors of Wine's own windows: file pickers, message boxes.",
+                                 requires=("wine",), group=W),
+        winelook.Crypt32Check("crypt32", "crypt32",
+                              "Wine's own certificate library, which HTTPS needs.",
+                              requires=("wine",), group=W),
+        winelook.DisplayDriverCheck("display", "Display driver",
+                                    "X11: our window fixes need it.", requires=("wine",), group=W),
         GpuCheck("gpu", "GPU", "The graphics card Affinity runs on.", group=W),
         WinMetadataCheck("winmetadata", "WinRT metadata",
                          "What lets a running Affinity receive documents and the Canva sign-in.",
@@ -1778,6 +1839,9 @@ def components() -> list[Check]:
                       requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
         WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A,
                       carries_on=True),
+        precompile.NativeImagesCheck("native-images", "Native images",
+                                     "Affinity's .NET code precompiled, so it warms up faster. "
+                                     "Optional.", requires=("affinity", "dotnet48"), group=A),
         SignInCheck("signin", "Canva sign-in",
                     "Affinity asks for a free Canva account; each prefix is signed in once.",
                     requires=("affinity", "winrt-facades"), group=A),

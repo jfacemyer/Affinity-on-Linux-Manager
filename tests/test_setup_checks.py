@@ -5,11 +5,12 @@ Wine's text format, files beside Affinity.exe, a Wine link. Each test breaks
 one thing and expects that one check, and only it, to say so.
 """
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
 
-from affinity_manager.setup import catalog, checks
+from affinity_manager.setup import catalog, checks, winelook
 from affinity_manager.setup.engine import Context, State, survey
 
 
@@ -94,11 +95,19 @@ def build_prefix(root: Path) -> Path:
         r"Software\\Wine\\DllOverrides": {"d3d12": '"native,builtin"', "d3d12core": '"native,builtin"'},
         r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
         r"Software\\Wine\\AppDefaults\\msedgewebview2.exe": {"Version": '"win7"'},
+        r"Control Panel\\Colors": {n: f'"{v}"' for n, v in winelook.DARK.items()},
+        r"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager": {"ThemeActive": '"0"'},
     }))
     (p / "winetricks.log").write_text("dotnet48\nvcrun2022\ncorefonts\nmsxml3\nmsxml6\n")
     app = p / "drive_c" / "Program Files" / "Affinity" / "Affinity"
     app.mkdir(parents=True)
     (app / "Affinity.exe").write_bytes(b"MZ")
+    (clr / "ngen.exe").write_bytes(b"MZ microsoft")
+    ni = win / "assembly" / "NativeImages_v4.0.30319_64" / "Affinity" / "ce80f7f2" / "Affinity.ni.exe"
+    ni.parent.mkdir(parents=True)
+    ni.write_bytes(b"MZ native image")
+    later = (app / "Affinity.exe").stat().st_mtime + 60
+    os.utime(ni, (later, later))                 # made after the Affinity it compiled
     for rel, data in {**LOADER, **TITLE}.items():
         (app / rel).parent.mkdir(parents=True, exist_ok=True)
         (app / rel).write_bytes(data)

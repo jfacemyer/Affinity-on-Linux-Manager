@@ -74,7 +74,8 @@ def test_launch_variables_per_driver(laptop):
     intel, nv = laptop
     assert gpus.env_for(nv) == {"__NV_PRIME_RENDER_OFFLOAD": "1", "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
                                 "__VK_LAYER_NV_optimus": "NVIDIA_only"}
-    assert gpus.env_for(intel) == {"DRI_PRIME": "pci-0000_00_02_0", "MESA_VK_DEVICE_SELECT": "8086:9a49"}
+    assert gpus.env_for(intel) == {"DRI_PRIME": "pci-0000_00_02_0", "MESA_VK_DEVICE_SELECT": "8086:9a49",
+                                   "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE": "1"}
     assert gpus.env_for(None) == {}
 
 
@@ -88,6 +89,20 @@ def test_the_choice_lives_in_the_prefix_and_reaches_the_launch(laptop, tmp_path,
     assert env["__NV_PRIME_RENDER_OFFLOAD"] == "1"
     gpus.choose(prefix, None)
     assert gpus.chosen(prefix) is None and "__NV_PRIME_RENDER_OFFLOAD" not in commands.launch_env(prefix, "x")
+
+
+def test_a_chosen_mesa_gpu_is_the_only_one_vulkan_shows(laptop, tmp_path, monkeypatch):
+    """R29: with a Mesa GPU chosen, Affinity sees only that one (the old
+    launcher's MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE), in every launch
+    the manager builds; with none chosen, nothing is forced."""
+    prefix = tmp_path / "pfx"
+    prefix.mkdir()
+    monkeypatch.setattr(gpus, "listing", lambda *a, **k: laptop)
+    assert "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE" not in commands.launch_env(prefix, "x")
+    gpus.choose(prefix, laptop[0])
+    env = commands.launch_env(prefix, "x")
+    assert env["MESA_VK_DEVICE_SELECT"] == "8086:9a49"
+    assert env["MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE"] == "1"
 
 
 def _gpu():
@@ -137,3 +152,36 @@ def test_opencl_off_names_the_driver_for_the_gpu(laptop):
     assert "compute runtime" in gpus.opencl_advice(laptop[0])
     assert "NVIDIA" in gpus.opencl_advice(laptop[1])
     assert gpus.opencl_advice(None) == "install your GPU maker's OpenCL driver"
+
+
+def test_the_old_installers_choice_is_kept_until_one_is_made_here(laptop, tmp_path, monkeypatch):
+    """O4: an adopted prefix keeps the old installer's .gpu_config choice,
+    the GPU row shows it checked among the others, and choosing here (the
+    default included) replaces it for good."""
+    prefix = tmp_path / "pfx"
+    prefix.mkdir()
+    (prefix / ".gpu_config").write_text("nvidia_0\n")
+    intel, nv = laptop
+    assert gpus.old_choice(prefix, laptop) == nv
+    assert gpus.chosen(prefix, laptop) == nv.key and not gpus.chosen_here(prefix)
+    monkeypatch.setattr(gpus, "listing", lambda *a, **k: laptop)
+    assert commands.launch_env(prefix, "x")["__NV_PRIME_RENDER_OFFLOAD"] == "1"
+    ctx = ctx_for(tmp_path, laptop)
+    st = _gpu().status(ctx)
+    assert "chosen in the old installer" in st.detail
+    assert [c.label for c in _gpu().choices(st) if c.checked] == [nv.label]
+    _gpu().choose(ctx, "gpu", None)                  # the system default, over the old choice
+    assert gpus.chosen(prefix, laptop) is None
+    assert "__NV_PRIME_RENDER_OFFLOAD" not in commands.launch_env(prefix, "x")
+    _gpu().choose(ctx, "gpu", intel.key)
+    assert gpus.chosen(prefix, laptop) == intel.key and "chosen here" in _gpu().status(ctx).detail
+
+
+@pytest.mark.parametrize("text,want", [("auto", None), ("", None), ("amd_0", None),
+                                       ("intel_7", 0), ("INTEL_0", 0), ("nvidia_x", None)])
+def test_old_choices_that_name_no_card_are_the_default(laptop, tmp_path, text, want):
+    prefix = tmp_path / "pfx"
+    prefix.mkdir()
+    (prefix / ".gpu_config").write_text(text)
+    got = gpus.old_choice(prefix, laptop)
+    assert got == (laptop[want] if want is not None else None)

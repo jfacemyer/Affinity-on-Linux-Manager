@@ -1070,3 +1070,22 @@ def test_an_rc_folder_name_is_read_as_its_rc_version():
     assert rcs
     got = checks.WineCheck._same_version(cat, "wine-12.0-rc1-r0", cat.recommended_wine())
     assert got.version == "12.0-rc1" and got.revision == max(w.revision for w in rcs)
+
+
+def test_dotnet_that_reports_an_error_but_is_installed_counts_as_done(env):
+    """O5: dotnet48's setup can fail after .NET is in; that is done, with no
+    second four-minute run. A verb whose work is not there is still retried."""
+    clr = env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+    clr.unlink()
+    class InstalledThenFails(FakeWine):
+        def __call__(self, argv, **kw):
+            if argv[0] == "bash":
+                clr.write_bytes(b"MZ microsoft")
+            return super().__call__(argv, **kw)
+
+    wine = InstalledThenFails(fails=5)
+    env.ctx.options["run"] = wine
+    checks.fix(env.ctx, ["dotnet48"])
+    assert len(wine.verbs()) == 1
+    assert state(env, "dotnet48") is State.OK
+    assert any("reported a problem, but" in line for line in env.log)

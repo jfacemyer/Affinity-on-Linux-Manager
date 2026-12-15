@@ -183,7 +183,7 @@
       "files": {
         "winetricks": "431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"
       },
-      "note": "Used for .NET 4.8 and the Visual C++ runtime only"
+      "note": "Used for .NET 4.8, the Visual C++ runtime and MSXML, and for the core fonts only when they cannot be installed directly. Its crypt32 verb is never run."
     },
     "webview2": {
       "id": "142.0.3595.94",
@@ -196,5 +196,151 @@
       },
       "note": "The standalone WebView2 Runtime installer, for Affinity's Help. Installs runtime 142.0.3595.94."
     }
+  },
+  "corefonts": {
+    "note": "Microsoft's original core-font installers, unmodified, as their license requires. Fetched from the mirror first, then from where winetricks gets them.",
+    "mirror": "https://github.com/jfacemyer/Affinity-on-Linux-Manager/releases/download/corefonts-1/",
+    "packages": [
+      {
+        "file": "andale32.exe",
+        "sha256": "0524fe42951adc3a7eb870e32f0920313c71f170c859b5f770d82b4ee111e970",
+        "size": 198384,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/andale32.exe",
+        "fonts": [
+          "andalemo.ttf"
+        ],
+        "verb": "andale"
+      },
+      {
+        "file": "arial32.exe",
+        "sha256": "85297a4d146e9c87ac6f74822734bdee5f4b2a722d7eaa584b7f2cbf76f478f6",
+        "size": 554208,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/arial32.exe",
+        "fonts": [
+          "arial.ttf",
+          "arialbd.ttf",
+          "arialbi.ttf",
+          "ariali.ttf"
+        ],
+        "verb": "arial"
+      },
+      {
+        "file": "arialb32.exe",
+        "sha256": "a425f0ffb6a1a5ede5b979ed6177f4f4f4fdef6ae7c302a7b7720ef332fec0a8",
+        "size": 168176,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/arialb32.exe",
+        "fonts": [
+          "ariblk.ttf"
+        ],
+        "verb": "arial"
+      },
+      {
+        "file": "comic32.exe",
+        "sha256": "9c6df3feefde26d4e41d4a4fe5db2a89f9123a772594d7f59afd062625cd204e",
+        "size": 246008,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/comic32.exe",
+        "fonts": [
+          "comic.ttf",
+          "comicbd.ttf"
+        ],
+        "verb": "comicsans"
+      },
+      {
+        "file": "courie32.exe",
+        "sha256": "bb511d861655dde879ae552eb86b134d6fae67cb58502e6ff73ec5d9151f3384",
+        "size": 646368,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/courie32.exe",
+        "fonts": [
+          "cour.ttf",
+          "courbd.ttf",
+          "courbi.ttf",
+          "couri.ttf"
+        ],
+        "verb": "courier"
+      },
+      {
+        "file": "georgi32.exe",
+        "sha256": "2c2c7dcda6606ea5cf08918fb7cd3f3359e9e84338dc690013f20cd42e930301",
+        "size": 392440,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/georgi32.exe",
+        "fonts": [
+          "georgia.ttf",
+          "georgiab.ttf",
+          "georgiai.ttf",
+          "georgiaz.ttf"
+        ],
+        "verb": "georgia"
+      },
+      {
+        "file": "impact32.exe",
+        "sha256": "6061ef3b7401d9642f5dfdb5f2b376aa14663f6275e60a51207ad4facf2fccfb",
+        "size": 173288,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/impact32.exe",
+        "fonts": [
+          "impact.ttf"
+        ],
+        "verb": "impact"
+      },
+      {
+        "file": "times32.exe",
+        "sha256": "db56595ec6ef5d3de5c24994f001f03b2a13e37cee27bc25c58f6f43e8f807ab",
+        "size": 661728,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/times32.exe",
+        "fonts": [
+          "times.ttf",
+          "timesbd.ttf",
+          "timesbi.ttf",
+          "timesi.ttf"
+        ],
+        "verb": "times"
+      },
+      {
+        "file": "trebuc32.exe",
+        "sha256": "5a690d9bb8510be1b8b4fe49f1f2319651fe51bbe54775ddddd8ef0bd07fdac9",
+        "size": 357200,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/trebuc32.exe",
+        "fonts": [
+          "trebuc.ttf",
+          "trebucbd.ttf",
+          "trebucbi.ttf",
+          "trebucit.ttf"
+        ],
+        "verb": "trebuchet"
+      },
+      {
+        "file": "verdan32.exe",
+        "sha256": "c1cb61255e363166794e47664e2f21af8e3a26cb6346eb8d2ae2fa85dd5aad96",
+        "size": 351992,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/verdan32.exe",
+        "fonts": [
+          "verdana.ttf",
+          "verdanab.ttf",
+          "verdanai.ttf",
+          "verdanaz.ttf"
+        ],
+        "verb": "verdana"
+      },
+      {
+        "file": "webdin32.exe",
+        "sha256": "64595b5abc1080fba8610c5c34fab5863408e806aafe84653ca8575bed17d75a",
+        "size": 185072,
+        "origin": "https://github.com/pushcx/corefonts/raw/master/webdin32.exe",
+        "fonts": [
+          "webdings.ttf"
+        ],
+        "verb": "webdings"
+      },
+      {
+        "file": "IELPKTH.CAB",
+        "sha256": "c1be3fb8f0042570be76ec6daa03a99142c88367c1bc810240b85827c715961a",
+        "size": 411248,
+        "origin": "https://downloads.sourceforge.net/corefonts/OldFiles/IELPKTH.CAB",
+        "fonts": [
+          "tahoma.ttf",
+          "tahomabd.ttf"
+        ],
+        "verb": "tahoma"
+      }
+    ]
   }
 }

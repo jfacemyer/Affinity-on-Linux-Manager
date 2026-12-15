@@ -89,6 +89,7 @@ from affinity_manager import (
     helpwindow,
     hosttools,
     discover,
+    freshprofile,
     keyguard,
     liveness,
     prefsseed,
@@ -7499,6 +7500,33 @@ class ManagerWindow(QMainWindow):
         self.state_panel.refresh()
         box = QMessageBox.warning if report.worst == startcheck.PROBLEM else QMessageBox.information
         box(self, f"Start and check: {name}", startcheck.summary(report))
+        if report.no_window:
+            self._offer_fresh_profile(name, Path(report.prefix))
+
+    def _offer_fresh_profile(self, name, path):
+        """Affinity runs and shows no window (queue O10): offer a start with
+        a fresh profile, his kept aside, and do it only on his yes. The old
+        launcher did it by itself, and a slow start could cost a healthy
+        profile."""
+        if QMessageBox.question(
+                self, "Start with a fresh profile?",
+                f"Affinity is running in {name} but shows no window. A damaged profile can "
+                "do this.\n\nStart with a fresh profile? Affinity in this prefix is closed, "
+                "and your profile (settings, brushes, workspaces, the Canva sign-in) is moved "
+                "aside, not deleted, so you can go back to it. You will need to sign in to "
+                "Canva again.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            liveness.end_leftovers(path, include_affinity=True)
+            kept = freshprofile.set_aside(path)
+        except (OSError, liveness.StillRunning) as exc:
+            QMessageBox.warning(self, "Fresh profile", f"The profile was not set aside: {exc}")
+            return
+        prefixlog.write(name, f"Fresh profile: the old one is kept at {kept}")
+        self.status.setText(f"{name}: the old profile is kept at {kept.name}. Starting again.")
+        self.start_and_check()
 
     def _appimage_owns(self, entry, what: str) -> bool:
         """True (and says so) when the prefix runs from its AppImage, which
