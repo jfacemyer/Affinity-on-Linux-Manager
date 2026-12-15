@@ -999,6 +999,11 @@ class AffinityCheck(Check):
         if not probe.has_affinity(ctx.prefix):
             return Status(State.MISSING, "Affinity is not installed")
         version = probe.affinity_version(ctx.prefix)
+        if not version:
+            # Decision 9: there, at a version. A file whose version cannot be
+            # read is a damaged or unfinished install.
+            return Status(State.BROKEN, "Affinity.exe is there, but its version cannot be read: "
+                          "the install is damaged or did not finish")
         found = ctx.options.get("affinity_latest")
         latest = found.get("version") if isinstance(found, dict) else None
         rec = affinityupdate.record(ctx.prefix)
