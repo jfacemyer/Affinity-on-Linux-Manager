@@ -4532,6 +4532,7 @@ class ManagerWindow(QMainWindow):
         self._release_timer.start()
         QTimer.singleShot(0, self._offer_menu_entry)
         self._lock_timer.timeout.connect(self._restart_if_free)
+        self._lock_timer.timeout.connect(self._close_if_free)
 
     # ── the manager's own updates ────────────────────────────────────────────
 
@@ -5764,8 +5765,47 @@ class ManagerWindow(QMainWindow):
     def closeEvent(self, event):
         if not self._close_install(event):
             return
+        if not self._close_operation(event):
+            return
         self._save_layout()
         super().closeEvent(event)
+
+    def _close_operation(self, event) -> bool:
+        """Any other operation running when the window is closed (a backup, a
+        restore, a clone, Update Affinity, Change Wine, Update/Repair, Start
+        and check): quitting at once stopped it mid-step (R60). Ask, and close
+        when it has finished. False while the close waits, or was called off."""
+        held = self.lock.held
+        if held is None or getattr(self, "_install_run", None):
+            return True
+        event.ignore()
+        if getattr(self, "_close_when_free", False):
+            return False                        # already on its way
+        box = message_box(
+            self, QMessageBox.Icon.Question, "Something is running",
+            f"{held.label} is running in {held.prefix}.\n\nClosing now would stop it part "
+            "way, which can leave that prefix half changed. The manager can close as "
+            "soon as it has finished.")
+        go = box.addButton("Close when it finishes", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Keep working", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        if box.clickedButton() is not go:
+            return False
+        if self.lock.held is None:              # it finished while the box was open
+            event.accept()
+            return True
+        self._close_when_free = True
+        self.status.setText(f"Closing once {held.label} finishes…")
+        return False
+
+    def _close_if_free(self):
+        """The lock timer: close once the operation the close waited for is
+        done and nothing it reported is still on screen."""
+        if (getattr(self, "_close_when_free", False) and self.lock.held is None
+                and QApplication.activeModalWidget() is None):
+            self._close_when_free = False
+            self.close()
 
     def _close_install(self, event) -> bool:
         """An install running when the window is closed: pause it, and close

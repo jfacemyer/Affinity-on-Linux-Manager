@@ -167,3 +167,43 @@ def test_refresh_and_tasks_keep_their_threads_alive():
     # through keep_until_finished, which holds one until the thread ends.
     assert "keep_until_finished" in app.ManagerWindow.refresh.__code__.co_names
     assert "keep_until_finished" in app.ManagerWindow._run_task.__code__.co_names
+
+
+def test_closing_during_an_operation_waits_for_it(monkeypatch):
+    # R60: only an install was guarded; a clone or a restore died mid-step.
+    import types
+
+    from affinity_manager import oplock
+    lock = oplock.OperationLock()
+    lock.claim("P", "Clone from P")
+
+    class Box:
+        def __init__(self, *_a):
+            self.buttons = []
+
+        def addButton(self, *a):
+            self.buttons.append(object())
+            return self.buttons[-1]
+
+        def setDefaultButton(self, _b):
+            pass
+
+        def exec(self):
+            pass
+
+        def clickedButton(self):
+            return self.buttons[0]              # "Close when it finishes"
+
+    monkeypatch.setattr(app, "message_box", lambda *a: Box())
+    event = types.SimpleNamespace(ignored=False, ignore=lambda: setattr(event, "ignored", True))
+    closed = []
+    win = types.SimpleNamespace(lock=lock, status=types.SimpleNamespace(setText=lambda _t: None),
+                                close=lambda: closed.append(True))
+    assert app.ManagerWindow._close_operation(win, event) is False and event.ignored
+    assert win._close_when_free
+    monkeypatch.setattr(app.QApplication, "activeModalWidget", staticmethod(lambda: None))
+    app.ManagerWindow._close_if_free(win)
+    assert closed == []                          # still running
+    lock.release("P")
+    app.ManagerWindow._close_if_free(win)
+    assert closed == [True]
