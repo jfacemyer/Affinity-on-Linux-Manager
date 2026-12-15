@@ -74,7 +74,13 @@ def write(prefix_name: str, text: str, *, stamp: bool = True) -> None:
 
 
 def begin(prefix_name: str, operation: str) -> int:
-    """Mark the start of an operation and return the offset it began at."""
+    """Mark the start of an operation and return the offset it began at.
+
+    Rotated first: the offset read and then the write rotating a log over
+    MAX_BYTES left the offset past the end of the new log, and the message
+    about an interrupted operation quoted nothing (R55)."""
+    path = path_for(prefix_name)
+    _rotate_if_large(path)
     where = offset(prefix_name)
     write(prefix_name, f"=== {operation} ===")
     return where
@@ -82,7 +88,12 @@ def begin(prefix_name: str, operation: str) -> int:
 
 def read_from(prefix_name: str, start: int, limit: int = 4096) -> str:
     try:
-        with open(path_for(prefix_name), "r", encoding="utf-8", errors="replace") as f:
+        path = path_for(prefix_name)
+        # A log that rotated during the operation is shorter than where it
+        # began: what the operation wrote since is the whole of the new one.
+        if start > path.stat().st_size:
+            start = 0
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
             f.seek(start)
             return f.read(limit)
     except OSError:
