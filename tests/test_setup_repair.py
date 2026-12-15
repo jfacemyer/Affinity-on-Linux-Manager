@@ -1089,3 +1089,22 @@ def test_dotnet_that_reports_an_error_but_is_installed_counts_as_done(env):
     assert len(wine.verbs()) == 1
     assert state(env, "dotnet48") is State.OK
     assert any("reported a problem, but" in line for line in env.log)
+
+
+def test_the_wine_step_makes_a_new_prefix_folder(wine_env, tmp_path):
+    # The command-line setup on a clean distribution (2026-12-15) stopped at
+    # its first step: the Wine link went into a prefix folder that the
+    # window's install makes first, and nothing else did.
+    env = wine_env
+    fresh = tmp_path / "fresh-prefix"
+    ctx = type(env.ctx)(prefix=fresh, options=env.ctx.options)
+    checks.WineCheck("wine", "Wine", "").install(ctx)
+    assert (fresh / "Affinity-on-Linux-Wine").resolve() == (env.store_wine / "11.22-r3").resolve()
+
+
+def test_the_wine_step_refuses_a_system_our_wine_cannot_run_on(wine_env, monkeypatch):
+    from affinity_manager import hostlibs
+    monkeypatch.setattr(hostlibs, "glibc_problem", lambda *a: "glibc 2.36 is too old")
+    (wine_env.prefix / "Affinity-on-Linux-Wine").unlink()
+    with pytest.raises(checks.InstallError, match="2.36"):
+        checks.WineCheck("wine", "Wine", "").install(wine_env.ctx)

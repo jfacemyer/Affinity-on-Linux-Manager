@@ -37,6 +37,7 @@ from .. import (
     affinityupdate,
     commands,
     gpus,
+    hostlibs,
     hosttools,
     liveness,
     probe,
@@ -372,6 +373,7 @@ class WineCheck(Check):
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
+        hostlibs.require(InstallError)
         build = self._target(ctx)
         sharing = self.status(ctx).available == f"{build.id}, {SHARED}"
         ctx.log(f"Getting Wine {build.id}")
@@ -381,6 +383,10 @@ class WineCheck(Check):
         if link.exists() and not link.is_symlink():
             raise InstallError(f"{link.name} in this prefix is a folder, not a link; "
                                "leaving it alone.")
+        # A new prefix from the command line has no folder yet (the window's
+        # install makes it first): found running the setup on clean
+        # distributions, 2026-12-15.
+        ctx.prefix.mkdir(parents=True, exist_ok=True)
         tmp = link.with_name(link.name + ".aolm-new")
         tmp.unlink(missing_ok=True)
         tmp.symlink_to(unpacked)
