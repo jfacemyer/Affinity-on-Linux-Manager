@@ -423,6 +423,13 @@ class Registry:
         entry = self.by_name(name)
         if entry is None:
             raise KeyError(name)
+        # An "Unfinished" mark from an earlier operation is set aside, not
+        # overwritten, so that a Backup run after an interrupted Change Wine
+        # does not make the prefix look ready (R64). clear_state puts it back
+        # unless this is the same operation, run again to the end.
+        if entry.get("state") == "incomplete" and "unfinished" not in entry:
+            entry["unfinished"] = {k: entry[k] for k in ("operation", "log_offset")
+                                   if k in entry}
         entry["state"] = "working"
         entry["operation"] = operation
         entry["operation_started"] = _now()
@@ -436,10 +443,14 @@ class Registry:
         entry = self.by_name(name)
         if entry is None:
             raise KeyError(name)
+        finished = entry.get("operation")
         for key in ("state", "operation_started", "log_offset", "paused"):
             entry.pop(key, None)
         if not keep_operation:
             entry.pop("operation", None)
+        unfinished = entry.pop("unfinished", None)
+        if isinstance(unfinished, dict) and unfinished.get("operation") != finished:
+            entry.update(unfinished, state="incomplete")       # R64
         self.save()
         return entry
 
