@@ -7248,8 +7248,10 @@ class ManagerWindow(QMainWindow):
             self._refuse(exc)
             return
         freed, problems = 0, []
+        handled = 0
         try:
             for n, item in enumerate(chosen, 1):
+                handled = n - 1                 # done before this one (R63)
                 self._busy_step(n, f"Cleaning {name} — {item.path.name}")
                 if item.kind in maintenance.SHARED_KINDS:
                     if catalog is None:
@@ -7271,8 +7273,15 @@ class ManagerWindow(QMainWindow):
                 freed += got
                 problems += trouble
         except maintenance.Busy as exc:
-            self._busy_done("Nothing was removed")
-            QMessageBox.warning(self, "Still running", str(exc))
+            # A Busy on a later item comes after the earlier ones were removed,
+            # a shared Wine build among them, so "Nothing was removed" was
+            # untrue (R63).
+            said = ("Nothing was removed" if handled == 0 else
+                    f"Stopped after {handled} of {len(chosen)} item(s), freeing "
+                    f"{probe.human_size(freed)}; the rest were kept")
+            self._busy_done(said)
+            self.refresh()
+            QMessageBox.warning(self, "Still running", f"{exc}\n\n{said}.")
             return
 
         self._busy_done(f"Freed {probe.human_size(freed)} from {name}")
