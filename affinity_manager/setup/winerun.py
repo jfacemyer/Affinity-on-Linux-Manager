@@ -226,8 +226,12 @@ def stop_unless_affinity(ctx: Context, what: str) -> None:
     stop(ctx)
 
 
-def winetricks(ctx: Context, verb: str, script: Path) -> None:
-    """One winetricks verb, from a quiet prefix, retried once."""
+def winetricks(ctx: Context, verb: str, script: Path,
+               installed: Callable[[], bool] | None = None) -> None:
+    """One winetricks verb, from a quiet prefix, retried once. installed()
+    looks at the disk after a second failure: a verb whose files are there
+    did its job whatever winetricks said (the old installer counted it done
+    too), so the install goes on."""
     hosttools.require(hosttools.FOR_WINETRICKS, InstallError)
     temp_dir(ctx.prefix)
     what = f"winetricks {verb}"
@@ -254,6 +258,10 @@ def winetricks(ctx: Context, verb: str, script: Path) -> None:
         stop_unless_affinity(ctx, what)
         return
     stop_unless_affinity(ctx, what)
+    if installed is not None and installed():
+        ctx.log(f"winetricks {verb} reported a failure twice, but what it installs is in the "
+                "prefix, so it counts as done")
+        return
     raise InstallError(f"winetricks {verb} failed twice. The details are in {LOG_NAME} "
                        "in the prefix folder.")
 

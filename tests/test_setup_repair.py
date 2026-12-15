@@ -409,6 +409,29 @@ def test_a_failed_verb_is_retried_once_then_reported(env):
     assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "--force", "msxml6"]] * 2
 
 
+def test_a_verb_that_failed_twice_but_installed_counts_as_done(env):
+    """R2: winetricks reports failure, but msxml6.dll is Microsoft's in both
+    system folders: the old installer went on, and so does the manager."""
+    log = env.prefix / "winetricks.log"
+    log.write_text(log.read_text().replace("msxml6\n", ""))
+    windows = env.prefix / "drive_c/windows"
+
+    class InstallsButFails(FakeWine):
+        def __call__(self, argv, **kw):
+            if argv[0] == "bash":
+                for sub in ("system32", "syswow64"):
+                    (windows / sub).mkdir(parents=True, exist_ok=True)
+                    (windows / sub / "msxml6.dll").write_bytes(b"MZ microsoft")
+            return super().__call__(argv, **kw)
+
+    wine = InstallsButFails(fails=5)
+    env.ctx.options["run"] = wine
+    checks.fix(env.ctx, ["msxml"])
+    assert len(wine.verbs()) == 2
+    assert state(env, "msxml") is State.OK
+    assert any("counts as done" in line for line in env.log)
+
+
 def test_a_stray_upper_case_temp_folder_is_folded_back(env):
     windows = env.prefix / "drive_c" / "windows"
     (windows / "Temp").mkdir()

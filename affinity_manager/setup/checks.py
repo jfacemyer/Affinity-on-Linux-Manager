@@ -111,11 +111,15 @@ def _piece(ctx: Context, kind: str) -> Path:
     return _piece_artifact(ctx, art)
 
 
-def _winetricks(ctx: Context, *verbs: str) -> None:
+def _winetricks(ctx: Context, *verbs: str,
+                installed: Callable[[str], bool] | None = None) -> None:
+    """installed(verb) says whether the verb's files are in the prefix, for
+    a verb winetricks reports failed twice (see winerun.winetricks)."""
     require_quiet(ctx.prefix)
     script = _piece(ctx, "winetricks") / "winetricks"
     for verb in verbs:
-        winerun.winetricks(ctx, verb, script)
+        check = (lambda v=verb: installed(v)) if installed is not None else None
+        winerun.winetricks(ctx, verb, script, installed=check)
 
 
 def _place(source: Path, dest: Path) -> None:
@@ -572,7 +576,7 @@ class VcRuntimeCheck(Check):
         return Status(State.OK, "Visual C++ 2022 runtime")
 
     def install(self, ctx: Context) -> None:
-        _winetricks(ctx, "vcrun2022")
+        _winetricks(ctx, "vcrun2022", installed=lambda _v: self.status(ctx).state is State.OK)
 
 
 class MsxmlCheck(Check):
@@ -581,7 +585,8 @@ class MsxmlCheck(Check):
 
     def status(self, ctx: Context) -> Status:
         logged = winetricks_log(ctx.prefix)
-        missing = [v for v in ("msxml3", "msxml6") if v not in logged]
+        missing = [v for v in ("msxml3", "msxml6")
+                   if v not in logged and not msxml_on_disk(ctx.prefix, v)]
         if len(missing) == 2:
             return Status(State.MISSING, "MSXML 3 and 6 are not installed")
         if missing:
@@ -590,7 +595,17 @@ class MsxmlCheck(Check):
 
     def install(self, ctx: Context) -> None:
         logged = winetricks_log(ctx.prefix)
-        _winetricks(ctx, *[v for v in ("msxml3", "msxml6") if v not in logged])
+        _winetricks(ctx, *[v for v in ("msxml3", "msxml6")
+                           if v not in logged and not msxml_on_disk(ctx.prefix, v)],
+                    installed=lambda verb: msxml_on_disk(ctx.prefix, verb))
+
+
+def msxml_on_disk(prefix: Path, verb: str) -> bool:
+    """Microsoft's msxml3.dll or msxml6.dll (not Wine's) in both system
+    folders: what the verb puts in."""
+    windows = prefix / "drive_c" / "windows"
+    dlls = [windows / sub / f"{verb}.dll" for sub in ("system32", "syswow64")]
+    return all(d.is_file() and not is_wine_builtin(d) for d in dlls)
 
 
 # The registrations the installer's font step writes: (name in the Fonts key, file).
@@ -646,7 +661,10 @@ class FontsCheck(Check):
                     + ", ".join(n.strip('"').removesuffix(" (TrueType)") for n in gone))
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
-            _winetricks(ctx, "corefonts", "tahoma")
+            files = {"corefonts": [f for _, f in CORE_FONTS if not f.startswith("tahoma")],
+                     "tahoma": ["tahoma.ttf", "tahomabd.ttf"]}
+            _winetricks(ctx, "corefonts", "tahoma",
+                        installed=lambda verb: all((fonts_dir / f).is_file() for f in files[verb]))
         on_disk = {f'"{name} (TrueType)"': f'"{name} (TrueType)"="{file}"\n'
                    for name, file in CORE_FONTS if (fonts_dir / file).is_file()}
         if not on_disk:
