@@ -72,7 +72,8 @@ def test_the_panel_row_reports_what_the_launch_does(tmp_path, monkeypatch):
         (prefix / "Affinity-on-Linux-Wine").symlink_to(build)
         vendors = tmp_path / opencl / "vendors"
         vendors.mkdir()
-        (vendors / "intel.icd").write_text("")
+        (vendors / "libigdrcl.so").write_text("")
+        (vendors / "intel.icd").write_text(f"{vendors / 'libigdrcl.so'}\n")
         row = next(c for c in checks.components() if c.key == "opencl").status(
             Context(prefix=prefix, options={"opencl_vendors": vendors}))
         env = launch_env(prefix, "Affinity-on-Linux-Wine", session_type="x11")
@@ -97,3 +98,30 @@ def test_no_opencl_driver_says_off(tmp_path, monkeypatch):
         Context(prefix=prefix, options={"opencl_vendors": tmp_path / "none"}))
     assert row.state is State.OK and row.advice == "OFF"
     assert row.detail.startswith("no OpenCL driver")
+
+
+def test_an_icd_whose_library_is_gone_is_no_driver(tmp_path, monkeypatch):
+    """R30: a driver package removed leaves its .icd file behind."""
+    from affinity_manager.setup import catalog, checks
+    from affinity_manager.setup.engine import Context
+    cat = _catalog("works")
+    monkeypatch.setattr(catalog, "load", lambda *a: cat)
+    build = tmp_path / "Store" / "wine" / "11.23-r1"
+    (build / "bin").mkdir(parents=True)
+    (build / "bin" / "wine").write_text("")
+    prefix = tmp_path / "p"
+    prefix.mkdir()
+    (prefix / "Affinity-on-Linux-Wine").symlink_to(build)
+    monkeypatch.setattr(checks, "_gpus", lambda ctx: [])
+    vendors, libs = tmp_path / "vendors", tmp_path / "lib"
+    vendors.mkdir()
+    libs.mkdir()
+    (vendors / "amd.icd").write_text("libamdocl64.so\n")
+    (vendors / "gone.icd").write_text("/opt/none/libgone.so\n")
+    row = next(c for c in checks.components() if c.key == "opencl")
+    opts = {"opencl_vendors": vendors, "opencl_lib_dirs": [str(libs)]}
+    st = row.status(Context(prefix=prefix, options=dict(opts)))
+    assert st.advice == "OFF" and "amd.icd, gone.icd name an OpenCL driver whose library" in st.detail
+    (libs / "libamdocl64.so").write_text("")
+    st = row.status(Context(prefix=prefix, options=dict(opts)))
+    assert st.advice == "" and st.detail == "on (amd.icd)"

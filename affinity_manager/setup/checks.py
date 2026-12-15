@@ -1638,13 +1638,48 @@ class OpenClCheck(Check):
         if why:
             return Status(State.OK, why, advice=OPENCL_OFF)
         vendors = _path_option(ctx, "opencl_vendors") or self.VENDORS
-        icds = sorted(p.name for p in vendors.glob("*.icd")) if vendors.is_dir() else []
+        listed = sorted(vendors.glob("*.icd")) if vendors.is_dir() else []
+        dirs = ctx.options.get("opencl_lib_dirs")
+        icds = [p.name for p in listed
+                if icd_library_present(p, dirs if isinstance(dirs, (list, tuple)) else None)]
         if not icds:
             found = _gpus(ctx)
             gpu = gpus.find(gpus.chosen(ctx.prefix), found) or gpus.default(found)
-            return Status(State.OK, "no OpenCL driver is installed on this system; "
-                          + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
+            what = ("no OpenCL driver is installed on this system; " if not listed else
+                    f"{', '.join(p.name for p in listed)} name{'s' if len(listed) == 1 else ''} "
+                    "an OpenCL driver whose library is not installed; ")
+            return Status(State.OK, what + gpus.opencl_advice(gpu), advice=OPENCL_OFF)
         return Status(State.OK, "on (" + ", ".join(icds) + ")")
+
+
+LIBRARY_DIRS = ("/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/lib", "/lib64",
+                "/lib/x86_64-linux-gnu", "/usr/local/lib", "/usr/local/lib64")
+
+
+def icd_library_present(icd: Path, dirs=None) -> bool:
+    """Whether the library an OpenCL .icd file names is there: the file
+    alone is left behind when a driver package goes (R30). A full path is
+    looked at; a bare name in the usual library folders, then in ld.so's
+    cache when the caller did not give the folders."""
+    try:
+        name = icd.read_text(errors="replace").strip()
+    except OSError:
+        return False
+    if not name:
+        return False
+    if name.startswith("/"):
+        return Path(name).is_file()
+    for d in (dirs if dirs is not None else LIBRARY_DIRS):
+        if (Path(d) / name).is_file():
+            return True
+    if dirs is not None:
+        return False
+    try:
+        cache = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True,
+                               timeout=5, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True                     # cannot tell: do not call a driver missing on a guess
+    return any(line.strip().startswith(name + " ") for line in cache.splitlines())
 
 
 WINE_AND_WINDOWS = "Wine and Windows"
