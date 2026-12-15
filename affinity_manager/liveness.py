@@ -180,8 +180,29 @@ def _group(comm: str) -> str:
     return OTHER
 
 
+def _is_wine(entry: Path, comm: str) -> bool:
+    """A process of Wine's own: a Windows program, a Wine service, wineserver,
+    or a binary of a Wine build. Not anything else that carries WINEPREFIX in
+    its environment -- a shell where it was exported to run winetricks, an
+    editor started from that shell, the manager itself if started there -- all
+    of which "End them…" would otherwise kill (R58)."""
+    if comm in SERVICE_NAMES or comm == "wineserver" or comm.startswith("AffinityHook"):
+        return True
+    if ".exe" in comm.lower():
+        return True             # a Windows program; a longer name is cut, below
+    # A Windows program whose name is longer than comm's 15 characters, and
+    # anything else Wine runs, has a Wine build's loader as its executable.
+    try:
+        exe = os.path.basename(os.readlink(entry / "exe"))
+    except OSError:
+        return False
+    # The loader and preloader of a Wine build: wine, wine64, wine-preloader,
+    # wine64-preloader, wineserver.
+    return exe.startswith("wine")
+
+
 def scan(prefix, proc_root="/proc") -> Activity:
-    """Every process whose own WINEPREFIX is this prefix, grouped.
+    """Every Wine process whose own WINEPREFIX is this prefix, grouped.
 
     Matched on each process's environment rather than its command line: a
     command-line match also finds the shell that is doing the searching, and a
@@ -216,6 +237,8 @@ def scan(prefix, proc_root="/proc") -> Activity:
             # The kernel cuts comm at 15 bytes, which can split a character.
             comm = (entry / "comm").read_text(errors="replace").strip()
         except OSError:
+            continue
+        if not _is_wine(entry, comm):
             continue
         activity.procs.append(Proc(int(entry.name), comm,
                                    _start_time(entry, boot, ticks), _group(comm)))
