@@ -35,9 +35,11 @@ DEADLOCKS = "it deadlocks Affinity on this Wine build"
 def wine_build_version(build: str):
     """(major, minor) from a build name, or None: "ElementalWarrior-wine-11.19"
     (the old installer's folders) or "11.22-r3" and "12.0-rc1-r2" (the
-    shared store's)."""
+    shared store's), also with a suffix a test catalog adds
+    ("12.0-rc1-r5-alttab"): a build under test is still that version."""
     name = Path(str(build)).name
-    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?", name)
+    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(
+        r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?(?:-[A-Za-z0-9][\w.-]*)?", name)
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
