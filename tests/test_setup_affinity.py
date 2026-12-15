@@ -143,3 +143,15 @@ def test_a_kept_installer_must_leave_its_own_version(no_affinity, tmp_path, monk
         checks.fix(e.ctx, ["affinity"])
     assert affinity_setup.kept_version(kept) == "3.3.1.4000"
     assert affinity_setup.kept_version(tmp_path / "Affinity x64.exe") is None
+
+
+def test_a_failed_download_gives_the_address_and_the_own_file_option(tmp_path, monkeypatch):
+    """R31: the old installer gave the manual URL and pointed at the own-installer option."""
+    def offline(req, timeout):
+        raise OSError("Name or service not known")
+    monkeypatch.setattr(affinity_setup.urllib.request, "urlopen", offline)
+    with pytest.raises(InstallError) as caught:
+        affinity_setup.download(affinity_setup.DOWNLOAD_URL, tmp_path / "a.exe")
+    text = str(caught.value)
+    assert text.startswith("Could not download Affinity: Name or service not known")
+    assert affinity_setup.DOWNLOAD_URL in text and "An installer file of your own" in text

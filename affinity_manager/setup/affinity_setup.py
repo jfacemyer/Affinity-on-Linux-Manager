@@ -114,8 +114,22 @@ def kept_current(url: str = DOWNLOAD_URL, ranged: Ranged = _ranged,
     return None
 
 
+# What to do when the download fails (R31): the old installer gave the
+# address and pointed at installing from a file of one's own.
+DOWNLOAD_HELP = ("You can download it yourself from {url} and install from that file: in "
+                 "New prefix, under Options, choose Affinity: An installer file of your own.")
+
+
 def download(url: str, dest: Path, progress: Callable[[int, int], None] | None = None) -> Path:
-    """Fetch into dest through a .part file; a PE file or an error."""
+    """Fetch into dest through a .part file; a PE file or an error, which
+    says how to get the installer by hand."""
+    try:
+        return _download(url, dest, progress)
+    except InstallError as exc:
+        raise InstallError(f"{exc} " + DOWNLOAD_HELP.format(url=url)) from exc
+
+
+def _download(url: str, dest: Path, progress: Callable[[int, int], None] | None = None) -> Path:
     part = dest.with_name(dest.name + ".part")
     part.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
