@@ -634,8 +634,7 @@ class FontsCheck(Check):
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         missing = [name for name, file in CORE_FONTS
                    if f"{name} (TrueType)" not in regs or not (fonts_dir / file).is_file()]
-        foreign = [name.removesuffix(" (TrueType)") for name, data in regs.items()
-                   if regfile.is_other_wines_font(_string(data) or "", ctx.prefix)]
+        foreign = regfile.other_wines_fonts(ctx.prefix)
         if foreign:
             return Status(State.BROKEN, "fonts registered from another Wine's folder: "
                           + ", ".join(sorted(foreign)[:3]) + (" …" if len(foreign) > 3 else ""))
@@ -644,6 +643,10 @@ class FontsCheck(Check):
         if missing:
             return Status(State.BROKEN, f"{len(missing)} of {len(CORE_FONTS)} core fonts not "
                           "registered, e.g. " + ", ".join(missing[:3]))
+        loose = regfile.unregistered_font_files(ctx.prefix)
+        if loose:
+            return Status(State.BROKEN, f"{len(loose)} font file(s) in windows\\Fonts not registered "
+                          "in both Fonts keys, e.g. " + ", ".join(f.name for f in loose[:3]))
         return Status(State.OK, f"all {len(CORE_FONTS)} core fonts registered")
 
     def install(self, ctx: Context) -> None:
@@ -652,13 +655,9 @@ class FontsCheck(Check):
         into the wrong face), then register the core fonts whose files are
         there, getting the files with winetricks first when they are not."""
         require_quiet(ctx.prefix)
-        regs = _reg(ctx.prefix, "system.reg", regfile.FONTS_KEY)
-        foreign = [name for name, data in regs.items()
-                   if regfile.is_other_wines_font(_string(data) or "", ctx.prefix)]
-        if foreign:
-            gone = regfile.remove_values(ctx.prefix / "system.reg", regfile.FONTS_KEY, foreign)
-            ctx.log("Removed font registrations from another Wine's folder: "
-                    + ", ".join(n.strip('"').removesuffix(" (TrueType)") for n in gone))
+        gone = regfile.remove_other_wines_fonts(ctx.prefix)
+        if gone:
+            ctx.log("Removed font registrations from another Wine's folder: " + ", ".join(gone))
         fonts_dir = ctx.prefix / "drive_c" / "windows" / "Fonts"
         if any(not (fonts_dir / file).is_file() for _, file in CORE_FONTS):
             files = {"corefonts": [f for _, f in CORE_FONTS if not f.startswith("tahoma")],
@@ -670,6 +669,11 @@ class FontsCheck(Check):
         if not on_disk:
             raise InstallError("winetricks finished, but the core font files are not in the prefix.")
         for note in regfile.add_font_registrations(ctx.prefix, {"system.reg": on_disk}):
+            ctx.log(note)
+        # Every font file there, in both 64-bit keys, as the old repair did
+        # (R5): the core ones under the names above, others by their own.
+        for note in regfile.register_every_font(
+                ctx.prefix, {file: name for name, file in CORE_FONTS}):
             ctx.log(note)
 
 

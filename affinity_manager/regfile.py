@@ -26,6 +26,12 @@ from pathlib import Path
 
 # As the key is written in the file: backslashes doubled.
 FONTS_KEY = r"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"
+# The other 64-bit Fonts key: the old installer's repair registered every
+# font in both, and in user.reg the fonts other Wines registered by path.
+FONTS_KEY_WIN = r"Software\\Microsoft\\Windows\\CurrentVersion\\Fonts"
+FONT_KEYS_64 = (FONTS_KEY, FONTS_KEY_WIN)
+EXTERNAL_FONTS_KEY = r"Software\\Wine\\Fonts\\External Fonts"
+FONT_FILE_SUFFIXES = (".ttf", ".otf")
 
 ENCODING = "latin-1"
 
@@ -321,3 +327,119 @@ def add_font_registrations(prefix, regs: dict) -> list[str]:
         if added:
             notes.append(f"{len(added)} font registration(s) added to {name}")
     return notes
+
+
+def font_full_name(path) -> str | None:
+    """The full name (name ID 4) in a TrueType or OpenType file, or None:
+    the name Windows registers a font under ("Tahoma Bold"), before
+    " (TrueType)". The old installer's reader."""
+    import struct
+    try:
+        data = Path(path).read_bytes()
+        count = struct.unpack_from(">H", data, 4)[0]
+        table = None
+        for i in range(count):
+            tag, _, offset, _ = struct.unpack_from(">4sIII", data, 12 + 16 * i)
+            if tag == b"name":
+                table = offset
+                break
+        if table is None:
+            return None
+        _, n, strings = struct.unpack_from(">HHH", data, table)
+        found: dict[int, str] = {}
+        for i in range(n):
+            platform_id, _encoding, language, name_id, length, offset = \
+                struct.unpack_from(">HHHHHH", data, table + 6 + 12 * i)
+            if name_id != 4:
+                continue
+            raw = data[table + strings + offset: table + strings + offset + length]
+            if platform_id == 3 and language == 0x409:
+                found.setdefault(0, raw.decode("utf-16-be", "replace"))
+            elif platform_id == 3:
+                found.setdefault(1, raw.decode("utf-16-be", "replace"))
+            elif platform_id == 1:
+                found.setdefault(2, raw.decode("mac_roman", "replace"))
+        name = found.get(0) or found.get(1) or found.get(2)
+        return name.strip() if name else None
+    except (OSError, struct.error, UnicodeError):
+        return None
+
+
+def _font_file_of(entry: str) -> str:
+    data = _string_data(entry) or ""
+    return data.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+
+
+def unregistered_font_files(prefix) -> list[Path]:
+    """Font files in windows\\Fonts that are not registered in both 64-bit
+    Fonts keys of system.reg."""
+    root = Path(prefix)
+    fonts = root / "drive_c" / "windows" / "Fonts"
+    try:
+        files = sorted(p for p in fonts.iterdir()
+                       if p.suffix.lower() in FONT_FILE_SUFFIXES and p.is_file())
+    except OSError:
+        return []
+    have = [{_font_file_of(e) for e in read_values(root / "system.reg", key).values()}
+            for key in FONT_KEYS_64]
+    return [f for f in files if not all(f.name.lower() in h for h in have)]
+
+
+def register_every_font(prefix, known: dict[str, str] | None = None) -> list[str]:
+    """Register each font file in windows\\Fonts in both 64-bit Fonts keys,
+    as the old installer's repair did. A file already registered under some
+    name keeps that name; known ({file: name}) names the rest, else the
+    font's own full name. Returns notes."""
+    root = Path(prefix)
+    system = root / "system.reg"
+    if not system.is_file():
+        return []
+    names: dict[str, str] = {}
+    for key in FONT_KEYS_64:
+        for name, entry in read_values(system, key).items():
+            names.setdefault(_font_file_of(entry), name.strip('"'))
+    known = {k.lower(): v for k, v in (known or {}).items()}
+    wanted: dict[str, str] = {}
+    for f in unregistered_font_files(root):
+        name = names.get(f.name.lower())
+        if name is None:
+            full = known.get(f.name.lower()) or font_full_name(f)
+            if not full:
+                continue
+            name = f"{full} (TrueType)"
+        esc = name.replace("\\", "\\\\").replace('"', '\\"')
+        wanted[f'"{esc}"'] = f'"{esc}"="{f.name}"\n'
+    notes = []
+    for key in FONT_KEYS_64:
+        added = add_values(system, key, wanted)
+        if added:
+            notes.append(f"{len(added)} font registration(s) added to "
+                         f"{key.replace(chr(92) * 2, chr(92))}")
+    return notes
+
+
+def remove_other_wines_fonts(prefix) -> list[str]:
+    """Remove registrations naming another Wine's font folder, from both
+    64-bit Fonts keys and the user's External Fonts. Returns the font names
+    removed."""
+    root = Path(prefix)
+    gone: list[str] = []
+    for hive, key in [("system.reg", k) for k in FONT_KEYS_64] + [("user.reg", EXTERNAL_FONTS_KEY)]:
+        regs = read_values(root / hive, key)
+        foreign = [n for n, e in regs.items() if is_other_wines_font(_string_data(e) or "", root)]
+        if foreign:
+            gone += [n.strip('"').removesuffix(" (TrueType)")
+                     for n in remove_values(root / hive, key, foreign)]
+    return sorted(set(gone))
+
+
+def other_wines_fonts(prefix) -> list[str]:
+    """The font names remove_other_wines_fonts would remove."""
+    root = Path(prefix)
+    out = set()
+    for hive, key in [("system.reg", k) for k in FONT_KEYS_64] + [("user.reg", EXTERNAL_FONTS_KEY)]:
+        for n, e in read_values(root / hive, key).items():
+            if is_other_wines_font(_string_data(e) or "", root):
+                out.add(n.strip('"').removesuffix(" (TrueType)"))
+    return sorted(out)
+

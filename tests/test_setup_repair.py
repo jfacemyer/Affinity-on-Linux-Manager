@@ -347,6 +347,40 @@ def test_a_font_from_another_wine_is_removed_by_the_repair(env):
     assert any("Microsoft Yahei" in line for line in env.log)
 
 
+def test_every_font_file_is_registered_in_both_keys(env, monkeypatch):
+    """R5: the old repair registered every file in windows\\Fonts in both
+    64-bit keys, an extra font under its own name."""
+    reg = env.prefix / "system.reg"
+    win_key = "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Fonts]"
+    text = reg.read_text()
+    head, _, rest = text.partition(win_key)
+    rest = rest.replace('"Verdana (TrueType)"="verdana.ttf"\n', "", 1)
+    reg.write_text(head + win_key + rest)
+    (env.prefix / "drive_c/windows/Fonts/extra.ttf").write_bytes(b"ttf")
+    assert state(env, "fonts") is State.BROKEN
+    regfile_mod = checks.regfile
+    monkeypatch.setattr(regfile_mod, "font_full_name", lambda path: "Extra Sans")
+    checks.fix(env.ctx, ["fonts"])
+    assert state(env, "fonts") is State.OK
+    for key in regfile_mod.FONT_KEYS_64:
+        values = regfile_mod.read_values(reg, key)
+        assert values['"Extra Sans (TrueType)"'].strip() == '"Extra Sans (TrueType)"="extra.ttf"'
+        assert '"Verdana (TrueType)"' in values
+
+
+def test_another_wines_external_fonts_are_removed(env):
+    """R5: the user's External Fonts entries from another Wine go too."""
+    user = env.prefix / "user.reg"
+    user.write_text(user.read_text() + "\n[Software\\\\Wine\\\\Fonts\\\\External Fonts] 1700000000\n"
+                    '"Webdings (TrueType)"="Z:\\\\opt\\\\old-wine\\\\share\\\\wine\\\\fonts\\\\webdings.ttf"\n'
+                    '"Host Font (TrueType)"="Z:\\\\usr\\\\share\\\\fonts\\\\host.ttf"\n')
+    assert state(env, "fonts") is State.BROKEN
+    checks.fix(env.ctx, ["fonts"])
+    assert state(env, "fonts") is State.OK
+    text = user.read_text()
+    assert "old-wine" not in text and "host.ttf" in text
+
+
 def test_nothing_is_changed_while_something_runs(env, monkeypatch):
     monkeypatch.setattr(liveness, "scan", lambda _p: Busy())
     (env.app / "aol-loader.dll").write_bytes(b"1.0.1")
