@@ -388,3 +388,14 @@ def test_clean_never_offers_his_documents(tmp_path):
     assert not any(docs in path.parents or path == docs for path in offered)
     assert temp in offered and p / "user.reg.bak-20261001" in offered
     assert p / "drive_c" / "windows" / "system32" / "d3d11.dll.orig-backup" in offered
+
+
+def test_a_clone_does_not_carry_the_originals_update_record(tmp_path):
+    # R70: the copy offered "Undo update" to the original's backup.
+    from affinity_manager import affinityupdate
+    p = make_prefix(tmp_path)
+    affinityupdate.write_record(p, affinityupdate.Record(tmp_path / "bk", "3.3.3", "3.3.4", False))
+    dest = tmp_path / "copy"
+    maintenance.clone(maintenance.plan_clone(p, dest))
+    assert affinityupdate.record(p) is not None
+    assert affinityupdate.record(dest) is None

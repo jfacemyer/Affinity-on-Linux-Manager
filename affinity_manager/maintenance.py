@@ -472,6 +472,15 @@ def clone(plan: Plan, *, progress=None) -> list[str]:
 
     problems += repoint_symlinks(src, dst)
 
+    # The copy is not the original's update: without this it offered to undo
+    # to the original's backup, and its own next update deleted that backup
+    # (R70).
+    from . import affinityupdate
+    try:
+        affinityupdate.clear_record(dst)
+    except OSError as exc:
+        problems.append(f"The original's update record could not be cleared: {exc}")
+
     # A dropped build can strand ElementalWarriorWine. Prefer whatever the
     # source's launchers named, since that is what the prefix actually runs.
     named = fix_wine_symlink(dst, prefer=sorted(builds_named_by_launchers(src)))

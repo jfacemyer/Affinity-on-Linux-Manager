@@ -79,10 +79,12 @@ def updating(env, monkeypatch, tmp_path):  # noqa: F811
         made.append(path)
         return types.SimpleNamespace(path=path)
     monkeypatch.setattr(affinityupdate, "back_up", back_up)
-    monkeypatch.setattr(backups, "read", lambda p: types.SimpleNamespace(path=Path(p)))
+    owner = {"path": str(env.prefix)}
+    monkeypatch.setattr(backups, "read", lambda p: types.SimpleNamespace(
+        path=Path(p), prefix_path=owner["path"], prefix_name="Work"))
     monkeypatch.setattr(backups, "remove", lambda b: removed.append(b.path))
     env.ctx.options.update(name="Work", affinity_latest={"version": "3.3.4.5100"})
-    env.versions, env.made, env.removed = versions, made, removed
+    env.versions, env.made, env.removed, env.owner = versions, made, removed, owner
     return env
 
 
@@ -158,3 +160,24 @@ def test_the_managers_own_update_is_not_reported_as_a_surprise(updating):
     affinityupdate.seen(u.prefix, "3.3.3.5004")
     checks.update_affinity(u.ctx)
     assert affinityupdate.seen(u.prefix, "3.3.4.5100") is None
+
+
+def test_the_next_update_keeps_another_prefixs_backup(updating, monkeypatch):
+    # R70: a clone carried the original's record, and its update deleted the
+    # original's backup.
+    u = updating
+    checks.choose(u.ctx, "affinity", "update", "3.3.4.5100")
+    u.owner["path"] = "/somewhere/else/Original"
+    u.versions["now"] = "3.3.4.5100"
+    u.ctx.options["affinity_latest"] = {"version": "3.3.5.6000"}
+    monkeypatch.setattr(affinity_setup, "update", lambda ctx: ("3.3.4.5100", "3.3.5.6000"))
+    notes = checks.update_affinity(u.ctx)
+    assert u.removed == [] and any("another prefix's" in n for n in notes)
+
+
+def test_clear_record_forgets_the_update(updating):
+    u = updating
+    checks.choose(u.ctx, "affinity", "update", "3.3.4.5100")
+    assert affinityupdate.record(u.prefix) is not None
+    affinityupdate.clear_record(u.prefix)
+    assert affinityupdate.record(u.prefix) is None
