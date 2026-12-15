@@ -47,7 +47,7 @@ HARMLESS = ("DXRenderer.cpp(1014)",
             "Wintab: ")
 
 VULKAN_DRIVERS = {
-    "libvulkan_intel": "Intel", "libvulkan_radeon": "AMD (RADV)", "amdvlk": "AMD (AMDVLK)",
+    "libvulkan_intel_hasvk": "Intel", "libvulkan_intel": "Intel", "libvulkan_radeon": "AMD (RADV)", "amdvlk": "AMD (AMDVLK)",
     "libnvidia-glcore": "NVIDIA", "libGLX_nvidia": "NVIDIA", "libvulkan_nouveau": "NVIDIA (NVK)",
     "libvulkan_lvp": "lavapipe",
 }
@@ -220,6 +220,70 @@ def _gpu_drivers(pid: int, proc_root: str, sys_root: str = "/sys") -> list[str]:
     return out
 
 
+# The GPU maker a kernel driver serves, and the one each Vulkan driver drives.
+DRM_VENDORS = {"i915": "Intel", "xe": "Intel", "amdgpu": "AMD", "radeon": "AMD",
+               "nouveau": "NVIDIA", "nvidia": "NVIDIA", "nvidia-drm": "NVIDIA"}
+VULKAN_VENDORS = {"Intel": "Intel", "AMD (RADV)": "AMD", "AMD (AMDVLK)": "AMD",
+                  "NVIDIA": "NVIDIA", "NVIDIA (NVK)": "NVIDIA"}
+
+
+def _held_vendors(pid: int, proc_root: str, sys_root: str = "/sys") -> set[str]:
+    """The makers of the GPUs whose render nodes Affinity holds open."""
+    out = set()
+    for f in Path(f"{proc_root}/{pid}/fdinfo").glob("*"):
+        try:
+            fields = dict(ln.split(":", 1) for ln in f.read_text(errors="replace").splitlines()
+                          if ":" in ln)
+        except OSError:
+            continue
+        driver = fields.get("drm-driver", "").strip()
+        if not driver:
+            continue
+        vendor = DRM_VENDORS.get(driver)
+        if vendor is None:
+            try:
+                code = (Path(sys_root) / "bus/pci/devices" / fields.get("drm-pdev", "").strip()
+                        / "vendor").read_text().strip()
+                vendor = GPU_VENDORS.get(code)
+            except OSError:
+                vendor = None
+        if vendor:
+            out.add(vendor)
+    return out
+
+
+def _all(paths: list[str], table: dict[str, str]) -> list[str]:
+    """Every driver of the table in the map, in its order, once each."""
+    found: list[str] = []
+    for p in paths:
+        base = p.rsplit("/", 1)[-1]
+        for key, name in table.items():
+            if base.startswith(key):
+                if name not in found:
+                    found.append(name)
+                break
+    return found
+
+
+def _vulkan_finding(maps: list[str], held: set[str]) -> Finding:
+    """The Vulkan loader maps every installed driver into the process
+    (measured: intel, intel_hasvk, lvp and radeon in one), so the first in
+    the map says nothing (R36). The one that counts is the one for the GPU
+    whose render node Affinity holds; holding none, with lavapipe loaded,
+    is the slow software fallback."""
+    loaded = _all(maps, VULKAN_DRIVERS)
+    if not loaded:
+        return Finding("Vulkan", UNKNOWN, "No Vulkan driver is loaded.")
+    used = [name for name in loaded if VULKAN_VENDORS.get(name) in held]
+    if used:
+        return Finding("Vulkan", OK, f"Vulkan runs on the {' and '.join(used)} driver.")
+    if "lavapipe" in loaded:
+        return Finding("Vulkan", PROBLEM, "Vulkan runs on lavapipe, the CPU: Affinity holds no "
+                       "GPU that a loaded Vulkan driver serves.")
+    return Finding("Vulkan", UNKNOWN, f"Vulkan drivers are loaded ({', '.join(loaded)}), but "
+                   "Affinity holds no GPU that one of them serves.")
+
+
 def _first(paths: list[str], table: dict[str, str]) -> str | None:
     for p in paths:
         base = p.rsplit("/", 1)[-1]
@@ -247,14 +311,7 @@ def evidence(prefix: Path, pid: int, log_text: str, proc_root: str = "/proc") ->
     else:
         out.append(Finding("vkd3d-proton", UNKNOWN, "No d3d12.dll is loaded yet."))
 
-    vulkan = _first(maps, VULKAN_DRIVERS)
-    if vulkan == "lavapipe":
-        out.append(Finding("Vulkan", PROBLEM, "Vulkan runs on lavapipe, the CPU: no GPU driver "
-                           "was found for it."))
-    elif vulkan:
-        out.append(Finding("Vulkan", OK, f"Vulkan runs on the {vulkan} driver."))
-    else:
-        out.append(Finding("Vulkan", UNKNOWN, "No Vulkan driver is loaded."))
+    out.append(_vulkan_finding(maps, _held_vendors(pid, proc_root)))
 
     gpus = _gpu_drivers(pid, proc_root)
     out.append(Finding("GPU", OK, f"Affinity holds the GPU through {', '.join(gpus)}.") if gpus

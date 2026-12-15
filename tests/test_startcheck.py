@@ -300,3 +300,20 @@ def test_only_the_newest_results_of_a_prefix_are_kept(tmp_path):
     assert [d["started"] for _f, d in sc.saved(mine, folder)] == [
         "2026-12-04T10:00:00", "2026-12-05T10:00:00"]
     assert len(sc.saved(other, folder)) == 1
+
+
+def test_vulkan_is_judged_by_the_gpu_held_not_the_first_driver_mapped(tmp_path):
+    """R36: the Vulkan loader maps every installed driver, so an AMD machine
+    read "Intel" and a lavapipe fallback read OK."""
+    p = make_prefix(tmp_path)
+    every = [m for m in good_maps(p) if "vulkan" not in m] + [
+        "/usr/lib/libvulkan_intel.so", "/usr/lib/libvulkan_intel_hasvk.so",
+        "/usr/lib/libvulkan_lvp.so", "/usr/lib/libvulkan_radeon.so"]
+    (tmp_path / "amd").mkdir()
+    (tmp_path / "cpu").mkdir()
+    amd = fake_proc(tmp_path / "amd", p, every, drm=("amdgpu",))
+    found = {f.what: f for f in sc.evidence(p, PID, "", str(amd))}
+    assert found["Vulkan"].state == sc.OK and found["Vulkan"].detail == \
+        "Vulkan runs on the AMD (RADV) driver."
+    cpu = fake_proc(tmp_path / "cpu", p, every, drm=())
+    assert states(sc.evidence(p, PID, "", str(cpu)))["Vulkan"] == sc.PROBLEM
