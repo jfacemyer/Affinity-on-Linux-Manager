@@ -8,6 +8,8 @@ writes the registry back from memory when it exits.
 
 from __future__ import annotations
 
+import re
+
 from .. import affinityupdate, regfile
 from . import checks
 from .engine import Choice, Context, InstallError, State, Status
@@ -247,3 +249,49 @@ class DisplayDriverCheck(checks.Check):
         checks.require_quiet(ctx.prefix)
         regfile.set_values(_user_reg(ctx), DRIVERS_KEY, {'"Graphics"': '"Graphics"="x11"'})
         return ["Wine uses its X11 driver from the next start."]
+
+
+# ── affinity:// in Windows' registry (O8) ────────────────────────────────────
+
+URL_COMMAND_KEY = r"Software\\Classes\\affinity\\shell\\open\\command"
+
+
+def _windows_path(prefix, path) -> str:
+    rel = path.relative_to(prefix / "drive_c")
+    return "C:\\" + "\\".join(rel.parts)
+
+
+def url_command_exe(ctx: Context):
+    """The Affinity.exe that Windows' own affinity:// registration starts, as
+    a path in the prefix, or None when nothing is registered."""
+    data = checks._reg(ctx.prefix, "system.reg", URL_COMMAND_KEY).get("@") or ""
+    if not (data.startswith('"') and data.endswith('"')):
+        return None
+    command = re.sub(r"\\(.)", r"\1", data[1:-1])     # a .reg string's \\ and \" escapes
+    if not command:
+        return None
+    exe = command.split('"')[1] if command.startswith('"') else command.split(" ")[0]
+    if not exe.lower().startswith("c:\\"):
+        return None
+    return ctx.prefix / "drive_c" / exe[3:].replace("\\", "/")
+
+
+def url_command_broken(ctx: Context) -> bool:
+    """Early 3.x setups registered affinity:// for C:\\Program Files\\Affinity\\
+    Affinity.exe, one folder short of where Affinity is, so `wine start` of a
+    sign-in link failed wherever the manager's router did not catch it first.
+    True when the registration names an Affinity.exe that is not there."""
+    exe = url_command_exe(ctx)
+    return exe is not None and not exe.is_file()
+
+
+def repair_url_command(ctx: Context, affinity_exe) -> bool:
+    """Point the registration at the Affinity.exe that is there (the old
+    installer's repair_affinity_url_protocol_command). False when there is
+    nothing to repair."""
+    if not url_command_broken(ctx):
+        return False
+    path = _windows_path(ctx.prefix, affinity_exe).replace("\\", "\\\\")
+    regfile.set_values(ctx.prefix / "system.reg", URL_COMMAND_KEY,
+                       {"@": f'@="\\"{path}\\" \\"%1\\""'})
+    return True

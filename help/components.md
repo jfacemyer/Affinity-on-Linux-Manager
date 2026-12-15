@@ -168,6 +168,8 @@ Project: [Affinity Document Title](https://github.com/jfacemyer/AffinityDocument
 
 The program the menu entry runs, affinity-on-linux.exe. It starts Affinity with the loader, opens documents from the file manager in the running Affinity, and completes the Canva sign-in. It comes in the loader's release, so the two always have the same version; the row puts it back when an Affinity update removes it.
 
+The row also checks Windows' own registration of affinity:// links inside the prefix, the path a sign-in takes when nothing on the desktop catches it first. Early versions of Affinity 3 registered it one folder short of where Affinity is; **Repair** points it at Affinity.exe.
+
 Project: [Affinity on Linux loader](https://github.com/jfacemyer/AffinityOnLinuxLoader)
 
 ### OpenCL

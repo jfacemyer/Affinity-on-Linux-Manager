@@ -1444,15 +1444,26 @@ class LauncherCheck(Check):
             label = (f"affinity-on-linux.exe {have}" if have and not have.startswith("0.0")
                      else "affinity-on-linux.exe, an earlier build")
             return Status(State.OUTDATED, label, available=art.version)
+        from . import winelook
+        if winelook.url_command_broken(ctx):
+            return Status(State.BROKEN, "Windows' own affinity:// registration names an "
+                          "Affinity.exe that is not there, so a sign-in link the router "
+                          "misses goes nowhere")
         return Status(State.OK, f"affinity-on-linux.exe ({art.version})")
 
     def install(self, ctx: Context) -> None:
+        from . import winelook
         require_quiet(ctx.prefix)
         if not probe.has_affinity(ctx.prefix):
             raise InstallError("Affinity is not installed, and the launcher goes beside it.")
-        unpacked = _piece(ctx, "launcher")
-        _place(unpacked / LAUNCHER_EXE, probe.affinity_dir(ctx.prefix) / LAUNCHER_EXE)
-        ctx.log(f"Installed affinity-on-linux.exe {_cat(ctx)['launcher'].version}")
+        exe = probe.affinity_dir(ctx.prefix) / LAUNCHER_EXE
+        art = _cat(ctx)["launcher"]
+        if _sha(exe) != art.files.get(LAUNCHER_EXE, art.sha256):
+            unpacked = _piece(ctx, "launcher")
+            _place(unpacked / LAUNCHER_EXE, exe)
+            ctx.log(f"Installed affinity-on-linux.exe {art.version}")
+        if winelook.repair_url_command(ctx, probe.affinity_dir(ctx.prefix) / "Affinity.exe"):
+            ctx.log("Pointed Windows' affinity:// registration at Affinity.exe")
 
 
 def _gpus(ctx: Context) -> list[gpus.Gpu]:

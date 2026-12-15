@@ -167,3 +167,35 @@ def test_an_opencl_override_with_a_value_is_not_the_leftover(ctx):
     regfile.set_values(ctx.prefix / "user.reg", r"Software\\Wine\\DllOverrides",
                        {'"opencl"': '"opencl"="native,builtin"'})
     assert comp("opencl").status(ctx).state is State.OK
+
+
+# ── affinity:// in Windows' registry (O8) ────────────────────────────────────
+
+URL = r"Software\\Classes\\affinity\\shell\\open\\command"
+
+
+def register(ctx, exe):
+    regfile.set_values(ctx.prefix / "system.reg", URL, {"@": f'@="\\"{exe}\\" \\"%1\\""'})
+
+
+def test_a_registration_one_folder_short_is_repaired(ctx):
+    register(ctx, r"C:\\Program Files\\Affinity\\Affinity.exe")
+    row = comp("launcher")
+    st = row.status(ctx)
+    assert st.state is State.BROKEN and "affinity://" in st.detail
+    assert comp("launcher") in [c for c, _b, _a in checks.fix(ctx)]
+    assert winelook.url_command_exe(ctx) == ctx.prefix / "drive_c/Program Files/Affinity/Affinity/Affinity.exe"
+    assert row.status(ctx).state is State.OK
+    data = regfile.read_values(ctx.prefix / "system.reg", URL)["@"]
+    assert data.rstrip() == r'@="\"C:\\Program Files\\Affinity\\Affinity\\Affinity.exe\" \"%1\""'
+
+
+def test_the_registration_affinity_3_3_writes_is_fine(ctx):
+    register(ctx, r"C:\\Program Files\\Affinity\\Affinity\\Affinity.exe")
+    assert comp("launcher").status(ctx).state is State.OK
+    assert checks.fix(ctx) == []
+
+
+def test_no_registration_is_not_a_fault(ctx):
+    assert winelook.url_command_exe(ctx) is None
+    assert comp("launcher").status(ctx).state is State.OK
