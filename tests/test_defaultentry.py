@@ -436,3 +436,21 @@ def test_without_xdg_mime_a_new_mimeapps_list_is_made(tmp_path, monkeypatch):
     assert defaultentry.xdg_mime_default("Affinity.desktop", "application/af") is None
     assert (tmp_path / "config" / "mimeapps.list").read_text() == \
         "[Default Applications]\napplication/af=Affinity.desktop;\n"
+
+
+def test_wines_own_protocol_entry_is_not_a_working_handler(host):
+    """R7: winemenubuilder's wine-protocol-affinity.desktop runs `wine start`,
+    which crashes on the long sign-in link. A plain launch of an adopted
+    prefix takes the link from it, and it is kept aside."""
+    root, defaults = host
+    work, other = make_prefix(root, "Work"), make_prefix(root, "Other")
+    _register(root, "Work")
+    wine_entry = desktopentry.applications_dir() / defaultentry.WINE_PROTOCOL_ENTRY
+    wine_entry.parent.mkdir(parents=True, exist_ok=True)
+    wine_entry.write_text(f"[Desktop Entry]\nName=Affinity\nExec=env WINEPREFIX={other} wine start "
+                          "/ProgIDOpen affinity %u\nMimeType=x-scheme-handler/affinity;\n")
+    assert defaultentry.sign_in_elsewhere(query=lambda mime: defaultentry.WINE_PROTOCOL_ENTRY) is None
+    defaultentry.claim_sign_in("Work", work, query=lambda mime: defaultentry.WINE_PROTOCOL_ENTRY)
+    assert defaults == {"x-scheme-handler/affinity": "affinity-url-handler.desktop"}
+    assert not wine_entry.exists()
+    assert len(list(defaultentry.backup_dir().glob("wine-protocol-affinity.desktop.*"))) == 1

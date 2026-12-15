@@ -56,7 +56,15 @@ def cache_root() -> Path:
 
 
 def winetricks_cache() -> Path:
-    """Where winetricks keeps what it downloads (its W_CACHE default)."""
+    """Where winetricks keeps what it downloads: W_CACHE when it is set (as
+    winetricks itself reads it), else WINETRICKS_DIR's cache (the old
+    installer honored it), else its default under XDG_CACHE_HOME."""
+    w_cache = os.environ.get("W_CACHE", "").strip()
+    if w_cache:
+        return Path(w_cache).expanduser()
+    tricks_dir = os.environ.get("WINETRICKS_DIR", "").strip()
+    if tricks_dir:
+        return Path(tricks_dir).expanduser() / "cache"
     base = os.environ.get("XDG_CACHE_HOME", "").strip() or str(Path.home() / ".cache")
     return Path(base) / "winetricks"
 

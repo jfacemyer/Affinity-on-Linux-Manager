@@ -489,7 +489,16 @@ def _managers(file: Path) -> bool:
                (DEFAULT_MARKER, desktopentry.MARKER, desktopentry.SIGNIN_MARKER))
 
 
+# Wine's menu builder writes this for a prefix whose Affinity registered
+# affinity://. It runs `wine start`, which crashes on the long sign-in link,
+# so it never counts as a working handler, and the router's taking the link
+# sets it aside (R7; the old installer deleted it).
+WINE_PROTOCOL_ENTRY = "wine-protocol-affinity.desktop"
+
+
 def _works(file: Path) -> bool:
+    if file.name.startswith("wine-protocol-"):
+        return False
     target = launched_prefix(file)
     return target is None or Path(target).expanduser().is_dir()
 
@@ -517,6 +526,7 @@ def take_sign_in(name: str, path) -> list[str]:
     desktopentry.applications_dir().mkdir(parents=True, exist_ok=True)
     write_routes()
     _write_url_handler(notes)
+    _set_aside(desktopentry.applications_dir() / WINE_PROTOCOL_ENTRY, notes)
     problem = xdg_mime_default(URL_HANDLER, URL_SCHEME)
     desktopentry.refresh_menu()
     notes.append(f"Could not set a default: {problem}" if problem else

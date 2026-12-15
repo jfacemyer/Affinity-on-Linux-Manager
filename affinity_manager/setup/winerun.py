@@ -57,6 +57,11 @@ def env(prefix: Path, wine: Path) -> dict[str, str]:
              WINEDLLOVERRIDES="winemenubuilder.exe=d",
              WINETRICKS_GUI="none", W_OPT_UNATTENDED="1")
     e.pop("WINEARCH", None)
+    # winetricks reads only W_CACHE: name the cache the manager looks in
+    # (WINETRICKS_DIR's, when that is how the user set it), so a download
+    # is not made twice and the stall watch sees it (R7).
+    from .. import managerfiles
+    e["W_CACHE"] = str(managerfiles.winetricks_cache())
     return e
 
 
@@ -243,8 +248,9 @@ def winetricks(ctx: Context, verb: str, script: Path,
     argv.append(verb)
     ctx.log(f"Running winetricks {verb} (this can take several minutes)")
     # winetricks' download of the verb's files counts as activity.
-    base = os.environ.get("XDG_CACHE_HOME", "").strip() or str(Path.home() / ".cache")
-    download = Path(base) / "winetricks" / verb.split("=", 1)[0]
+    from .. import managerfiles
+    cache = managerfiles.winetricks_cache()
+    download = cache / verb.split("=", 1)[0]
 
     def attempt() -> bool:
         return run(ctx, argv, extra=(download,), count_compiler=verb.startswith("dotnet"),

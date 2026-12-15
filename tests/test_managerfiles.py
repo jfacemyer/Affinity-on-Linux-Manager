@@ -169,3 +169,18 @@ def test_the_affinity_step_marks_its_installer_until_it_is_done(monkeypatch, tmp
                                 options={})
     affinity_setup.install(ctx)
     assert seen == [True] and not affinity_setup.in_use(installer)
+
+
+def test_winetricks_cache_follows_w_cache_then_winetricks_dir(tmp_path, monkeypatch):
+    """R7: the old installer honored both; winetricks itself reads W_CACHE,
+    which every Wine run of the manager's now names."""
+    from affinity_manager.setup import winerun
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("W_CACHE", raising=False)
+    monkeypatch.delenv("WINETRICKS_DIR", raising=False)
+    assert managerfiles.winetricks_cache() == tmp_path / "xdg" / "winetricks"
+    monkeypatch.setenv("WINETRICKS_DIR", str(tmp_path / "tricks"))
+    assert managerfiles.winetricks_cache() == tmp_path / "tricks" / "cache"
+    monkeypatch.setenv("W_CACHE", str(tmp_path / "wc"))
+    assert managerfiles.winetricks_cache() == tmp_path / "wc"
+    assert winerun.env(tmp_path / "p", tmp_path / "wine")["W_CACHE"] == str(tmp_path / "wc")
