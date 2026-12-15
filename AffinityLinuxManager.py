@@ -242,9 +242,16 @@ class CloneThread(QThread):
         try:
             problems = maintenance.clone(self.plan, progress=self.progress.emit)
         except Exception as exc:                      # surfaced, not swallowed
-            self.done.emit([], str(exc))
+            self.done.emit([], error_text(exc))
             return
         self.done.emit(problems, "")
+
+
+def error_text(exc: BaseException) -> str:
+    """An exception as the error a thread reports. Callers treat "" as
+    success, so an exception with no message (a bare assert, StopIteration)
+    must still say something (R50)."""
+    return str(exc) or type(exc).__name__
 
 
 def fit_to_contents(dialog, *, min_width=420):
@@ -3105,6 +3112,16 @@ def keep_until_finished(thread):
     thread.finished.connect(lambda: _RUNNING_THREADS.discard(thread))
 
 
+def failed_title(done: str) -> str:
+    """The title of a failure box from the success title: "Upgraded" ->
+    "Upgrade failed". str.rstrip("ed") strips characters, not a suffix, and
+    made "Upgra failed" (R66)."""
+    verbs = {"Upgraded": "Upgrade", "Installed": "Install"}
+    if not done:
+        return "Failed"
+    return f"{verbs.get(done, done.removesuffix('d') if done.endswith('ed') else done)} failed"
+
+
 class TaskThread(QThread):
     """One long job off the UI thread: fn(progress) -> result, or
     fn(progress, note) -> result when noted, note(text) showing the step."""
@@ -3123,7 +3140,7 @@ class TaskThread(QThread):
             result = (self.fn(self.progress.emit, self.note.emit) if self.noted
                       else self.fn(self.progress.emit))
         except Exception as exc:                  # surfaced, not swallowed
-            self.done.emit(None, str(exc))
+            self.done.emit(None, error_text(exc))
             return
         self.done.emit(result, "")
 
@@ -6375,7 +6392,7 @@ class ManagerWindow(QMainWindow):
         self.refresh()
         self.state_panel.refresh()
         if error:
-            QMessageBox.critical(self, f"{title.rstrip('ed')} failed" if title else "Failed",
+            QMessageBox.critical(self, failed_title(title),
                                  f"{error}\n\nAn upgrade that stops part way is undone "
                                  "before it switches installs, and finished after; "
                                  "the AppImage row in its state panel says which.")
