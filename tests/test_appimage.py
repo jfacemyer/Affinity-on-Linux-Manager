@@ -1080,3 +1080,18 @@ def test_an_install_can_be_managed_as_a_regular_prefix_and_still_upgraded(env):
 def test_only_an_appimage_install_can_be_made_regular(tmp_path):
     with pytest.raises(appimage.AppImageError, match="not an AppImage install"):
         appimage.make_regular(make_prefix(tmp_path / "plain"))
+
+
+def test_an_appimage_install_is_managed_in_place_never_moved(tmp_path):
+    """R35: the AppImage runs only $AFFINITY_APPIMAGE_PREFIX or its default
+    path, so a moved install was stranded and a fresh one built at the old
+    path on the next start."""
+    from affinity_manager import coldstart, maintenance
+    P = tmp_path / ".affinity-appimage-wineprefix"
+    (P / "drive_c").mkdir(parents=True)
+    (P / "dosdevices").mkdir()
+    (P / appimage.MARKER).write_text(json.dumps({"kind": "linked"}))
+    with pytest.raises(maintenance.AppImageInstall):
+        maintenance.plan_relocate(P, tmp_path / "base" / "Affinity")
+    lines = coldstart.explain_move({"path": str(P)}, "Affinity", base=tmp_path / "base", size=1)
+    assert any("managed in place and never moved" in line for line in lines)

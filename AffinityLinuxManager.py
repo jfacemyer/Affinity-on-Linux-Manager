@@ -1065,6 +1065,18 @@ class FirstRunDialog(SizedDialog):
         move.clicked.connect(lambda: self._choose(self.MOVE))
         row.addWidget(move)
         layout.addLayout(row)
+        self.move_button = move
+        self._move_allowed()
+
+    def _move_allowed(self):
+        """An AppImage's install runs only where the AppImage looks for it:
+        it is managed in place (R35)."""
+        from affinity_manager import appimage
+        stays = appimage.is_install(Path(self.install["path"]))
+        self.move_button.setEnabled(not stays)
+        if stays:
+            self.move_button.setToolTip("An AppImage's install runs only where the AppImage "
+                                        "looks for it, so it is managed in place.")
 
     def _section(self, title):
         self.layout().addSpacing(10)
@@ -1083,6 +1095,8 @@ class FirstRunDialog(SizedDialog):
         self.install = chosen
         self.name_edit.setText(chosen.get("suggested_name") or "Affinity")
         self._retell()
+        if hasattr(self, "move_button"):
+            self._move_allowed()
 
     def _size_of(self, install):
         """Measured once per install, not once per keystroke."""

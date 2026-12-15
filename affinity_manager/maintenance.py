@@ -42,6 +42,11 @@ class NotAPrefix(ValueError):
     pass
 
 
+class AppImageInstall(NotAPrefix):
+    """An AppImage's install, which runs only from where the AppImage looks
+    for it: managed in place, never moved (R35)."""
+
+
 class CloneFailed(RuntimeError):
     """The copy did not complete. Raised rather than reported, because a partial
     prefix that is announced as a clone gets registered and later launched, and
@@ -769,6 +774,15 @@ def plan_relocate(source, dest, *, size=None) -> RelocatePlan:
     # would keep working, and the manager would report a move that did not
     # happen. Everything else here follows links -- probe.is_prefix through
     # is_dir(), the device check through os.stat -- so nothing else notices.
+    from . import appimage
+    if appimage.is_install(src):
+        # The AppImage runs only $AFFINITY_APPIMAGE_PREFIX or its default
+        # path, and its menu entries name no path, so a moved install is
+        # stranded: the next start builds a fresh one, signed out, at the old
+        # path.
+        raise AppImageInstall(
+            f"{src} is an AppImage's install. The AppImage only runs it where it is, so it "
+            "is managed in place and never moved.")
     if src.is_symlink():
         raise NotAPrefix(
             f"{src} is a symlink to {os.path.realpath(src)}. Moving it would "
