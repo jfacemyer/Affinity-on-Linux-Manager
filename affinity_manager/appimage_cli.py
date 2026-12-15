@@ -259,7 +259,6 @@ def _prepare(image, P, args, ui) -> int:
             return EXIT_STOP
         return _first_install(image, P, ui)
 
-    appimage.remember_image(P, image.path)
     # Before an upgrade is offered, so the upgrade carries the folders made
     # here as they are (links into the home among them).
     for note in appimage.repair_profile(P):
@@ -271,7 +270,13 @@ def _prepare(image, P, args, ui) -> int:
             f"the one your install came from ({inst.image_version}).\n\n"
             "Starting it runs your install on its older Wine."),
             ["Start anyway", "Cancel"], default=1)
-        return EXIT_LAUNCH if pick == 0 else EXIT_STOP
+        if pick != 0:
+            # Cancel leaves the install on the AppImage it had (R38): the
+            # manager's Launch runs the file remembered here.
+            return EXIT_STOP
+        appimage.remember_image(P, image.path)
+        return EXIT_LAUNCH
+    appimage.remember_image(P, image.path)
     if not appimage.should_offer(image, inst):
         return EXIT_LAUNCH
     return _offer_upgrade(image, inst, ui)

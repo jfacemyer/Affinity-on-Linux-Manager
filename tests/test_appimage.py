@@ -1095,3 +1095,27 @@ def test_an_appimage_install_is_managed_in_place_never_moved(tmp_path):
         maintenance.plan_relocate(P, tmp_path / "base" / "Affinity")
     lines = coldstart.explain_move({"path": str(P)}, "Affinity", base=tmp_path / "base", size=1)
     assert any("managed in place and never moved" in line for line in lines)
+
+
+def test_cancel_on_an_older_appimage_keeps_the_install_on_its_own(env, monkeypatch):
+    """R38: remember_image ran before the "older" question, so Cancel still
+    re-pointed the install, and the manager's Launch then ran the older file."""
+    tmp, home = env
+    old = make_image(tmp, "old", version="1", built="2026-10-01T00:00:00+00:00")
+    new = make_image(tmp, "new", version="2", built="2026-11-07T00:00:00+00:00")
+    P = home / ".affinity-appimage-wineprefix"
+    answers = []
+    monkeypatch.setattr(appimage_cli.Ui, "choose",
+                        lambda self, text, options, default=0, title="": answers.pop(0))
+    monkeypatch.setattr(appimage_cli.Ui, "info", lambda self, *a, **k: None)
+    newer_file, older_file = tmp / "Affinity-2.AppImage", tmp / "Affinity-1.AppImage"
+    assert appimage_cli.main(["--prefix", str(P), "--image-root", str(new.root),
+                              "--image-path", str(newer_file), "prepare"]) == appimage_cli.EXIT_LAUNCH
+    older = ["--prefix", str(P), "--image-root", str(old.root), "--image-path", str(older_file),
+             "prepare"]
+    answers.append(1)                                     # Cancel
+    assert appimage_cli.main(older) == appimage_cli.EXIT_STOP
+    assert str(appimage.inspect(P).image_path) == str(newer_file)
+    answers.append(0)                                     # Start anyway
+    assert appimage_cli.main(older) == appimage_cli.EXIT_LAUNCH
+    assert str(appimage.inspect(P).image_path) == str(older_file)
