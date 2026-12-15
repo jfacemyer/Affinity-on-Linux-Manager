@@ -5333,7 +5333,7 @@ class ManagerWindow(QMainWindow):
                     "copy_settings_button",
                     "backups_button",
                     "clean_button", "fonts_button", "protect_button", "forget_button",
-                    "delete_button", "refresh_button")
+                    "delete_button", "refresh_button", "rename_button")
 
     def _busy_start(self, message, maximum=0, *, prefix=None, operation=None,
                     alive=None):
@@ -6751,7 +6751,7 @@ class ManagerWindow(QMainWindow):
             # name and path; changing either under it would split one job in two.
             QMessageBox.information(
                 self, "Not now",
-                f"{held.operation} is running in {held.prefix}. Rename or move "
+                f"{held.label} is running in {held.prefix}. Rename or move "
                 f"{old} when it has finished.")
             return
         dialog = RenameMoveDialog(self, self.reg, entry)

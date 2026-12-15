@@ -36,3 +36,26 @@ def test_task_thread_reports_a_bare_assert_as_failed():
     thread.done.connect(lambda result, error: got.append((result, error)))
     thread.run()                     # in this thread: the slot runs directly
     assert got == [(None, "AssertionError")]
+
+
+def test_every_state_has_a_mark_in_the_command_line_survey():
+    # R84: an optional row that is off raised KeyError.
+    from affinity_manager.setup import __main__ as cli
+    from affinity_manager.setup.engine import State
+    assert {s.value for s in State} <= set(cli.MARKS)
+
+
+def test_rename_during_an_operation_says_not_now(monkeypatch):
+    # R54: held.operation raised AttributeError; Operation has label.
+    import types
+
+    from affinity_manager import oplock
+    lock = oplock.OperationLock()
+    lock.claim("Other", "Clone from Other")
+    said = []
+    monkeypatch.setattr(app.QMessageBox, "information",
+                        lambda _parent, title, text: said.append((title, text)))
+    win = types.SimpleNamespace(lock=lock, selected_entry=lambda: {"name": "P", "path": "/x"})
+    app.ManagerWindow.rename_selected(win)
+    assert said and said[0][0] == "Not now" and "Clone from Other" in said[0][1]
+    assert "rename_button" in app.ManagerWindow.BUSY_BUTTONS
