@@ -708,7 +708,23 @@ class ActivityBanner(QFrame):
         self._timer.setInterval(self.INTERVAL_MS)
         self._timer.timeout.connect(self.check)
         self._timer.start()
+        # Polling only while its window is open (R49). The dialogs holding a
+        # banner are hidden, not deleted, when they close, and each banner
+        # went on reading /proc every 1.5 s for the rest of the session.
+        top = self.window()
+        if top is not self:
+            top.installEventFilter(self)
         self.check()
+
+    def eventFilter(self, obj, event):
+        if obj is self.window():
+            if event.type() == QEvent.Type.Hide:
+                self._timer.stop()
+                self._closed_timer.stop()
+            elif event.type() == QEvent.Type.Show and not self._timer.isActive():
+                self._timer.start()
+                self.check()
+        return False
 
     # -- what the owner asks -------------------------------------------------
 
