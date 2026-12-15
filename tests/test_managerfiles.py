@@ -184,3 +184,10 @@ def test_winetricks_cache_follows_w_cache_then_winetricks_dir(tmp_path, monkeypa
     monkeypatch.setenv("W_CACHE", str(tmp_path / "wc"))
     assert managerfiles.winetricks_cache() == tmp_path / "wc"
     assert winerun.env(tmp_path / "p", tmp_path / "wine")["W_CACHE"] == str(tmp_path / "wc")
+
+
+def test_wines_update_window_is_hidden_in_every_setup_run(tmp_path):
+    """R28: our builds honor WINEBOOT_HIDE_DIALOG (patch 0148)."""
+    from affinity_manager.setup import checks, winerun
+    assert winerun.env(tmp_path / "p", tmp_path / "wine")["WINEBOOT_HIDE_DIALOG"] == "1"
+    assert checks.wine_env(tmp_path / "p")["WINEBOOT_HIDE_DIALOG"] == "1"

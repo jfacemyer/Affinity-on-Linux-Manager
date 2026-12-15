@@ -55,7 +55,10 @@ def env(prefix: Path, wine: Path) -> dict[str, str]:
              WINE=str(wine / "bin" / "wine"), WINESERVER=str(wine / "bin" / "wineserver"),
              PATH=f"{wine / 'bin'}:{e.get('PATH', '')}",
              WINEDLLOVERRIDES="winemenubuilder.exe=d",
-             WINETRICKS_GUI="none", W_OPT_UNATTENDED="1")
+             WINETRICKS_GUI="none", W_OPT_UNATTENDED="1",
+             # No "The Wine configuration is being updated" window over the
+             # manager when a step's Wine start updates the prefix (patch 0148).
+             WINEBOOT_HIDE_DIALOG="1")
     e.pop("WINEARCH", None)
     # winetricks reads only W_CACHE: name the cache the manager looks in
     # (WINETRICKS_DIR's, when that is how the user set it), so a download

@@ -496,7 +496,10 @@ def wine_env(prefix: Path) -> dict[str, str]:
                # and no Mono or Gecko download dialog: on a system without
                # wine-mono it waits, unseen, until wineboot's timeout. .NET 4.8
                # replaces Mono anyway, as the old installer's overrides knew.
-               WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=;mshtml=")
+               WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=;mshtml=",
+               # Our builds (patch 0148) then skip "The Wine configuration is
+               # being updated", which popped up over the manager (R28).
+               WINEBOOT_HIDE_DIALOG="1")
     return env
 
 
