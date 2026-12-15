@@ -5887,8 +5887,19 @@ class ManagerWindow(QMainWindow):
         self._fit_columns()
 
         self.refresh_button.setEnabled(False)
+        # A probe still running from a refresh moments ago (two clicks, or
+        # start-up after an interrupted operation) is replaced, not freed:
+        # dropping the last reference to a running QThread aborts the manager
+        # (R59). Its rows are out of date, so it no longer reports.
+        previous = self.probe_thread
+        if previous is not None and previous.isRunning():
+            try:
+                previous.done.disconnect(self._probed)
+            except TypeError:
+                pass
         self.probe_thread = ProbeThread(self.reg.entries)
         self.probe_thread.done.connect(self._probed)
+        keep_until_finished(self.probe_thread)
         self.probe_thread.start()
 
     @staticmethod
@@ -6674,6 +6685,7 @@ class ManagerWindow(QMainWindow):
             self._refuse(exc)
             return
         self._task_thread = thread           # a live reference, or Qt deletes it
+        keep_until_finished(thread)          # and one that outlives a later task's (R59)
         thread.progress.connect(lambda pct: self._busy_progress(pct, f"{message} — {pct}%"))
         thread.note.connect(lambda text: self._show_step(0, text, log=not text.startswith("Downloading"))
                             if text else None)

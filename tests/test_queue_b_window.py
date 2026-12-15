@@ -159,3 +159,11 @@ def test_an_open_commands_window_waits_for_a_running_operation(monkeypatch):
                                    parent=lambda: types.SimpleNamespace(lock=lock))
     app.CommandsDialog.run_selected(dialog)
     assert ran == [] and said == ["Something is running"]
+
+
+def test_refresh_and_tasks_keep_their_threads_alive():
+    # R59: replacing self.probe_thread or self._task_thread dropped the last
+    # reference to a running QThread, and Qt aborted the manager. Both now go
+    # through keep_until_finished, which holds one until the thread ends.
+    assert "keep_until_finished" in app.ManagerWindow.refresh.__code__.co_names
+    assert "keep_until_finished" in app.ManagerWindow._run_task.__code__.co_names
