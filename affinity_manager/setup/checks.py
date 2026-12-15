@@ -1597,7 +1597,7 @@ GROUPS = (WINE_AND_WINDOWS, AFFINITY, ADD_ONS)
 def components() -> list[Check]:
     """Everything the instant check looks at, in install order, which is the
     order the panel shows it."""
-    from . import winelook
+    from . import precompile, winelook
     W, A, X = WINE_AND_WINDOWS, AFFINITY, ADD_ONS
     return [
         WineCheck("wine", "Wine", "The Wine build this prefix runs on.", group=W),
@@ -1635,6 +1635,9 @@ def components() -> list[Check]:
         AffinityCheck("affinity", "Affinity", "Affinity itself.",
                       requires=("wine", "dotnet48", "vcrun2022", "winver"), needs_interaction=True, group=A),
         WebView2Check("webview2", "WebView2", "Draws Affinity's Help window.", requires=("wine", "winver"), group=A),
+        precompile.NativeImagesCheck("native-images", "Native images",
+                                     "Affinity's .NET code precompiled, so it warms up faster. "
+                                     "Optional.", requires=("affinity", "dotnet48"), group=A),
         SignInCheck("signin", "Canva sign-in",
                     "Affinity asks for a free Canva account; each prefix is signed in once.",
                     requires=("affinity", "winrt-facades"), group=A),

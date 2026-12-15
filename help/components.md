@@ -112,6 +112,12 @@ Microsoft's WebView2: the Edge browser engine that Windows programs build in to 
 
 Project: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2)
 
+### Native images
+
+Affinity is a .NET program, and .NET compiles a program's code as it runs unless it has native images, made ahead of time. Windows makes them in the background after an install; under Wine nothing does, so the first studio switch in a session took 1.3 to 1.4 seconds instead of 0.8 to 1.0.
+
+A new install makes them with .NET's ngen, which takes a minute or two. They belong to the Affinity they were made from, so after an Affinity update the row offers **Precompile** again. It is optional: if ngen fails, the install carries on, and Affinity runs the same, only slower to warm up.
+
 ### Canva sign-in
 
 Affinity asks for a free Canva account before it can be used. You sign in once per prefix: the sign-in is kept inside the prefix, so a clone, a backup or a settings copy carries it, and a new prefix starts signed out. Until it is signed in, this row says **Not signed in** in the warning color; its **Sign in** button explains the steps and starts Affinity if needed, and its menu can copy the sign-in from another prefix that has it.
