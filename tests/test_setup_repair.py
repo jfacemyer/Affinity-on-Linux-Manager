@@ -309,8 +309,9 @@ def test_winrt_facades_refuse_files_that_are_not_the_tested_ones(facades, monkey
 
 def test_winrt_facades_need_7z(facades, monkeypatch):
     monkeypatch.setattr(checks.shutil, "which", lambda name: None)
-    with pytest.raises(InstallError, match="7z"):
+    with pytest.raises(InstallError, match="7z") as caught:
         checks.WinRtFacadesCheck("winrt-facades", "", "").install(facades.ctx)
+    assert str(caught.value) == checks.hosttools.advice([checks.hosttools.SEVEN_ZIP])   # R9
 
 
 def test_lowercase_shadow_is_seen_by_the_check(env):

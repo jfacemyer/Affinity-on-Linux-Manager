@@ -31,7 +31,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import affinityupdate, commands, gpus, liveness, probe, regfile, renderer
+from .. import affinityupdate, commands, gpus, hosttools, liveness, probe, regfile, renderer
 from . import affinity_setup, prefetch, store, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
@@ -959,9 +959,7 @@ class WinRtFacadesCheck(Check):
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
-        if not shutil.which("7z"):
-            raise InstallError("Taking .NET's WinRT facades out of Microsoft's .NET 4.8 installer "
-                               "needs 7z (7-Zip). Install it, then try again.")
+        hosttools.require((hosttools.SEVEN_ZIP,), InstallError)
         installer = _ndp48(ctx)
         run = ctx.options.get("run")
         runner = run if callable(run) else subprocess.run
