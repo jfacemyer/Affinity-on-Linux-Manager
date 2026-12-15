@@ -24,6 +24,8 @@ from . import prefixlog, registry
 
 MAX_RUNS = 50
 DONE, CANCELLED, FAILED, PAUSED = "done", "cancelled", "failed", "paused"
+# An optional step that failed and was left out; the run carried on (R56).
+SKIPPED = "skipped"
 
 
 def path_for(prefix_name: str) -> Path:
@@ -95,7 +97,7 @@ class Recorder:
         self._open: dict | None = None
 
     def step(self, comp, what: str) -> None:
-        """on_step(component, "start" | "check" | "done")."""
+        """on_step(component, "start" | "check" | "done" | "skipped")."""
         if what == "start":
             self._close(FAILED)          # a step that never said done did not finish
             self._open = {"key": getattr(comp, "key", ""), "title": getattr(comp, "title", str(comp)),
@@ -103,6 +105,8 @@ class Recorder:
             self.steps.append(self._open)
         elif what == "done":
             self._close(DONE)
+        elif what == "skipped":
+            self._close(SKIPPED)
 
     def _close(self, result: str) -> None:
         step = self._open

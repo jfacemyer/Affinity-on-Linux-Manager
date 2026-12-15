@@ -1626,8 +1626,9 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     include_optional, an optional one that fails is logged and skipped.
 
     skip names components to leave out (the detailed install's WebView2
-    switch); on_step(component, "start" | "check" | "done") is told around
-    each one ("check": installed, now checked again). ctx.checkpoint() is
+    switch); on_step(component, "start" | "check" | "done" | "skipped") is
+    told around each one ("check": installed, now checked again; "skipped":
+    an optional one that failed and was left out). ctx.checkpoint() is
     called before each component, so a pause waits and a cancel stops
     between steps, never inside one.
 
@@ -1668,7 +1669,7 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
             ctx.log(f"{comp.title} was not installed: {exc}. It is optional: the install carries "
                     "on without it, and its Install button adds it later.")
             if on_step:
-                on_step(comp, "done")
+                on_step(comp, "skipped")    # not "done": it was not (R56)
             continue
         if on_step:
             on_step(comp, "check")

@@ -191,3 +191,13 @@ def test_help_headings_have_room_above_them():
         block = block.next()
     line = helpwindow.QFontMetricsF(win.text.font()).lineSpacing()
     assert min(margins[3]) >= line * 1.4 and min(margins[2]) >= line * 1.9
+
+
+def test_an_optional_step_left_out_is_not_done():
+    # R56: it showed a green Done.
+    rec = installlog.Recorder("Work", "Install", clock=Clock())
+    title = comp("document-title", "Document title")
+    rec.step(title, "start")
+    rec.step(title, "skipped")
+    assert rec.steps[0]["result"] == installlog.SKIPPED
+    assert installlogview.RESULTS[installlog.SKIPPED][2] == "warn"

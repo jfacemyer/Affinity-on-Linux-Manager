@@ -3221,7 +3221,7 @@ def message_box(parent, icon, title, text) -> QMessageBox:
 
 class StepSignal(QObject):
     """Install steps reported from the worker thread: (key, title, "start" |
-    "check" | "done"), delivered on the UI thread; with the note line, each
+    "check" | "done" | "skipped"), delivered on the UI thread; with the note line, each
     log line, what the step is doing, and the pause being reached."""
 
     step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
@@ -6172,7 +6172,8 @@ class ManagerWindow(QMainWindow):
         elif what == "check":
             self.state_panel.install_activity("Checking")
         else:
-            self._show_step(0, f"Installing into {name}: {title} done")
+            self._show_step(0, f"Installing into {name}: {title} "
+                            + ("left out (optional)" if what == "skipped" else "done"))
             self.state_panel.set_banner("")
             self.state_panel.install_step(None)
             self.state_panel.refresh()
@@ -7426,7 +7427,7 @@ class ManagerWindow(QMainWindow):
         what = "Update all" if keys is None else "Update " + ", ".join(titles.get(k, k) for k in keys)
         recorder = installlog.Recorder(name, what)
         steps.step.connect(lambda key, _title, phase: self.state_panel.step_timing(
-            path, key if phase != "done" else None))
+            path, key if phase not in ("done", "skipped") else None))
         self.state_panel.begin_run(path)
 
         def on_step(comp, phase):

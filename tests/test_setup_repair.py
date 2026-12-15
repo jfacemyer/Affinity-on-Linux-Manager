@@ -185,7 +185,10 @@ def test_a_title_that_cannot_be_downloaded_does_not_stop_a_new_install(env):
         fetch(url, dest, progress, total)
 
     env.ctx.options["fetch"] = failing
-    checks.install_new(env.ctx)
+    phases = []
+    checks.install_new(env.ctx, on_step=lambda comp, what: phases.append((comp.key, what)))
+    # R56: reported as left out, not as a green "done".
+    assert ("document-title", "skipped") in phases and ("document-title", "done") not in phases
     assert not title.exists() and (env.app / "affinity-on-linux.exe").exists()
     assert state(env, "document-title") is State.OFF
     assert any("Document title was not installed" in line and "optional" in line for line in env.log)
