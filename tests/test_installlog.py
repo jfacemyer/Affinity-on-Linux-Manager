@@ -150,10 +150,13 @@ def test_the_chosen_size_is_set_right_after_wine_with_wine_stopped_first(tmp_pat
     monkeypatch.setattr(winerun, "stop_unless_affinity", lambda ctx, what: order.append("stop"))
     monkeypatch.setattr(checks, "set_interface_size",
                         lambda ctx, dpi, chosen=False: order.append(("size", dpi, chosen)))
-    affinity = SimpleNamespace(key="affinity", status=lambda ctx: Status(State.OK, ""))
+    affinity = SimpleNamespace(key="affinity", status=lambda ctx: Status(State.OK, ""),
+                               needs_interaction=True, carries_on=False)
     monkeypatch.setattr(checks, "components", lambda: [affinity])
 
-    def fix(ctx, keys, include_updates, include_optional, skip, on_step):
+    def fix(ctx, keys, include_updates, include_optional=False, skip=(), on_step=None):
+        if not include_optional:
+            return []                       # the last look over every row (R4)
         (ctx.prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
         on_step(SimpleNamespace(key="wine", title="Wine"), "done")
         order.append("dotnet48")
