@@ -34,6 +34,9 @@ def test_the_window_hands_the_link_only_to_a_running_affinity(tmp_path, monkeypa
     monkeypatch.setattr(app.liveness, "scan", lambda _p: type("A", (), {"state": state["now"]})())
     monkeypatch.setattr(app.defaultentry, "launch_command", lambda _p: (
         commands.Command("Menu", "Affinity", "", ["/wine", "C:/launcher.exe"], env={"WINEPREFIX": "x"}), True))
+    # A Wine that can take the sign-in; the refusal for one that cannot is
+    # tested with the R43 fix.
+    monkeypatch.setattr(app.defaultentry, "sign_in_supported", lambda _p: True)
     started = []
 
     class FakeProcess:
