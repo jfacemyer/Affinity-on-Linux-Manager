@@ -39,7 +39,9 @@ def test_an_interrupted_operation_survives_as_incomplete(window):
     row = fresh.by_name("Managed")
     assert row["state"] == "incomplete" and row["operation"] == "Clean"
 
-    written = plog.read_from("Managed", row["log_offset"])
+    with open(plog.path_for("Managed"), "rb") as f:
+        f.seek(row["log_offset"])
+        written = f.read().decode()
     assert "Clean" in written and "removing wine-11.12" in written
 
     condition = prefixstate.classify(row["path"], entry=row)

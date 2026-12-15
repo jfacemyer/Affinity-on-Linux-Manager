@@ -196,7 +196,7 @@ def test_cancel_stops_between_steps_without_a_box_and_the_list_says_so(flow, mon
     entry = flow.w.reg.by_name("Managed")
     assert entry["install_pending"]["stopped"]["reason"] == "cancelled"
     state = prefixstate.classify(entry["path"], entry=entry, facts={"exists": True, "is_prefix": True})
-    assert state.label == "Install cancelled" and state.needs_attention
+    assert state.name == prefixstate.STOPPED and state.label == "Install cancelled"
 
 
 def test_pause_waits_at_the_next_step_and_resume_carries_on(flow, monkeypatch):

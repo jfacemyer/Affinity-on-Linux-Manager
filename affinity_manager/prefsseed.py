@@ -153,10 +153,6 @@ class Settings:
     bytes: int
     modified: float
 
-    @property
-    def has_recents(self) -> bool:
-        return (self.path / "RecentFiles.xml").is_file()
-
     def _beside(self) -> list:
         version = self.path.parent
         if not version.is_dir():

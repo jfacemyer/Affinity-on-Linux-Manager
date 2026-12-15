@@ -37,10 +37,6 @@ class Situation:
     base: Path = None
     base_configured: bool = False
 
-    @property
-    def asks_anything(self) -> bool:
-        return self.state != MANAGED
-
 
 FIRST_RUN_DONE = "first_run_done"
 

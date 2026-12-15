@@ -5270,11 +5270,8 @@ class ManagerWindow(QMainWindow):
         # there is not -- a copy can report bytes, a prefix scan cannot, and a
         # bar that sits still reads as a hung application.
         #
-        # Built here, but added at the foot of the window rather than to this
-        # page, because it belongs to both states: an install running on the
-        # Setup page reports through the same line the list uses, and a status
-        # bar that vanished on the way into Setup would be the one moment it
-        # was most wanted.
+        # Built here, but added at the foot of the window: an install running
+        # in the state panel reports through the same line the list uses.
         status_row = QWidget()
         status_row_layout = QHBoxLayout(status_row)
         status_row_layout.setContentsMargins(20, 8, 20, 14)
@@ -6766,7 +6763,7 @@ class ManagerWindow(QMainWindow):
         old = entry["name"]
         held = self.lock.held
         if held is not None:
-            # The running operation, its Setup page and its log are all keyed by
+            # The running operation, its state panel run and its log are keyed by
             # name and path; changing either under it would split one job in two.
             QMessageBox.information(
                 self, "Not now",

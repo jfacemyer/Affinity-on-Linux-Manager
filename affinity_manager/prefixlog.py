@@ -80,15 +80,6 @@ def begin(prefix_name: str, operation: str) -> int:
     return where
 
 
-def read_from(prefix_name: str, start: int, limit: int = 4096) -> str:
-    try:
-        with open(path_for(prefix_name), "r", encoding="utf-8", errors="replace") as f:
-            f.seek(start)
-            return f.read(limit)
-    except OSError:
-        return ""
-
-
 def tail(prefix_name: str, lines: int = 200) -> str:
     try:
         text = path_for(prefix_name).read_text(errors="replace")

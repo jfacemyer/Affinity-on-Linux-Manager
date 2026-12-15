@@ -57,13 +57,6 @@ LABELS = {
     READY: "Ready",
 }
 
-# Whether an operation may be started against a prefix in this state at all.
-BLOCKS_OPERATIONS = {MISSING, RUNNING, WORKING}
-
-# Wanting attention is not the same as being broken: a new prefix needs setting
-# up, which is the next thing to do rather than something that went wrong.
-NEEDS_SETUP = {NEW, NO_WINE, NO_AFFINITY}
-
 
 @dataclass
 class State:
@@ -72,18 +65,6 @@ class State:
     detail: str
     suggestion: str | None = None      # what would fix it, when anything would
     last_operation: str | None = None  # the operation that did not finish
-
-    @property
-    def blocks_operations(self) -> bool:
-        return self.name in BLOCKS_OPERATIONS
-
-    @property
-    def needs_attention(self) -> bool:
-        return self.name in (MISSING, NOT_A_PREFIX, NO_WINE, NO_AFFINITY, INCOMPLETE, STOPPED)
-
-    @property
-    def needs_setup(self) -> bool:
-        return self.name in NEEDS_SETUP
 
 
 def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) -> State:

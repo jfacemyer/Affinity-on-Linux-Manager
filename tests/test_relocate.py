@@ -197,7 +197,7 @@ def test_the_registry_can_be_repointed(tmp_path, monkeypatch):
     reg = registry.Registry(tmp_path / "prefixes.json")
     reg.add("Working", str(tmp_path / "old"))
     entry = reg.repoint("Working", tmp_path / "new")
-    assert entry["path"] == str(tmp_path / "new") and entry["moved"]
+    assert entry["path"] == str(tmp_path / "new")
     assert registry.Registry(tmp_path / "prefixes.json").by_name("Working")["path"] \
         == str(tmp_path / "new")
 

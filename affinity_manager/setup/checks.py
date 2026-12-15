@@ -6,8 +6,9 @@ makes the check instant, safe on a prefix that is running (Wine rewrites its
 registry files when it stops, so a value changed in the last few seconds may
 not be on disk yet; nothing worse), and safe on the user's real prefixes.
 
-install() comes later, component by component (the skeleton's step 4). Until
-a component has one it says so rather than pretending.
+install() sets a component up or puts it right. The few that have none (the
+interface size, the GPU, the sign-in, OpenCL, the menu) are changed through
+their row's own choices, or by the user; their rows say what to do.
 
 What the states mean here:
   OK        present and right
@@ -153,7 +154,7 @@ class Check:
         raise NotImplementedError
 
     def install(self, ctx: Context) -> None:
-        raise InstallError(f"Setting up {self.title} from the manager is not built yet.")
+        raise InstallError(f"{self.title} is not set up by the manager: its row says what to do.")
 
     def action_label(self, status: Status) -> str | None:
         """The panel button's word, when the state's own (Update, Install,
@@ -1775,8 +1776,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         include_optional: bool = False, skip: Collection[str] = (),
         on_step: StepListener | None = None, with_dependents: bool = False):
     """Install, repair or update the chosen components (all that can, if
-    keys is None), in order, checking each again afterwards. Unlike
-    engine.run, an OUTDATED component is updated: the user asked for it.
+    keys is None), in order, checking each again afterwards. An OUTDATED
+    component is updated, with include_updates: the user asked for it.
     An optional one that is not installed (OFF) is installed when named in
     keys, or with include_optional; Update all leaves it out. With
     include_optional, an optional one that fails is logged and skipped.
@@ -1820,7 +1821,8 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
         if not fixable(comp):
             if keys is None:
                 continue
-            raise InstallError(f"Setting up {comp.title} from the manager is not built yet.")
+            raise InstallError(f"{comp.title} is not set up by the manager: its row says what "
+                               "to do.")
         if on_step:
             on_step(comp, "start")
         # An optional piece that fails on the way through an install is said
