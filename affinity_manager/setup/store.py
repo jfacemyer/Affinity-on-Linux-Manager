@@ -271,6 +271,7 @@ def unpack(art: Artifact, progress: Progress | None = None, fetch=_default_fetch
     dest = path_for(art, base)
     if is_present(art, base):
         return dest
+    _refuse_replacing_running(art, dest, base)
     archive = download(art, progress, fetch)
     partial = dest.with_name(f"{dest.name}.partial-{os.getpid()}")
     _discard(partial)
@@ -295,6 +296,32 @@ def unpack(art: Artifact, progress: Progress | None = None, fetch=_default_fetch
         _discard(partial)
         raise
     return dest
+
+
+def _refuse_replacing_running(art: Artifact, dest: Path, base: Path | None) -> None:
+    """A complete build already here under this id, from another download (a
+    test build re-spun under the same id, a catalog whose SHA changed): it
+    was deleted and replaced with no check, under any prefix running it
+    (R80). Refused while a prefix that links to it has anything running;
+    otherwise replaced, as the catalog says this id is now that download."""
+    try:
+        marker = json.loads((dest / MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return                                  # a leftover, not a build
+    if marker.get("sha256") == art.sha256 or (art.within or art.kind) != "wine":
+        return
+    from .. import liveness, registry
+    try:
+        prefixes = [Path(e["path"]).expanduser() for e in registry.Registry().entries]
+    except (OSError, KeyError, TypeError):
+        prefixes = []
+    busy = [p for p in users(art.id, prefixes, base)
+            if liveness.scan(p).state != liveness.QUIET]
+    if busy:
+        raise StoreError(
+            f"Wine {art.id} in the store is a different build from the one the list now "
+            f"names, and it is running in {', '.join(p.name for p in busy)}. Replacing it "
+            "would change Wine under that session: close Affinity there, then try again.")
 
 
 def _discard(path: Path) -> None:
