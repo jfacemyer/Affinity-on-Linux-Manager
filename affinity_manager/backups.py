@@ -928,6 +928,24 @@ def _current_host_files() -> set[str]:
             if _under_home(f)}
 
 
+def _belongs_to(path: Path, prefix: Path) -> bool:
+    """Whether a file that appeared after the backup is Affinity's, and so
+    goes aside with the rest of what the restore replaces.
+
+    Only a .desktop file that names Affinity (its program, or an Affinity
+    prefix). The capture patterns also match other Wine programs'
+    wine-extension-*.desktop and x-wine-extension-*.xml, and the manager's
+    own MIME types, which other prefixes' associations rely on: a restore
+    moved those aside too (R74). A MIME type definition is left."""
+    if path.suffix != ".desktop":
+        return False
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return False
+    return "affinity" in text.lower() or str(Path(prefix).expanduser()) in text
+
+
 def plan_restore(backup: Backup, *, restore_prefix=True, restore_host=True,
                  target=None) -> RestorePlan:
     if backup.status != "ok":
@@ -970,7 +988,8 @@ def plan_restore(backup: Backup, *, restore_prefix=True, restore_host=True,
                 if isinstance(i, dict) and i.get("path")] if restore_host else []
     captured_files = {i["path"] for i in backup.host_files
                       if isinstance(i, dict) and i.get("kind") == "file"}
-    moved_aside = sorted(_current_host_files() - captured_files) if restore_host else []
+    moved_aside = sorted(rel for rel in _current_host_files() - captured_files
+                         if _belongs_to(_home() / rel, target)) if restore_host else []
 
     changes = []
     if restore_host:

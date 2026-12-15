@@ -264,8 +264,10 @@ def test_the_full_round_trip_undoes_an_install(world):
     # The shared desktop files point at the old prefix again.
     assert str(world.prefix) in (world.apps / "Affinity.desktop").read_text()
     assert (world.mime / "x-wine-extension-afphoto.xml").read_text() == "<old/>"
-    # What the install added is moved aside, not left to compete.
-    assert not (world.mime / "affinity-x-wine-extension-afphoto.xml").exists()
+    # What the install added is moved aside, not left to compete: its menu
+    # and handler entries. A MIME type definition stays (R74): other
+    # prefixes' associations rely on it.
+    assert (world.mime / "affinity-x-wine-extension-afphoto.xml").exists()
     assert not (world.apps / "wine-extension-xaml.desktop").exists()
     assert any("kept in" in n for n in notes)
 
@@ -455,3 +457,14 @@ def test_affinity_started_during_the_copy_stops_the_swap(world, monkeypatch):
     assert (world.prefix / "system.reg").read_text() == "current\n"
     assert not list(world.prefix.parent.glob("*.restoring"))
     assert not list(world.prefix.parent.glob("*.before-restore-*"))
+
+
+def test_a_restore_leaves_other_wine_programs_handlers(world):
+    # R74: every new file matching the patterns was moved aside.
+    b = take(world)
+    theirs = world.apps / "wine-extension-txt.desktop"
+    theirs.write_text(f"Exec=env WINEPREFIX={world.home / '.wine'} wine start /ProgIDOpen txtfile %f\n")
+    simulate_install(world)
+    plan = backups.plan_restore(b)
+    assert "wine-extension-txt.desktop" not in " ".join(plan.host_moved_aside)
+    assert any("wine-extension-xaml.desktop" in r for r in plan.host_moved_aside)
