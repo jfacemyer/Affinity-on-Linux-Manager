@@ -74,7 +74,8 @@ def test_launch_variables_per_driver(laptop):
     intel, nv = laptop
     assert gpus.env_for(nv) == {"__NV_PRIME_RENDER_OFFLOAD": "1", "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
                                 "__VK_LAYER_NV_optimus": "NVIDIA_only"}
-    assert gpus.env_for(intel) == {"DRI_PRIME": "pci-0000_00_02_0", "MESA_VK_DEVICE_SELECT": "8086:9a49"}
+    assert gpus.env_for(intel) == {"DRI_PRIME": "pci-0000_00_02_0", "MESA_VK_DEVICE_SELECT": "8086:9a49",
+                                   "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE": "1"}
     assert gpus.env_for(None) == {}
 
 
@@ -88,6 +89,20 @@ def test_the_choice_lives_in_the_prefix_and_reaches_the_launch(laptop, tmp_path,
     assert env["__NV_PRIME_RENDER_OFFLOAD"] == "1"
     gpus.choose(prefix, None)
     assert gpus.chosen(prefix) is None and "__NV_PRIME_RENDER_OFFLOAD" not in commands.launch_env(prefix, "x")
+
+
+def test_a_chosen_mesa_gpu_is_the_only_one_vulkan_shows(laptop, tmp_path, monkeypatch):
+    """R29: with a Mesa GPU chosen, Affinity sees only that one (the old
+    launcher's MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE), in every launch
+    the manager builds; with none chosen, nothing is forced."""
+    prefix = tmp_path / "pfx"
+    prefix.mkdir()
+    monkeypatch.setattr(gpus, "listing", lambda *a, **k: laptop)
+    assert "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE" not in commands.launch_env(prefix, "x")
+    gpus.choose(prefix, laptop[0])
+    env = commands.launch_env(prefix, "x")
+    assert env["MESA_VK_DEVICE_SELECT"] == "8086:9a49"
+    assert env["MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE"] == "1"
 
 
 def _gpu():

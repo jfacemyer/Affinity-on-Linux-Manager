@@ -8,7 +8,10 @@ At launch it becomes the variables the driver in charge reads:
 
   Mesa (amdgpu, radeon, i915, xe, nouveau)  DRI_PRIME=pci-0000_03_00_0 for
       OpenGL, MESA_VK_DEVICE_SELECT=vendor:device for Vulkan (the renderer
-      the manager sets, and vkd3d-proton).
+      the manager sets, and vkd3d-proton), with
+      MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 so Vulkan lists only that
+      GPU: without it Affinity still saw the other one, and the old launcher
+      set it too.
   NVIDIA's own driver  the PRIME render offload variables.
 
 A laptop whose display runs on its integrated GPU while a faster one sits
@@ -151,7 +154,8 @@ def env_for(gpu: Gpu | None) -> dict[str, str]:
         return {"__NV_PRIME_RENDER_OFFLOAD": "1", "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
                 "__VK_LAYER_NV_optimus": "NVIDIA_only"}
     return {"DRI_PRIME": "pci-" + gpu.pci.replace(":", "_").replace(".", "_"),
-            "MESA_VK_DEVICE_SELECT": f"{gpu.vendor}:{gpu.device}"}
+            "MESA_VK_DEVICE_SELECT": f"{gpu.vendor}:{gpu.device}",
+            "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE": "1"}
 
 
 def launch_env(prefix, gpus: list[Gpu] | None = None) -> dict[str, str]:
