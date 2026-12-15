@@ -588,7 +588,7 @@ def apply(p: DefaultPlan, definitions=None) -> list[str]:
         problems += [e for t in DOCUMENT_TYPES if (e := xdg_mime_default(MAIN, t))]
     else:
         notes.append(f"{p.to_name} has no affinity-on-linux.exe, so double-clicked "
-                     "documents are not handed to it; run Setup there to add it.")
+                     "documents are not handed to it; its Launcher row's Install adds it.")
     if p.sign_in:
         problem = xdg_mime_default(URL_HANDLER, URL_SCHEME)
         if problem:

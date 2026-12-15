@@ -1162,7 +1162,7 @@ def default_settings_source(reg, offered) -> tuple[int, str]:
 class CarrySettingsDialog(SizedDialog):
     """Bring preferences, recent files and drive letters across from another prefix.
 
-    Run after Setup, before Affinity's first launch in the destination. After,
+    Run after an install, before Affinity's first launch in the destination. After,
     because drive letters cannot exist until Wine has initialised the prefix --
     see prefsseed.is_initialised. Before first launch, because that is when the
     destination still holds only stock settings.
@@ -4411,9 +4411,9 @@ class ManagerWindow(QMainWindow):
         self.reg = registry.Registry()
         self.probe_thread = None
         # One operation at a time, across every prefix. See oplock: two
-        # prefixes provisioning at once collide in the distro package manager
-        # whatever this application believes, so this is a correctness matter
-        # and not a preference.
+        # prefixes provisioning at once collide in the shared store and the
+        # caches whatever this application believes, so this is a correctness
+        # matter and not a preference.
         self.lock = oplock.OperationLock()
         # The release the launcher started, when there is one: that is the number
         # the update bar and the release pages talk about.
@@ -5147,8 +5147,9 @@ class ManagerWindow(QMainWindow):
             "Affinity installers and caches, what each is for, and removing what is not needed")
         self.fonts_button = self._action(
             "Check fonts", self.check_fonts_selected,
-            "Make sure every font in the prefix is registered, and remove fonts "
-            "left by a different Wine -- the fix for bold text drawn in the wrong face")
+            "Register the fonts in the prefix's Fonts folder that are not registered, and "
+            "remove registrations left by a different Wine -- the fix for text drawn in the "
+            "wrong face")
 
         self.refresh_button = self._action(
             "Refresh", self.refresh, "Re-read the registry and re-inspect every prefix")
@@ -5578,7 +5579,7 @@ class ManagerWindow(QMainWindow):
             self, "Something else is running",
             f"{exc}\n\n"
             "Only one prefix can be worked on at a time: installing into two "
-            "at once collides in the package manager and in wineserver, "
+            "at once collides in the shared store, the downloads and wineserver, "
             "whichever prefixes they are.\n\n"
             "Wait for it to finish, or release it from the bar at the foot of "
             "the window if you are certain it has stopped.")
