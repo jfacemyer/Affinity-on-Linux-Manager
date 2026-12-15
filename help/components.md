@@ -62,6 +62,8 @@ The graphics card Affinity draws its canvas on and runs its GPU filters on. Most
 
 It is the system's default (the one driving the screen at boot) unless you choose one with **Change GPU**, which is offered when the computer has more than one. The choice is saved with the prefix by the card's maker, model and slot, not by its place in a list, so it survives adding a card; if the chosen card is gone, the row says **Gone** and Affinity runs on the default. At launch the choice becomes the variables your driver reads: `DRI_PRIME` and `MESA_VK_DEVICE_SELECT` for Mesa drivers (Intel, AMD, nouveau), PRIME render offload for NVIDIA's own driver. The prefix's menu entries are rewritten to carry them.
 
+After a **Start and check**, the row also says what that start really used: the Vulkan driver Affinity loaded and the kernel driver it held the GPU through.
+
 On a laptop whose screen runs on the integrated GPU while a separate, faster one sits idle, the row says **Faster GPU** and offers it with one click. That is only a suggestion: the manager never switches GPUs by itself.
 
 ### WinRT metadata
@@ -121,6 +123,10 @@ Where it lives, for the curious: the router is `~/.AffinityLinuxManager/Manager/
 When another installer had set up its own handler, the manager asks after an install whether to take it over, and **Make Default** takes it too. The other one is moved into `host-backups` in the manager's directory, not deleted.
 
 If the sign-in never comes back, use **Sign-in help…** in the row's menu: it takes the link from the browser by hand.
+
+### Menu and Default
+
+Says whether this prefix is the Default, the one the menu's **Affinity** entry and double-clicked documents open, and whether it has a menu entry of its own. Nothing here is a problem, and the row has no button: **Make Default** and the menu entries are in the prefix's own menu in the list.
 
 ## Affinity on Linux add-ons
 

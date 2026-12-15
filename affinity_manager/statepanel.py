@@ -461,7 +461,9 @@ class StatePanel(QFrame):
         interface size is matched to (decision 14; mixed-scale desktops get the
         primary screen's), and the Affinity release the daily check found
         (decision 16)."""
-        out: dict = {"affinity_latest": affinityupdate.latest()}
+        from . import registry
+        out: dict = {"affinity_latest": affinityupdate.latest(),
+                     "startchecks": registry.manager_dir() / "startchecks"}
         screen = QApplication.primaryScreen()
         if screen is not None:
             out["desktop_scale"] = screen.devicePixelRatio() or 1.0

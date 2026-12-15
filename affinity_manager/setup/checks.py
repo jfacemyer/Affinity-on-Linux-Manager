@@ -1488,12 +1488,74 @@ def _gpus(ctx: Context) -> list[gpus.Gpu]:
     return gpus.listing()
 
 
+def last_used_gpu(ctx: Context) -> str:
+    """What the newest Start and check of this prefix saw Affinity use
+    (decision 13: the GPU actually used), as "last start: Vulkan on the
+    Intel driver, through i915"; "" when it was never checked here. The
+    folder comes in the startchecks option (the panel passes it)."""
+    folder = ctx.options.get("startchecks")
+    if not isinstance(folder, (str, Path)):
+        return ""
+    from .. import startcheck
+    found = startcheck.saved(ctx.prefix, Path(folder))
+    if not found:
+        return ""
+    data = found[-1][1]
+    by_what = {f.get("what"): f for f in data.get("findings", []) if isinstance(f, dict)}
+    parts = []
+    vulkan = by_what.get("Vulkan", {}).get("detail", "")
+    m = re.search(r"on (?:the )?(.+?)(?: driver)?[.:]", vulkan)
+    if m:
+        parts.append(f"Vulkan on {m.group(1)}")
+    gpu = by_what.get("GPU", {}).get("detail", "")
+    m = re.search(r"through (.+)\.$", gpu)
+    if m:
+        parts.append(f"through {m.group(1)}")
+    if not parts:
+        return ""
+    when = str(data.get("started", "")).replace("T", " ")[:16]
+    return f"last start ({when}): " + ", ".join(parts)
+
+
+class DesktopCheck(Check):
+    """The menu and the Default (decision 15): shown, not changed here. Make
+    Default and the menu entries have their own buttons."""
+
+    def status(self, ctx: Context) -> Status:
+        from .. import defaultentry, desktopentry
+        here = ctx.prefix.resolve()
+
+        def runs_here(f: Path) -> bool:
+            target = defaultentry.launched_prefix(f)
+            return bool(target) and Path(target).expanduser().resolve() == here
+        main = defaultentry.main_entry()
+        is_default = main.is_file() and runs_here(main)
+        try:
+            files = sorted(desktopentry.applications_dir().glob("*.desktop"))
+        except OSError:
+            files = []
+        in_menu = [f for f in files if f != main and desktopentry.is_ours(f) and runs_here(f)
+                   and defaultentry.URL_HANDLER != f.name]
+        parts = ["the Default: the menu's Affinity and double-clicked documents open it"
+                 if is_default else "not the Default"]
+        parts.append("has its own menu entry" if in_menu else "no menu entry of its own")
+        return Status(State.OK, "; ".join(parts), action=False,
+                      values={"default": is_default, "menu": bool(in_menu)})
+
+
 class GpuCheck(Check):
     """The GPU Affinity runs on (decision 13): the system default unless one
     is chosen here. A hybrid laptop running Affinity on its integrated GPU
     gets a suggestion (advice), never a switch."""
 
     def status(self, ctx: Context) -> Status:
+        st = self._status(ctx)
+        used = last_used_gpu(ctx)
+        if used:
+            st.detail += f"; {used}"
+        return st
+
+    def _status(self, ctx: Context) -> Status:
         found = _gpus(ctx)
         key = gpus.chosen(ctx.prefix)
         values = {"gpus": found, "chosen": key}
@@ -1634,6 +1696,9 @@ def components() -> list[Check]:
         LauncherCheck("launcher", "Launcher", "Opens documents from the file manager and completes the sign-in.",
                       requires=("affinity",), group=X),
         OpenClCheck("opencl", "OpenCL", "GPU compute for some of Affinity's filters.", group=X),
+        DesktopCheck("desktop", "Menu and Default",
+                     "Whether the menu's Affinity and double-clicked documents open this prefix, "
+                     "and whether it has a menu entry of its own.", group=A),
     ]
 
 
