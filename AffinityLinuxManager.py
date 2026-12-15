@@ -3968,9 +3968,8 @@ class SettingsDialog(SizedDialog):
         # Absolute, whatever was typed: a relative path saved as typed meant a
         # different folder for every directory the manager was started from.
         chosen = Path(typed).expanduser().resolve() if typed else registry.DEFAULT_BASE
-        if chosen != self._original_base.expanduser().resolve():
-            if not self._change_base(chosen):
-                return
+        if chosen != self._original_base.expanduser().resolve() and not self._change_base(chosen):
+            return
         chosen_backups = self.backup_location.text().strip()
         if chosen_backups and Path(chosen_backups).expanduser() != self._original_backups:
             backups.set_default_location(chosen_backups)

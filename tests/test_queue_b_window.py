@@ -226,7 +226,8 @@ def test_a_restore_failing_after_the_swap_says_so_and_lists_what_it_set_aside(tm
     win._list_set_aside = lambda p: app.ManagerWindow._list_set_aside(win, p)
     app.ManagerWindow._restore_finished(win, plan, None, "copying a desktop file failed")
     assert "swapped before this failed" in said[0] and "has not been moved" not in said[0]
-    assert reg.by_path(aside)["name"] == backups.aside_name("P")
+    listed = reg.by_path(aside)
+    assert listed is not None and listed["name"] == backups.aside_name("P")
 
 
 def test_copy_settings_asks_again_whether_affinity_runs(tmp_path, monkeypatch):
