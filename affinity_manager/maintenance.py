@@ -738,6 +738,24 @@ def launchers_naming(prefix, dirs=None) -> list[Path]:
 _DELIMITERS = " \t\n\r\f\v\"';:=,|&<>()"
 
 
+def _open_quote(text: str, at: int) -> str:
+    """The quote character open at `at` on its line, or ""."""
+    i = text.rfind("\n", 0, at) + 1
+    quote = ""
+    while i < at:
+        c = text[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+        elif c in ("'", '"'):
+            quote = c
+        i += 1
+    return quote
+
+
 def _token_at(text: str, at: int) -> str:
     """The whole path token containing the match that starts at `at`.
 
@@ -748,13 +766,17 @@ def _token_at(text: str, at: int) -> str:
     the usual separator. The only way to tell them apart is to read the token
     whole and compare it.
 
-    A match sitting immediately after a quote runs to the closing quote, which
-    is how a path with a space in it is written. Otherwise it runs to the first
-    delimiter."""
-    quote = text[at - 1] if at > 0 else ""
-    if quote in ("'", '"'):
-        end = text.find(quote, at)
-        return text[at:end if end >= 0 else len(text)]
+    A match inside quotes runs to the closing quote, which is how a path with
+    a space in it is written. Not only one right after the quote: the manager
+    writes env "WINEPREFIX=/path with space", and reading only the
+    character before the path ended that token at the first space (R71).
+    Otherwise it runs to the first delimiter."""
+    quote = _open_quote(text, at)
+    if quote:
+        line_end = text.find("\n", at)
+        line_end = len(text) if line_end < 0 else line_end
+        end = text.find(quote, at, line_end)
+        return text[at:end if end >= 0 else line_end]
     end = at
     while end < len(text) and text[end] not in _DELIMITERS:
         end += 1
