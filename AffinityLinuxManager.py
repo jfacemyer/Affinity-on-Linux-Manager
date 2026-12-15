@@ -86,6 +86,7 @@ from affinity_manager import (
     defaultentry,
     desktopentry,
     helpwindow,
+    hostlibs,
     hosttools,
     discover,
     keyguard,
@@ -2046,6 +2047,14 @@ def explained(widget: QWidget, text: str) -> QWidget:
     return row
 
 
+def combined_command(tools, libs, fam):
+    """One command for the missing tools and libraries together."""
+    if fam not in hosttools.COMMANDS:
+        return None
+    pkgs = [t.packages[fam] for t in tools] + [x.packages[fam] for x in libs if fam in x.packages]
+    return hosttools.COMMANDS[fam].format(" ".join(dict.fromkeys(pkgs))) if pkgs else None
+
+
 class NewPrefixDialog(SizedDialog):
     FIT_MIN_WIDTH = 620
     DEFAULT_MEANS = (
@@ -2356,23 +2365,45 @@ class NewPrefixDialog(SizedDialog):
 
     def _check_tools(self):
         """Show what the computer lacks for an install, and hold Install
-        until it is there."""
-        self.tools_missing = hosttools.missing()
-        if self.tools_missing:
-            run = hosttools.command(self.tools_missing, hosttools.family())
-            self.tools_text.setText(
-                f"Install {hosttools.names(self.tools_missing)} first: the install needs "
-                + ("them" if len(self.tools_missing) > 1 else "it") + " and cannot finish "
-                "without. " + ("Run this in a terminal, then press Check again:" if run else
-                               "This system is read-only: add them the way it adds programs "
-                               "(a toolbox or distrobox the manager runs in, for example), "
-                               "then press Check again." if hosttools.read_only() else
-                               "Install with your distribution's package manager, then press "
-                               "Check again."))
-            self.tools_command.setText(run or "")
-            self.tools_command.setVisible(bool(run))
-            self.tools_copy.setVisible(bool(run))
-        self.tools_box.setVisible(bool(self.tools_missing))
+        until it is there: a glibc too old for our Wine, the tools, the
+        libraries (decision 3). A missing Vulkan driver or OpenCL is said,
+        but does not hold it."""
+        fam = hosttools.family()
+        problem = hostlibs.glibc_problem()
+        tools = hosttools.missing()
+        libs = hostlibs.missing(True)
+        self.tools_missing = [problem] if problem else tools + libs
+        warn = hostlibs.vulkan_missing() + hostlibs.missing(False)
+        run = None
+        if problem:
+            text = problem + " The install cannot go ahead on this system."
+        elif self.tools_missing:
+            parts = ([hosttools.names(tools)] if tools else []) + \
+                ([hostlibs.names(libs)] if libs else [])
+            run = combined_command(tools, libs + warn, fam)
+            text = (f"Install {' and '.join(parts)} first: the install cannot finish without "
+                    + ("them" if len(self.tools_missing) > 1 else "it") + ". "
+                    + ("Run this in a terminal, then press Check again:" if run else
+                       "This system is read-only: add them the way it adds programs "
+                       "(a toolbox or distrobox the manager runs in, for example), "
+                       "then press Check again." if hosttools.read_only() else
+                       "Install with your distribution's package manager, then press "
+                       "Check again."))
+        elif warn:
+            run = hostlibs.command(warn, fam)
+            text = (hostlibs.describe(warn)
+                    + " The install can go ahead without, but "
+                    + ("Affinity will draw slowly or not at all until it is there."
+                       if any(isinstance(w, hostlibs.VulkanDriver) for w in warn) else
+                       "it is worth adding.")
+                    + (" To add it:" if run else ""))
+        else:
+            text = ""
+        self.tools_text.setText(text)
+        self.tools_command.setText(run or "")
+        self.tools_command.setVisible(bool(run))
+        self.tools_copy.setVisible(bool(run))
+        self.tools_box.setVisible(bool(text))
         self._name_changed(self.name.text())
 
     def _name_changed(self, text):

@@ -65,6 +65,22 @@ def no_real_affinity_release_files(tmp_path, monkeypatch):
     monkeypatch.setattr(affinityupdate, "_seen_path", lambda: tmp_path / affinityupdate.SEEN_NAME)
 
 
+@pytest.fixture(autouse=True)
+def host_has_every_library(monkeypatch):
+    """The library check reads the real system (ldconfig, the Vulkan driver
+    folders, /sys for GPUs). Tests get a computer that has everything, so a
+    machine that runs them without a GPU or with fewer libraries gives the
+    same answers; test_hostlibs passes its own facts, and gets the real
+    functions from this fixture."""
+    from affinity_manager import hostlibs
+    real = types.SimpleNamespace(glibc_problem=hostlibs.glibc_problem, missing=hostlibs.missing,
+                                 vulkan_missing=hostlibs.vulkan_missing)
+    monkeypatch.setattr(hostlibs, "glibc_problem", lambda *a: None)
+    monkeypatch.setattr(hostlibs, "missing", lambda *a, **k: [])
+    monkeypatch.setattr(hostlibs, "vulkan_missing", lambda *a, **k: [])
+    return real
+
+
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
