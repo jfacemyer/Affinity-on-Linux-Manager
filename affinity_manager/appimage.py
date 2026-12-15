@@ -578,7 +578,19 @@ def interrupted(prefix) -> str | None:
     for suffix in (UPGRADING, INSTALLING, SWITCHING):
         if _sibling(prefix, suffix).exists():
             return f"{_sibling(prefix, suffix).name} was left behind."
+    # A delete cut short: _discard renames first, so what is left is
+    # P.removing, or P.previous.removing from "Delete the kept install",
+    # gigabytes that nothing else names (R41).
+    for doomed in _leftover_deletes(prefix):
+        return f"{doomed.name} was left behind by a delete that did not finish."
     return None
+
+
+def _leftover_deletes(prefix) -> list[Path]:
+    P = Path(prefix).expanduser()
+    prev = previous_of(P)
+    return [p for p in (_sibling(P, REMOVING), prev.with_name(prev.name + REMOVING))
+            if p.exists() or p.is_symlink()]
 
 
 # ── copying ──────────────────────────────────────────────────────────────────
@@ -1200,7 +1212,9 @@ def _resume(P: Path) -> list[str]:
     if _sibling(P, INSTALLING).exists():
         _remove(_sibling(P, INSTALLING))
         notes.append("Removed a half-finished install")
-    _remove(_sibling(P, REMOVING))
+    for doomed in _leftover_deletes(P):
+        _remove(doomed)
+        notes.append(f"Finished deleting {doomed.name}")
     return notes
 
 

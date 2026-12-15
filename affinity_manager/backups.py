@@ -973,6 +973,24 @@ def _current_host_files() -> set[str]:
             if _under_home(f)}
 
 
+def _belongs_to(path: Path, prefix: Path) -> bool:
+    """Whether a file that appeared after the backup is Affinity's, and so
+    goes aside with the rest of what the restore replaces.
+
+    Only a .desktop file that names Affinity (its program, or an Affinity
+    prefix). The capture patterns also match other Wine programs'
+    wine-extension-*.desktop and x-wine-extension-*.xml, and the manager's
+    own MIME types, which other prefixes' associations rely on: a restore
+    moved those aside too (R74). A MIME type definition is left."""
+    if path.suffix != ".desktop":
+        return False
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return False
+    return "affinity" in text.lower() or str(Path(prefix).expanduser()) in text
+
+
 def plan_restore(backup: Backup, *, restore_prefix=True, restore_host=True,
                  target=None) -> RestorePlan:
     if backup.status != "ok":
@@ -1015,7 +1033,8 @@ def plan_restore(backup: Backup, *, restore_prefix=True, restore_host=True,
                 if isinstance(i, dict) and i.get("path")] if restore_host else []
     captured_files = {i["path"] for i in backup.host_files
                       if isinstance(i, dict) and i.get("kind") == "file"}
-    moved_aside = sorted(_current_host_files() - captured_files) if restore_host else []
+    moved_aside = sorted(rel for rel in _current_host_files() - captured_files
+                         if _belongs_to(_home() / rel, target)) if restore_host else []
 
     changes = []
     if restore_host:
@@ -1049,6 +1068,14 @@ def restore(plan: RestorePlan, *, progress=None) -> list[str]:
             maintenance.copy_tree(plan.backup.path / "prefix", staging,
                                   progress=progress, hard_links=True)
         except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        # Again, after minutes of copying: menu entries start Affinity
+        # outside the manager's lock, and one started meanwhile would go on
+        # writing into the prefix renamed aside (R73).
+        try:
+            _require_quiet(plan.target, replacing=True)
+        except InUse:
             shutil.rmtree(staging, ignore_errors=True)
             raise
         if plan.target.exists():
@@ -1098,6 +1125,11 @@ def _restore_level(plan: RestorePlan, progress=None) -> list[str]:
             shutil.rmtree(staging)
         maintenance.copy_tree(plan.backup.path / "program", staging,
                               progress=(lambda p: progress(int(p * 0.9))) if progress else None)
+        try:
+            _require_quiet(plan.target, replacing=True)        # again (R73)
+        except InUse:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         if app.exists():
             app.rename(plan.program_aside)
             notes.append(f"The Affinity that was there is kept as {plan.program_aside}")

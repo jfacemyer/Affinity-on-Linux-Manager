@@ -36,6 +36,53 @@ FONT_FILE_SUFFIXES = (".ttf", ".otf")
 ENCODING = "latin-1"
 
 
+def escape(text: str) -> str:
+    """String data as Wine writes it: backslash and quote escaped, and
+    everything outside printable ASCII as \\xNNNN (UTF-16 code units, four
+    hex digits, which Wine's reader takes at most). Written as Latin-1, an
+    accented path was read back by Wine as UTF-8 and mangled at its next
+    save, and Cyrillic or CJK raised UnicodeEncodeError (R75)."""
+    out = []
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif " " <= ch <= "~":
+            out.append(ch)
+        else:
+            data = ch.encode("utf-16-le")
+            for i in range(0, len(data), 2):
+                out.append(f"\\x{int.from_bytes(data[i:i + 2], 'little'):04x}")
+    return "".join(out)
+
+
+def unescape(data: str) -> str:
+    """The reverse of escape(), for the escapes Wine writes: \\\\, \\", \\n,
+    \\t, \\r, \\0 and \\x with up to four hex digits."""
+    units: list[int] = []
+    i = 0
+    while i < len(data):
+        c = data[i]
+        if c == "\\" and i + 1 < len(data):
+            n = data[i + 1]
+            if n == "x":
+                j = i + 2
+                while j < len(data) and j < i + 6 and data[j] in "0123456789abcdefABCDEF":
+                    j += 1
+                if j > i + 2:
+                    units.append(int(data[i + 2:j], 16))
+                    i = j
+                    continue
+            units.append(ord({"n": "\n", "t": "\t", "r": "\r", "0": "\0"}.get(n, n)))
+            i += 2
+            continue
+        units.append(ord(c))
+        i += 1
+    raw = b"".join(u.to_bytes(2, "little") for u in units if u <= 0xFFFF)
+    return raw.decode("utf-16-le", errors="replace")
+
+
 def _lines(path: Path) -> list[str]:
     return Path(path).read_text(encoding=ENCODING).splitlines(keepends=True)
 
@@ -255,7 +302,7 @@ def _string_data(entry: str) -> str | None:
     rest = entry[len(name) + 1:].strip()
     if not (rest.startswith('"') and rest.endswith('"')):
         return None
-    return rest[1:-1].replace("\\\\", "\\")
+    return unescape(rest[1:-1])
 
 
 def own_wine_font_dirs(prefix) -> set[str]:

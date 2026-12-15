@@ -211,7 +211,7 @@ def test_a_download_is_verified_and_cached(env):
 
 def test_a_tampered_download_is_refused_and_deleted(env):
     art = artifact("winetricks", "1", b"what was tested", name="winetricks")
-    env.served[art.url] = b"something else"
+    env.served[art.url] = b"something else!"           # the same length (R83)
     with pytest.raises(store.StoreError, match="not the file that was tested"):
         store.download(art, fetch=env.fetch)
     assert not any(store.cache_dir().iterdir())
@@ -394,3 +394,46 @@ def test_the_shipped_launcher_is_inside_the_shipped_loader():
     assert cat["launcher"].within == "loader" and cat["launcher"].url == cat["loader"].url
     assert "affinity-on-linux.exe" in cat["launcher"].files
     assert "affinity-on-linux.exe" not in cat["loader"].files
+
+
+def test_a_respun_build_is_not_swapped_under_a_running_prefix(env, monkeypatch, tmp_path):
+    # R80: the same id with a new SHA deleted the build in use.
+    from affinity_manager import liveness, registry
+    data = wine_tar()
+    art = artifact("wine", "11.22-r3", data, top="w-11.22")
+    env.served[art.url] = data
+    dest = store.unpack(art, fetch=env.fetch, base=env.base)
+    prefix = tmp_path / "P"
+    prefix.mkdir()
+    (prefix / "Affinity-on-Linux-Wine").symlink_to(dest)
+    monkeypatch.setattr(registry, "Registry", lambda *a: type("R", (), {
+        "entries": [{"name": "P", "path": str(prefix)}]})())
+    monkeypatch.setattr(liveness, "scan",
+                        lambda _p: type("A", (), {"state": liveness.RUNNING})())
+    again = make_tar({"w-11.22/": None, "w-11.22/bin/": None, "w-11.22/bin/wine": b"#!new"})
+    respun = artifact("wine", "11.22-r3", again, top="w-11.22")
+    env.served[respun.url] = again
+    with pytest.raises(store.StoreError, match="running in P"):
+        store.unpack(respun, fetch=env.fetch, base=env.base)
+    assert (dest / "bin" / "wine").read_bytes() == b"#!wine"
+    monkeypatch.setattr(liveness, "scan",
+                        lambda _p: type("A", (), {"state": liveness.QUIET})())
+    store.unpack(respun, fetch=env.fetch, base=env.base)
+    assert (dest / "bin" / "wine").read_bytes() == b"#!new"
+
+
+def test_a_download_cut_short_is_tried_again_and_said_plainly(env):
+    # R83: a short file read as "not the file that was tested".
+    data = b"x" * 1000
+    art = artifact("piece", "1", data, name="p.bin")
+    answers = [data[:400], data]
+
+    def fetch(url, dest, progress, total):
+        Path(dest).write_bytes(answers.pop(0))
+    assert store.download(art, fetch=fetch).read_bytes() == data
+    art2 = artifact("piece", "2", b"y" * 1000, name="q.bin")
+
+    def short(url, dest, progress, total):
+        Path(dest).write_bytes(b"y" * 10)
+    with pytest.raises(store.StoreError, match="cut short twice"):
+        store.download(art2, fetch=short)

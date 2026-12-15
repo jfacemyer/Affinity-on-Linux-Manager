@@ -19,7 +19,8 @@ So startup asks three questions and gives three different answers:
 The lock is a file holding pid, version and start time. A file rather than an
 abstract socket because it survives inspection: when something goes wrong the
 user can look at it, and `cat` is a better debugger than a lock nobody can see.
-A stale lock -- the pid is gone, or is now some unrelated program -- is taken
+A stale lock -- the pid is gone, or is now another process (its start time
+differs from the one recorded), or some unrelated program -- is taken
 over rather than treated as a conflict, because the alternative is an
 application that will not start until somebody deletes a file they do not know
 about.
@@ -74,6 +75,21 @@ def _cmdline(pid: int) -> str:
         return ""
 
 
+def process_start(pid: int) -> str | None:
+    """Which process this pid is: the boot and the start time in clock ticks
+    (/proc/<pid>/stat field 22). A pid reused after a crash, a kill or a power
+    cut has a different one, which the pid and the command line alone cannot
+    tell (R51). None when it cannot be read."""
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    # The command name (field 2) is in parentheses and may hold spaces.
+    fields = stat.rsplit(")", 1)[-1].split()
+    return f"{boot}:{fields[19]}" if len(fields) > 19 else None
+
+
 def _prefix_of(pid: int) -> str | None:
     """AFFINITY_INSTALL_DIR out of a process's own environment."""
     try:
@@ -121,7 +137,10 @@ def check(version: str) -> Conflict:
         pid = int(existing["pid"])
         # Our own pid is not a conflict: "Update and restart" execs the new
         # release in place, so the process that wrote the lock is this one.
-        if pid != os.getpid() and _alive(pid) and "python" in _cmdline(pid).lower():
+        recorded = existing.get("process")
+        same_process = not recorded or recorded == process_start(pid)
+        if (pid != os.getpid() and _alive(pid) and same_process
+                and "python" in _cmdline(pid).lower()):
             other = existing.get("version")
             if other == version:
                 return Conflict(
@@ -156,7 +175,7 @@ def acquire(version: str) -> Path:
     path = lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"pid": os.getpid(), "version": version,
-               "started": registry._now()}
+               "started": registry._now(), "process": process_start(os.getpid())}
     tmp = path.with_suffix(".lock.tmp")
     tmp.write_text(json.dumps(payload, indent=2) + "\n")
     tmp.replace(path)

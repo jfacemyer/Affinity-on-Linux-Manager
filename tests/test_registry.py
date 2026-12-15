@@ -389,3 +389,30 @@ def test_install_choices_are_kept_as_plain_values_and_forgotten_on_request(tmp_p
         "skip": ["webview2"]}
     reg.set_install_pending("A", None)
     assert registry.install_pending(reg.by_name("A")) is None
+
+
+def test_a_save_cut_off_never_leaves_no_list(tmp_path):
+    # R69: prefixes.json was renamed to .bak before the new one existed, and a
+    # missing main file was not read from the .bak.
+    path = tmp_path / "prefixes.json"
+    reg = registry.Registry(path)
+    (tmp_path / "A").mkdir()
+    reg.add("A", tmp_path / "A")
+    (tmp_path / "B").mkdir()
+    reg.add("B", tmp_path / "B")
+    assert path.is_file() and path.with_suffix(".json.bak").is_file()
+    path.unlink()                                      # the cut-off save
+    again = registry.Registry(path)
+    assert [e["name"] for e in again.entries] == ["A"] and again.recovered_from_backup
+
+
+def test_the_copy_is_the_previous_list_not_the_new_one(tmp_path):
+    path = tmp_path / "prefixes.json"
+    reg = registry.Registry(path)
+    (tmp_path / "A").mkdir()
+    reg.add("A", tmp_path / "A")
+    (tmp_path / "B").mkdir()
+    reg.add("B", tmp_path / "B")
+    import json
+    kept = json.loads(path.with_suffix(".json.bak").read_text())
+    assert [e["name"] for e in kept["prefixes"]] == ["A"]

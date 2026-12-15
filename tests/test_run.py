@@ -51,7 +51,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     for name in ("AFFINITY_MANAGER_REPO", "AFFINITY_MANAGER_BRANCH",
                  "AFFINITY_MANAGER_SOURCE", "AFFINITY_MANAGER_RELEASE",
-                 "AFFINITY_MANAGER_SELF_REPO", "AFFINITY_MANAGER_LAUNCHER"):
+                 "AFFINITY_MANAGER_SELF_REPO", "AFFINITY_MANAGER_LAUNCHER",
+                 "AFFINITY_MANAGER_FETCH_FAILED"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(run, "check_environment", lambda: None)
     monkeypatch.setattr(run, "ensure_pyqt", lambda: None)
@@ -285,3 +286,46 @@ def test_piped_from_the_url_it_says_so(env, monkeypatch):
 
 def test_run_from_its_file_it_is_not_from_the_url():
     assert not run.from_url()
+
+
+@pytest.mark.parametrize("failure", [
+    "incomplete", "portal", "truncated",
+])
+def test_a_failed_update_starts_the_copy_it_has_and_says_why(env, failure):
+    # R39: only OSError fell back; these gave a traceback. The manager is told
+    # (AFFINITY_MANAGER_FETCH_FAILED) so it can say so and offer to try again.
+    import http.client
+    import json
+    env.go()
+    assert run.FETCH_FAILED not in os.environ
+    env.served["tag"] = "v1.1.0"
+    if failure == "incomplete":
+        env.served["data"] = http.client.IncompleteRead(b"partial", 100)
+    elif failure == "portal":
+        env.served["tag"] = json.JSONDecodeError("Expecting value", "<html>", 0)
+    else:
+        env.served["data"] = tarball()[:200]
+    assert env.go() == 0
+    assert copy_of(env.started[1]).name == "v1.0.0"
+    assert "v1.0.0" in os.environ[run.FETCH_FAILED]
+    assert not [p for p in env.root.iterdir() if ".partial-" in p.name]
+
+
+def test_a_good_start_clears_an_earlier_failure(env, monkeypatch):
+    monkeypatch.setenv(run.FETCH_FAILED, "earlier")
+    env.go()
+    assert run.FETCH_FAILED not in os.environ
+
+
+def test_cached_starts_latest_not_a_withdrawn_higher_release(env):
+    # R40: v1.1.0 was withdrawn; latest is v1.0.0 again.
+    env.served["tag"] = "v1.1.0"
+    env.go()
+    env.served["tag"] = "v1.0.0"
+    env.go()
+    assert copy_of(env.started[1]).name == "v1.0.0"
+    env.go("--cached")
+    assert copy_of(env.started[2]).name == "v1.0.0"
+    env.served["tag"] = OSError("offline")
+    env.go()
+    assert copy_of(env.started[3]).name == "v1.0.0"

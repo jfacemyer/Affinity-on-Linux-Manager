@@ -300,3 +300,21 @@ def test_a_symlinked_destination_is_refused(prefix, tmp_path):
     dest.symlink_to(elsewhere)
     with pytest.raises(maintenance.DestinationInUse):
         maintenance.plan_relocate(prefix, dest)
+
+
+def test_the_managers_own_quoting_with_a_space(tmp_path, launcher_dir):
+    # R71: env "WINEPREFIX=/path with space" -- the quote is before the name.
+    old = tmp_path / ".AffinityLinux"
+    sibling = tmp_path / ".AffinityLinux 3.3"
+    spaced = tmp_path / "My Prefix"
+    script = launcher_dir / "affinity-manager-a.desktop"
+    script.write_text(f'Exec=env "WINEPREFIX={sibling}" wine a.exe\n'
+                      f'TryExec=env "WINEPREFIX={old}" wine a.exe\n')
+    maintenance.repoint_launchers(old, tmp_path / "Moved", dirs=[launcher_dir])
+    text = script.read_text()
+    assert f'"WINEPREFIX={sibling}"' in text
+    assert f'"WINEPREFIX={tmp_path / "Moved"}"' in text
+    other = launcher_dir / "affinity-manager-b.desktop"
+    other.write_text(f'Exec=env "WINEPREFIX={spaced}" wine a.exe\n')
+    maintenance.repoint_launchers(spaced, tmp_path / "Moved 2", dirs=[launcher_dir])
+    assert f'"WINEPREFIX={tmp_path / "Moved 2"}"' in other.read_text()

@@ -28,7 +28,8 @@ from .setup.engine import State
 
 RESULTS = {installlog.DONE: ("●", "Done", "ok"), installlog.CANCELLED: ("–", "Cancelled", "warn"),
            installlog.FAILED: ("✕", "Failed", "bad"),
-           installlog.PAUSED: ("‖", "Paused; resumed in a later run", "warn")}
+           installlog.PAUSED: ("‖", "Paused; resumed in a later run", "warn"),
+           installlog.SKIPPED: ("▲", "Failed; optional, left out", "warn")}
 COLORS = {"ok": "#2E9D5B", "warn": "#B07800", "bad": "#D0342C", "dim": "#808080"}
 
 

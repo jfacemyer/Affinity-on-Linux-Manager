@@ -175,3 +175,19 @@ def test_a_hung_affinity_is_ended_only_when_asked_for_explicitly(proc):
                            kill=lambda p, s: sent.append((p, s)),
                            sleep=lambda s: None)
     assert (pid, signal.SIGTERM) in sent
+
+
+def test_a_shell_with_winetricks_exported_is_not_a_leftover(proc):
+    # R58: "End them…" sent SIGTERM, then SIGKILL, to his terminal.
+    proc.spawn("bash", TWO_WEEKS_AGO)
+    proc.spawn("kate", TWO_WEEKS_AGO)
+    assert scan(proc).state == liveness.QUIET
+
+
+def test_a_long_windows_name_is_known_by_its_wine_loader(proc):
+    pid = proc.spawn("AffinityPhotoSe", TWO_WEEKS_AGO)      # cut at 15 characters
+    (proc.root / str(pid) / "exe").symlink_to("/opt/wine/bin/wine64-preloader")
+    pid2 = proc.spawn("python3", TWO_WEEKS_AGO)
+    (proc.root / str(pid2) / "exe").symlink_to("/usr/bin/python3.12")
+    a = scan(proc)
+    assert [p.comm for p in a.procs] == ["AffinityPhotoSe"]

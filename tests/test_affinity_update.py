@@ -82,10 +82,12 @@ def updating(env, monkeypatch, tmp_path):  # noqa: F811
         made.append(path)
         return types.SimpleNamespace(path=path)
     monkeypatch.setattr(affinityupdate, "back_up", back_up)
-    monkeypatch.setattr(backups, "read", lambda p: types.SimpleNamespace(path=Path(p)))
+    owner = {"path": str(env.prefix)}
+    monkeypatch.setattr(backups, "read", lambda p: types.SimpleNamespace(
+        path=Path(p), prefix_path=owner["path"], prefix_name="Work"))
     monkeypatch.setattr(backups, "remove", lambda b: removed.append(b.path))
     env.ctx.options.update(name="Work", affinity_latest={"version": "3.3.4.5100"})
-    env.versions, env.made, env.removed = versions, made, removed
+    env.versions, env.made, env.removed, env.owner = versions, made, removed, owner
     return env
 
 
@@ -162,3 +164,50 @@ def test_the_managers_own_update_is_not_reported_as_a_surprise(updating):
     affinityupdate.seen(u.prefix, "3.3.3.5004")
     checks.update_affinity(u.ctx)
     assert affinityupdate.seen(u.prefix, "3.3.4.5100") is None
+
+
+def test_the_next_update_keeps_another_prefixs_backup(updating, monkeypatch):
+    # R70: a clone carried the original's record, and its update deleted the
+    # original's backup.
+    u = updating
+    checks.choose(u.ctx, "affinity", "update", "3.3.4.5100")
+    u.owner["path"] = "/somewhere/else/Original"
+    u.versions["now"] = "3.3.4.5100"
+    u.ctx.options["affinity_latest"] = {"version": "3.3.5.6000"}
+    monkeypatch.setattr(affinity_setup, "update", lambda ctx: ("3.3.4.5100", "3.3.5.6000"))
+    notes = checks.update_affinity(u.ctx)
+    assert u.removed == [] and any("another prefix's" in n for n in notes)
+
+
+def test_clear_record_forgets_the_update(updating):
+    u = updating
+    checks.choose(u.ctx, "affinity", "update", "3.3.4.5100")
+    assert affinityupdate.record(u.prefix) is not None
+    affinityupdate.clear_record(u.prefix)
+    assert affinityupdate.record(u.prefix) is None
+
+
+@pytest.mark.parametrize("where", ["/mnt/Données/Backups/Work-1", "/mnt/Резерв/作業/Work-1"])
+def test_the_record_survives_a_path_outside_ascii(tmp_path, where):
+    # R75: Latin-1 was mangled by Wine; Cyrillic and CJK raised.
+    prefix = tmp_path / "p"
+    prefix.mkdir()
+    (prefix / "user.reg").write_text("WINE REGISTRY Version 2\n")
+    affinityupdate.write_record(prefix, affinityupdate.Record(Path(where), "3.3.3", "3.3.4", False))
+    raw = (prefix / "user.reg").read_bytes()
+    assert raw.isascii() and b"\\x" in raw
+    rec = affinityupdate.record(prefix)
+    assert rec is not None and str(rec.backup) == where
+
+
+def test_the_backup_is_recorded_even_when_a_repair_after_it_fails(updating, monkeypatch):
+    # R79: the record was written only after fix() returned.
+    u = updating
+
+    def broken(*_a, **_k):
+        raise checks.InstallError("the loader step failed")
+    monkeypatch.setattr(checks, "fix", broken)
+    with pytest.raises(checks.InstallError):
+        checks.update_affinity(u.ctx)
+    rec = affinityupdate.record(u.prefix)
+    assert rec is not None and rec.backup == u.made[0] and rec.to_version == "3.3.4.5100"

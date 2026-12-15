@@ -37,6 +37,13 @@ KINDS = ("prefix", "appimage-previous", "menu", "mime", "icon",
 UNTICKED = ("settings-backup",)
 # Whole directories beside the prefix, removed the way the prefix is.
 DIRECTORY_KINDS = ("prefix", "appimage-previous")
+# What apply() says, first, when it removed nothing at all.
+NOTHING_REMOVED = "Nothing was removed."
+
+
+def refused(notes: list[str]) -> bool:
+    """True when apply() refused and removed nothing (R62)."""
+    return bool(notes) and notes[0].endswith(NOTHING_REMOVED)
 
 
 @dataclass
@@ -172,13 +179,13 @@ def apply(reg, plan_: Plan, chosen) -> list[str]:
     if now is not None and now.state != liveness.QUIET and \
             any(i.kind in DIRECTORY_KINDS for i in chosen):
         # Leftovers too, when the directory itself is going: they have it open.
-        return [f"{now.summary()} Nothing was removed."]
+        return [f"{now.summary()} {NOTHING_REMOVED}"]
     live = now.running_pids if now is not None else []
     if live or plan_.running:
         pid = (live or plan_.running)[0]
-        return [f"Affinity is running in {plan_.name} (pid {pid}). "
-                "Nothing was removed."]
+        return [f"Affinity is running in {plan_.name} (pid {pid}). {NOTHING_REMOVED}"]
 
+    prefix_left = False
     for item in chosen:
         if item.kind not in DIRECTORY_KINDS or item.path is None:
             continue
@@ -192,6 +199,7 @@ def apply(reg, plan_: Plan, chosen) -> list[str]:
             done.append(f"Removed {item.path}")
         except OSError as exc:
             done.append(f"Could not remove {item.path}: {exc}")
+            prefix_left = prefix_left or item.kind == "prefix"
 
     # The document defaults, which are not files and cannot be deleted like
     # one. hoststate.delete raises ValueError for a path-less artifact, and
@@ -244,7 +252,11 @@ def apply(reg, plan_: Plan, chosen) -> list[str]:
         except Exception as exc:                 # apply() does not raise
             done.append(f"Could not rebuild the desktop databases: {exc}")
 
-    if "registry" in kinds:
+    if "registry" in kinds and prefix_left:
+        # The row stays while the folder does, so the removal can be finished
+        # by running it again, as the docstring promises (R77).
+        done.append(f"{plan_.name} stays in the list until its folder is removed")
+    elif "registry" in kinds:
         try:
             reg.forget(plan_.name)
             done.append(f"Removed {plan_.name} from the list")

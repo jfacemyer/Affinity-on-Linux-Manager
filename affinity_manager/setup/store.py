@@ -168,7 +168,18 @@ def _download(art: Artifact, target: Path, progress: Progress, fetch) -> Path:
     _drop_stale_partials(target)
     partial = target.with_name(f"{target.name}.partial-{os.getpid()}")
     try:
-        fetch(art.url, partial, progress, art.size)
+        # A connection that closes early gives a short file, not an error
+        # (http.client returns b""), and it was reported as "not the file
+        # that was tested", which reads as tampering, with no retry (R83).
+        for attempt in (1, 2):
+            fetch(art.url, partial, progress, art.size)
+            size = partial.stat().st_size if partial.exists() else 0
+            if not art.size or size >= art.size:
+                break
+            if attempt == 2:
+                raise StoreError(
+                    f"The download of {art.file_name} was cut short twice ({size:,} of "
+                    f"{art.size:,} bytes). Check the connection, then try again.")
         got = sha256_of(partial)
         if got != art.sha256:
             raise StoreError(f"{art.file_name} is not the file that was tested (its SHA-256 "
@@ -271,6 +282,7 @@ def unpack(art: Artifact, progress: Progress | None = None, fetch=_default_fetch
     dest = path_for(art, base)
     if is_present(art, base):
         return dest
+    _refuse_replacing_running(art, dest, base)
     archive = download(art, progress, fetch)
     partial = dest.with_name(f"{dest.name}.partial-{os.getpid()}")
     _discard(partial)
@@ -295,6 +307,32 @@ def unpack(art: Artifact, progress: Progress | None = None, fetch=_default_fetch
         _discard(partial)
         raise
     return dest
+
+
+def _refuse_replacing_running(art: Artifact, dest: Path, base: Path | None) -> None:
+    """A complete build already here under this id, from another download (a
+    test build re-spun under the same id, a catalog whose SHA changed): it
+    was deleted and replaced with no check, under any prefix running it
+    (R80). Refused while a prefix that links to it has anything running;
+    otherwise replaced, as the catalog says this id is now that download."""
+    try:
+        marker = json.loads((dest / MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return                                  # a leftover, not a build
+    if marker.get("sha256") == art.sha256 or (art.within or art.kind) != "wine":
+        return
+    from .. import liveness, registry
+    try:
+        prefixes = [Path(e["path"]).expanduser() for e in registry.Registry().entries]
+    except (OSError, KeyError, TypeError):
+        prefixes = []
+    busy = [p for p in users(art.id, prefixes, base)
+            if liveness.scan(p).state != liveness.QUIET]
+    if busy:
+        raise StoreError(
+            f"Wine {art.id} in the store is a different build from the one the list now "
+            f"names, and it is running in {', '.join(p.name for p in busy)}. Replacing it "
+            "would change Wine under that session: close Affinity there, then try again.")
 
 
 def _discard(path: Path) -> None:

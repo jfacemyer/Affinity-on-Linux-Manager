@@ -19,7 +19,7 @@ from . import checks
 from .engine import Context, InstallError, survey
 
 MARKS = {"ok": "ok      ", "outdated": "update  ", "missing": "missing ",
-         "broken": "BROKEN  ", "unknown": "unknown "}
+         "broken": "BROKEN  ", "unknown": "unknown ", "off": "off     "}
 
 
 def show(ctx: Context) -> None:

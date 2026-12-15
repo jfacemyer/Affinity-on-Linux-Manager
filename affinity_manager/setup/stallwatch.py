@@ -132,7 +132,7 @@ def sample(prefix: Path, extra: Iterable[Path] = (), *, count_compiler: bool = F
         hz = 100
     cpu = 0.0
     programs: list[str] = []
-    for p in liveness.scan(prefix, proc_root).procs:
+    for p in liveness.scan(prefix, proc_root, wine_only=False).procs:
         if p.comm in BACKGROUND and not (count_compiler and p.comm == COMPILER):
             continue
         cpu += _cpu(p.pid, proc_root, hz)
@@ -189,7 +189,7 @@ def end_step(prefix: Path, proc_root: str = "/proc", grace: float = 5.0) -> list
     started -- and leave Wine's services, and any Affinity started meanwhile,
     alone. The step's retry stops Wine itself, unless Affinity is running."""
     import signal
-    procs = [p for p in liveness.scan(prefix, proc_root).procs if p.group == liveness.OTHER]
+    procs = [p for p in liveness.scan(prefix, proc_root, wine_only=False).procs if p.group == liveness.OTHER]
     for sig in (signal.SIGTERM, signal.SIGKILL):
         left = []
         for p in procs:
@@ -217,7 +217,7 @@ def snapshot(prefix: Path, proc_root: str = "/proc") -> list[str]:
     except (ValueError, OSError):
         hz = 100
     lines = []
-    for p in liveness.scan(prefix, proc_root).procs:
+    for p in liveness.scan(prefix, proc_root, wine_only=False).procs:
         base = Path(proc_root, str(p.pid))
         try:
             command = (base / "cmdline").read_bytes().replace(b"\0", b" ").decode(

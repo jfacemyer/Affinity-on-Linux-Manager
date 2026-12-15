@@ -163,3 +163,16 @@ def test_leftovers_are_ended_without_touching_affinity(world, monkeypatch):
                                           if x.text() == "End them"))
     b._end()
     assert world["ended"] == [False]
+
+
+def test_a_closed_dialog_stops_its_banner_polling(world):
+    # R49: dialogs are hidden, not deleted, so their banners polled forever.
+    dialog = app.QDialog()
+    b = app.ActivityBanner(dialog, world["prefix"], name="Work")
+    dialog.show()
+    assert b._timer.isActive()
+    dialog.hide()
+    assert not b._timer.isActive()
+    dialog.show()
+    assert b._timer.isActive()
+    dialog.hide()

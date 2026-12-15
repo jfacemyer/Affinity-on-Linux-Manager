@@ -226,6 +226,18 @@ def test_a_failed_move_writes_nothing_to_the_list(clean_home):
     assert reg.by_name("Working") is None
 
 
+def test_a_name_already_managed_is_refused_before_anything_moves(clean_home):
+    # R48: the move came first and add() refused after, leaving the prefix
+    # moved into the base directory and not managed.
+    first = make_prefix(clean_home / ".AffinityLinux")
+    reg = registry.Registry(clean_home / "meta" / "prefixes.json")
+    reg.add("Working", clean_home / "elsewhere")
+    with pytest.raises(registry.DuplicateName):
+        coldstart.adopt_by_moving(reg, {"path": str(first)}, "Working",
+                                  base=clean_home / "base")
+    assert first.is_dir() and not (clean_home / "base" / "Working").exists()
+
+
 # ── settings, carried over ──────────────────────────────────────────────────
 
 def test_settings_are_found_whatever_the_user_is_called(tmp_path):

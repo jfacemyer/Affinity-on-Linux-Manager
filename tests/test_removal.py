@@ -138,7 +138,7 @@ def test_a_running_prefix_removes_nothing_at_all(host, monkeypatch):
     plan = removal.plan(host.reg, "Working")
     notes = removal.apply(host.reg, plan, plan.chosen())
     assert host.prefix.is_dir() and host.reg.by_name("Working") is not None
-    assert "4242" in notes[0]
+    assert "4242" in notes[0] and removal.refused(notes)
 
 
 def test_what_was_left_alone_is_said_out_loud(host):
@@ -158,7 +158,10 @@ def test_an_undeletable_item_is_reported_and_the_rest_still_goes(host, monkeypat
                         lambda *a, **k: (_ for _ in ()).throw(OSError("busy")))
     notes = removal.apply(host.reg, plan, plan.chosen())
     assert any("Could not remove" in n for n in notes)
-    assert host.reg.by_name("Working") is None        # the rest still happened
+    # R77: the row stays while the folder does, so the removal can be finished.
+    assert host.reg.by_name("Working") is not None
+    assert any("stays in the list" in n for n in notes)
+    assert not removal.refused(notes)
 
 
 # ── snapshots ──────────────────────────────────────────────────────────────

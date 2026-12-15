@@ -249,6 +249,9 @@ def _measure(path: Path) -> tuple[int, int, float]:
     return files, size, newest
 
 
+REPLACED = ".replaced-"
+
+
 def settings_in(prefix) -> list[Settings]:
     """Every Affinity Settings directory in a prefix, newest first.
 
@@ -266,6 +269,12 @@ def settings_in(prefix) -> list[Settings]:
         if not root.is_dir():
             continue
         for version in sorted(root.iterdir()):
+            # A snapshot restore keeps the settings it replaced as
+            # <version>.replaced-<stamp>, newer on disk than the restored
+            # copy: not the current settings, and never a place to copy to
+            # or back up as them (R72).
+            if REPLACED in version.name:
+                continue
             found = version / "Settings"
             if not found.is_dir():
                 continue
@@ -409,6 +418,15 @@ def aside_of(destination) -> Path | None:
     return max(found, key=lambda p: p.name) if found else None
 
 
+def is_within(path, prefix) -> bool:
+    """True when path is the prefix or inside it."""
+    try:
+        return Path(path).expanduser().resolve().is_relative_to(
+            Path(prefix).expanduser().resolve())
+    except OSError:
+        return False
+
+
 def seed(source: Settings, destination, *, mode=REPLACE) -> SeedResult:
     """Copy one Settings directory into another prefix.
 
@@ -417,6 +435,11 @@ def seed(source: Settings, destination, *, mode=REPLACE) -> SeedResult:
     nobody can get back by reinstalling is RecentFiles.xml."""
     dest = Path(destination).expanduser()
     saved_aside = None
+    # Copying a folder onto itself (or into itself) would set it aside and
+    # then copy from where it no longer is (R47). Refused before anything moves.
+    src_dir = source.path.expanduser().resolve()
+    if is_within(src_dir, dest) or is_within(dest, src_dir):
+        raise ValueError(f"{source.path} and {dest} are the same Settings folder.")
 
     if mode == REPLACE and dest.is_dir() and any(dest.iterdir()):
         saved_aside = dest.with_name(

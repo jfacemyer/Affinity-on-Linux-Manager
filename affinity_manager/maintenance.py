@@ -21,6 +21,7 @@ called with that plan.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -205,6 +206,31 @@ def protected_builds(prefix) -> set[str]:
     return keep
 
 
+ASIDE_PATTERNS = ("*.bak-*", "*.pre-*", "*.pre*-20*", "*.aside-*", "*.orig-backup", "*.tmp")
+
+
+def _aside_candidates(p: Path):
+    """Files matching a saved-aside name, in the places the manager, the old
+    installer and Wine write them: the prefix's top level (its registry files
+    and launchers), the Wine builds and other folders there, and
+    drive_c/windows. Not the rest of drive_c, where the user folders are."""
+    def matches(name):
+        return any(fnmatch.fnmatch(name, pat) for pat in ASIDE_PATTERNS)
+
+    for entry in p.iterdir():
+        if entry.is_symlink():
+            continue
+        if entry.is_file() and matches(entry.name):
+            yield entry
+        elif entry.is_dir() and entry.name not in ("drive_c", "dosdevices"):
+            for pattern in ASIDE_PATTERNS:
+                yield from entry.rglob(pattern)
+    windows = p / "drive_c" / "windows"
+    if windows.is_dir() and not windows.is_symlink():
+        for pattern in ASIDE_PATTERNS:
+            yield from windows.rglob(pattern)
+
+
 def cleanable(prefix) -> list[Item]:
     """Everything that could be removed from this prefix, largest first.
 
@@ -249,23 +275,25 @@ def cleanable(prefix) -> list[Item]:
                               "An Affinity installer the old installer kept here; the "
                               "manager does not use it"))
 
-    # Copies left by hand or by a previous run of this tool.
-    for pattern in ("*.bak-*", "*.pre-*", "*.pre*-20*", "*.aside-*", "*.orig-backup", "*.tmp"):
-        for f in sorted(p.rglob(pattern)):
-            if f.is_file() and not f.is_symlink():
-                items.append(Item(f, "backup", _du(f),
-                                  "A saved-aside copy"))
+    # Copies left by hand or by a previous run of this tool -- looked for only
+    # where those are written, never in the user folders: a prefix's
+    # Documents or Desktop can be a real folder holding his work, and
+    # "Flyer.pre-press.afpub" matched "*.pre-*" and was deleted, ticked by
+    # default (R68).
+    for f in sorted(_aside_candidates(p)):
+        if f.is_file() and not f.is_symlink():
+            items.append(Item(f, "backup", _du(f), "A saved-aside copy"))
 
-    for sub in ("drive_c/windows/temp", "drive_c/users"):
-        base = p / sub
-        if not base.is_dir():
-            continue
-        for tmp in base.rglob("Temp"):
-            if tmp.is_dir() and not tmp.is_symlink():
-                size = _du(tmp)
-                if size:
-                    items.append(Item(tmp, "temp", size, "Wine's temporary files"))
-        if sub.endswith("temp") and any(base.iterdir()):
+    # Wine's own temporary folders, and each user's %TEMP%: not every folder
+    # named Temp under drive_c/users, which took "Documents/Client A/Temp"
+    # (R68).
+    temps = [p / "drive_c" / "windows" / "temp"]
+    users = p / "drive_c" / "users"
+    if users.is_dir():
+        temps += sorted(u / "AppData" / "Local" / "Temp" for u in users.iterdir()
+                        if u.is_dir() and not u.is_symlink())
+    for base in temps:
+        if base.is_dir() and not base.is_symlink() and any(base.iterdir()):
             size = _du(base)
             if size:
                 items.append(Item(base, "temp", size, "Wine's temporary files"))
@@ -459,6 +487,15 @@ def clone(plan: Plan, *, progress=None) -> list[str]:
 
     problems += repoint_symlinks(src, dst)
 
+    # The copy is not the original's update: without this it offered to undo
+    # to the original's backup, and its own next update deleted that backup
+    # (R70).
+    from . import affinityupdate
+    try:
+        affinityupdate.clear_record(dst)
+    except OSError as exc:
+        problems.append(f"The original's update record could not be cleared: {exc}")
+
     # A dropped build can strand ElementalWarriorWine. Prefer whatever the
     # source's launchers named, since that is what the prefix actually runs.
     named = fix_wine_symlink(dst, prefer=sorted(builds_named_by_launchers(src)))
@@ -587,18 +624,8 @@ def fix_wine_symlink(prefix, *, prefer=()) -> str | None:
 
 
 def _build_rank(name: str):
-    """Order Wine builds by version, preferring a plain version-named one.
-
-    sorted()[-1] is lexicographic, and on the real prefix that picks
-    ElementalWarrior-wine-11.16.stock-2026-09-08 over
-    ElementalWarrior-wine-11.16 -- the stock build, with none of the prefix's
-    patches. A clone pointed at it misbehaves in ways that read as a new
-    regression. Rank by the version number, then prefer the name with nothing
-    after it: a suffix means a variant or a dated backup."""
-    m = re.search(r"(\d+(?:\.\d+)+)", name)
-    version = tuple(int(x) for x in m.group(1).split(".")) if m else ()
-    suffix = name[m.end():] if m else name
-    return (version, 1 if not suffix.strip("-. ") else 0, name)
+    """probe.build_rank, the one ordering of Wine builds."""
+    return probe.build_rank(name)
 
 
 def repoint_symlinks(source, dest) -> list[str]:
@@ -726,6 +753,24 @@ def launchers_naming(prefix, dirs=None) -> list[Path]:
 _DELIMITERS = " \t\n\r\f\v\"';:=,|&<>()"
 
 
+def _open_quote(text: str, at: int) -> str:
+    """The quote character open at `at` on its line, or ""."""
+    i = text.rfind("\n", 0, at) + 1
+    quote = ""
+    while i < at:
+        c = text[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+        elif c in ("'", '"'):
+            quote = c
+        i += 1
+    return quote
+
+
 def _token_at(text: str, at: int) -> str:
     """The whole path token containing the match that starts at `at`.
 
@@ -736,13 +781,17 @@ def _token_at(text: str, at: int) -> str:
     the usual separator. The only way to tell them apart is to read the token
     whole and compare it.
 
-    A match sitting immediately after a quote runs to the closing quote, which
-    is how a path with a space in it is written. Otherwise it runs to the first
-    delimiter."""
-    quote = text[at - 1] if at > 0 else ""
-    if quote in ("'", '"'):
-        end = text.find(quote, at)
-        return text[at:end if end >= 0 else len(text)]
+    A match inside quotes runs to the closing quote, which is how a path with
+    a space in it is written. Not only one right after the quote: the manager
+    writes env "WINEPREFIX=/path with space", and reading only the
+    character before the path ended that token at the first space (R71).
+    Otherwise it runs to the first delimiter."""
+    quote = _open_quote(text, at)
+    if quote:
+        line_end = text.find("\n", at)
+        line_end = len(text) if line_end < 0 else line_end
+        end = text.find(quote, at, line_end)
+        return text[at:end if end >= 0 else line_end]
     end = at
     while end < len(text) and text[end] not in _DELIMITERS:
         end += 1

@@ -13,6 +13,7 @@ or remove somebody else's.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ MARKER = "X-AffinityManager-Prefix"
 # manager's, but no prefix's: removing a prefix leaves it.
 SIGNIN_MARKER = "X-AffinityManager-SignIn"
 COMMAND_MARKER = "X-AffinityManager-Command"
+# The Wine row an entry was made from (Command.wine), when not the prefix's own.
+WINE_MARKER = "X-AffinityManager-Wine"
 
 
 def applications_dir() -> Path:
@@ -36,8 +39,46 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "entry"
 
 
-def entry_path(prefix_name: str, command_label: str) -> Path:
-    return applications_dir() / f"affinity-manager-{_slug(prefix_name)}-{_slug(command_label)}.desktop"
+def _markers(path: Path) -> dict[str, str]:
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return {}
+    out = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            out.setdefault(key.strip(), value.strip())
+    return out
+
+
+def entry_path(prefix_name: str, command_label: str, wine: str = "") -> Path:
+    """This prefix's entry for one command, found by what it says inside, or
+    the file name a new one gets.
+
+    Found by its markers, not its name: the name is a slug, and slugs collide.
+    "Affinity 3.3" and "Affinity 3-3" both became affinity-3-3 (R76), and every
+    Wine's row of one command shared one file (R52), so writing one replaced
+    the other and removing either removed both. A new entry takes the plain
+    name when that is free, which is what every entry so far has, and a name
+    made unique by a hash of the prefix and the Wine when another of ours has
+    it. A file there that is not ours is still returned, for write() to refuse."""
+    directory = applications_dir()
+    plain = directory / f"affinity-manager-{_slug(prefix_name)}-{_slug(command_label)}.desktop"
+    if directory.is_dir():
+        for path in sorted(directory.glob("affinity-manager-*.desktop")):
+            m = _markers(path)
+            if (m.get(MARKER) == prefix_name and m.get(COMMAND_MARKER) == command_label
+                    and m.get(WINE_MARKER, "") == wine):
+                return path
+    if not plain.exists() or not is_ours(plain):
+        return plain            # free, or somebody else's: write() refuses that
+    m = _markers(plain)
+    if m.get(MARKER) == prefix_name and COMMAND_MARKER not in m and not wine:
+        return plain            # this prefix's, from before entries named their command
+    tag = hashlib.sha256(f"{prefix_name}\0{wine}".encode()).hexdigest()[:8]
+    extra = f"-{_slug(wine)}" if wine else ""
+    return directory / f"affinity-manager-{_slug(prefix_name)}-{_slug(command_label)}{extra}-{tag}.desktop"
 
 
 def find_icon() -> str | None:
@@ -109,6 +150,8 @@ def build(prefix_name: str, command, *, name=None, comment=None, categories=None
         f"{MARKER}={prefix_name}",
         f"{COMMAND_MARKER}={command.label}",
     ]
+    if getattr(command, "wine", ""):
+        lines.append(f"{WINE_MARKER}={command.wine}")
     if icon:
         lines.insert(5, f"Icon={icon}")
     return "\n".join(lines) + "\n"
@@ -123,7 +166,7 @@ def is_ours(path: Path) -> bool:
 
 
 def write(prefix_name: str, command, **kwargs) -> Path:
-    path = entry_path(prefix_name, command.label)
+    path = entry_path(prefix_name, command.label, getattr(command, "wine", ""))
     if path.exists() and not is_ours(path):
         # Refuse rather than overwrite: a name clash with an entry somebody else
         # installed would silently replace their launcher.
@@ -138,7 +181,7 @@ def write(prefix_name: str, command, **kwargs) -> Path:
 
 
 def read_name(prefix_name: str, command) -> str | None:
-    path = entry_path(prefix_name, command.label)
+    path = entry_path(prefix_name, command.label, getattr(command, "wine", ""))
     try:
         for line in path.read_text(errors="replace").splitlines():
             if line.startswith("Name="):
@@ -149,11 +192,11 @@ def read_name(prefix_name: str, command) -> str | None:
 
 
 def exists(prefix_name: str, command) -> bool:
-    return entry_path(prefix_name, command.label).is_file()
+    return entry_path(prefix_name, command.label, getattr(command, "wine", "")).is_file()
 
 
 def remove(prefix_name: str, command) -> bool:
-    path = entry_path(prefix_name, command.label)
+    path = entry_path(prefix_name, command.label, getattr(command, "wine", ""))
     if not path.is_file():
         return False
     if not is_ours(path):

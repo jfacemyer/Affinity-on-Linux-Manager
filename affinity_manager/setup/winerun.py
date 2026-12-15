@@ -282,8 +282,19 @@ def wine_program(ctx: Context, *args: str, allow_failure: bool = False,
     (the caller checks what they installed instead). watch=False for a
     program that waits for the user (Affinity's setup window)."""
     wine = wine_dir(ctx.prefix)
-    stop(ctx)
+    # Checked here, at the moment Wine is ended, not only when the step
+    # began: a download of minutes comes between, and a document opened from
+    # the desktop starts Affinity outside the manager's lock. Ending Wine
+    # then closed it, unsaved work and all (R78).
+    what = Path(args[0]).name if args else "a Wine program"
+    stop_unless_affinity(ctx, what)
     ok = run(ctx, [str(wine / "bin" / "wine"), *args], timeout=timeout, watch=watch)
-    stop(ctx)
+    if liveness.scan(ctx.prefix).state == liveness.RUNNING:
+        # Started meanwhile, or by the program itself (a setup's Launch
+        # button): left running, and the next step that needs a quiet
+        # prefix says so.
+        ctx.log(f"Affinity is running in this prefix now; Wine was left running after {what}")
+    else:
+        stop(ctx)
     if not ok and not allow_failure:
         raise InstallError(f"wine {' '.join(args)} failed; see {LOG_NAME} in the prefix folder.")

@@ -66,3 +66,25 @@ def test_tail_returns_the_end(logs):
         prefixlog.write("Working", f"line {i}")
     assert "line 49" in prefixlog.tail("Working", lines=3)
     assert "line 10" not in prefixlog.tail("Working", lines=3)
+
+
+def test_an_operation_starting_on_a_full_log_quotes_its_own_lines(tmp_path, monkeypatch):
+    # R55: begin read the offset, then write rotated the log under it.
+    from affinity_manager import prefixlog, registry
+    monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path)
+    monkeypatch.setattr(prefixlog, "MAX_BYTES", 100)
+    prefixlog.write("P", "x" * 200)
+    start = prefixlog.begin("P", "Install")
+    prefixlog.write("P", "step one")
+    assert "=== Install ===" in prefixlog.read_from("P", start)
+    assert "step one" in prefixlog.read_from("P", start)
+
+
+def test_a_log_that_rotated_during_the_operation_is_read_from_its_start(tmp_path, monkeypatch):
+    from affinity_manager import prefixlog, registry
+    monkeypatch.setattr(registry, "manager_dir", lambda: tmp_path)
+    monkeypatch.setattr(prefixlog, "MAX_BYTES", 100)
+    start = prefixlog.begin("P", "Install")
+    prefixlog.write("P", "y" * 200)              # the log fills up
+    prefixlog.write("P", "last words")           # and rotates here
+    assert "last words" in prefixlog.read_from("P", start)

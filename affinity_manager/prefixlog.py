@@ -74,7 +74,13 @@ def write(prefix_name: str, text: str, *, stamp: bool = True) -> None:
 
 
 def begin(prefix_name: str, operation: str) -> int:
-    """Mark the start of an operation and return the offset it began at."""
+    """Mark the start of an operation and return the offset it began at.
+
+    Rotated first: the offset read and then the write rotating a log over
+    MAX_BYTES left the offset past the end of the new log, and the message
+    about an interrupted operation quoted nothing (R55)."""
+    path = path_for(prefix_name)
+    _rotate_if_large(path)
     where = offset(prefix_name)
     write(prefix_name, f"=== {operation} ===")
     return where

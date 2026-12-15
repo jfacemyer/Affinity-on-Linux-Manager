@@ -385,3 +385,35 @@ def test_the_old_installers_kept_setup_is_offered_not_ticked(tmp_path, monkeypat
     maintenance.clean(p, [items["Affinity-x64.exe"]])
     assert not (p / "Installer" / "Affinity-x64.exe").exists()
     assert (p / "Installer" / "notes.txt").exists()
+
+
+def test_clean_never_offers_his_documents(tmp_path):
+    """R68: a prefix's Documents can be a real folder. Files there matching a
+    saved-aside name, and a folder of his named Temp, were offered, ticked."""
+    p = make_prefix(tmp_path)
+    docs = p / "drive_c" / "users" / "joshua" / "Documents"
+    (docs / "Client A" / "Temp").mkdir(parents=True)
+    (docs / "Flyer.pre-press.afpub").write_bytes(b"x" * 100)
+    (docs / "Poster.preview-2026.afphoto").write_bytes(b"x" * 100)
+    (docs / "Client A" / "Temp" / "keep.af").write_bytes(b"x" * 100)
+    temp = p / "drive_c" / "users" / "joshua" / "AppData" / "Local" / "Temp"
+    temp.mkdir(parents=True)
+    (temp / "junk").write_bytes(b"x" * 100)
+    (p / "user.reg.bak-20261001").write_text("old")
+    (p / "drive_c" / "windows" / "system32").mkdir()
+    (p / "drive_c" / "windows" / "system32" / "d3d11.dll.orig-backup").write_bytes(b"x")
+    offered = {i.path for i in maintenance.cleanable(p)}
+    assert not any(docs in path.parents or path == docs for path in offered)
+    assert temp in offered and p / "user.reg.bak-20261001" in offered
+    assert p / "drive_c" / "windows" / "system32" / "d3d11.dll.orig-backup" in offered
+
+
+def test_a_clone_does_not_carry_the_originals_update_record(tmp_path):
+    # R70: the copy offered "Undo update" to the original's backup.
+    from affinity_manager import affinityupdate
+    p = make_prefix(tmp_path)
+    affinityupdate.write_record(p, affinityupdate.Record(tmp_path / "bk", "3.3.3", "3.3.4", False))
+    dest = tmp_path / "copy"
+    maintenance.clone(maintenance.plan_clone(p, dest))
+    assert affinityupdate.record(p) is not None
+    assert affinityupdate.record(dest) is None

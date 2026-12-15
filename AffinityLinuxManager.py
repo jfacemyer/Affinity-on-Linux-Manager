@@ -81,6 +81,7 @@ from affinity_manager import (
     appimagefetch,
     appimagerun,
     backups,
+    basemove,
     coldstart,
     commands as commands_mod,
     defaultentry,
@@ -242,9 +243,16 @@ class CloneThread(QThread):
         try:
             problems = maintenance.clone(self.plan, progress=self.progress.emit)
         except Exception as exc:                      # surfaced, not swallowed
-            self.done.emit([], str(exc))
+            self.done.emit([], error_text(exc))
             return
         self.done.emit(problems, "")
+
+
+def error_text(exc: BaseException) -> str:
+    """An exception as the error a thread reports. Callers treat "" as
+    success, so an exception with no message (a bare assert, StopIteration)
+    must still say something (R50)."""
+    return str(exc) or type(exc).__name__
 
 
 def fit_to_contents(dialog, *, min_width=420):
@@ -419,6 +427,14 @@ class SignInDialog(SizedDialog):
         if liveness.scan(path).state != liveness.RUNNING:
             self.outcome.setText(f"Affinity is not running in {self.entry['name']}. Start it, "
                                 "then press Hand to Affinity again.")
+            return
+        # The router and take_sign_in both require this: on a Wine that cannot
+        # take the callback (11.0 to 11.18 without our patches), the second
+        # launch kills the running Affinity and its unsaved work (R43).
+        if not defaultentry.sign_in_supported(path):
+            self.outcome.setText(f"Affinity is running in {self.entry['name']}, whose Wine cannot "
+                                 "take the Canva sign-in. Change Wine there, or sign in from "
+                                 "another prefix.")
             return
         if not signinroute.has_facades(str(path)):
             self.outcome.setText(f".NET's WinRT facades are missing in {self.entry['name']}, so "
@@ -692,7 +708,23 @@ class ActivityBanner(QFrame):
         self._timer.setInterval(self.INTERVAL_MS)
         self._timer.timeout.connect(self.check)
         self._timer.start()
+        # Polling only while its window is open (R49). The dialogs holding a
+        # banner are hidden, not deleted, when they close, and each banner
+        # went on reading /proc every 1.5 s for the rest of the session.
+        top = self.window()
+        if top is not self:
+            top.installEventFilter(self)
         self.check()
+
+    def eventFilter(self, obj, event):
+        if obj is self.window():
+            if event.type() == QEvent.Type.Hide:
+                self._timer.stop()
+                self._closed_timer.stop()
+            elif event.type() == QEvent.Type.Show and not self._timer.isActive():
+                self._timer.start()
+                self.check()
+        return False
 
     # -- what the owner asks -------------------------------------------------
 
@@ -1435,6 +1467,15 @@ class CarrySettingsDialog(SizedDialog):
                     self, "Nothing to copy",
                     f"No Affinity settings were found in {chosen}.\n\n"
                     "Choose a prefix, or the Settings folder inside one.")
+                return
+            if prefsseed.is_within(source.path, self.dest_prefix):
+                # The prefix being copied into: Replace would set its Settings
+                # aside and then copy from the folder it had just moved (R47).
+                QMessageBox.warning(
+                    self, "That is this prefix",
+                    f"{chosen} is in {self.dest_prefix}, the prefix the settings are "
+                    "being copied into. Choose another prefix, a backup, or the "
+                    "Settings folder inside one.")
                 return
             self.manual = source
             self._describe(source)
@@ -2630,6 +2671,19 @@ class CommandsDialog(SizedDialog):
         command = self.selected_command()
         if not command:
             return
+        # The dialog is modeless, so it can be open when an operation starts:
+        # checked here too, not only when it opened (R46). "Shut the prefix
+        # down" mid-install kills the install's Wine half-way.
+        lock = getattr(self.parent(), "lock", None)
+        held = lock.held if lock is not None else None
+        if held is not None:
+            QMessageBox.information(
+                self, "Something is running",
+                f"{held.label} is running on {held.prefix}.\n\n"
+                "The commands here start Wine processes and end Wine sessions, "
+                "which is not safe against a prefix being worked on. Wait for "
+                "it to finish.")
+            return
         if command.risky:
             reply = QMessageBox.question(
                 self,
@@ -2919,6 +2973,13 @@ class FindDialog(SizedDialog):
                 f"The desktop refused to open {path}. It is still there; open "
                 "it by hand if you need to look.")
 
+    def _set_busy(self, busy: bool) -> None:
+        for button in (self.adopt_button, self.folder_button, self.open_button):
+            button.setEnabled(not busy)
+        self.tree.setEnabled(not busy)
+        if not busy:
+            self._selection_changed()           # Open folder follows the selection
+
     def _adopt(self):
         move = self.move_box.isChecked()
         added, problems, moved = 0, [], []
@@ -2944,9 +3005,19 @@ class FindDialog(SizedDialog):
                 except oplock.InUse as exc:
                     problems.append(f"{name}: {exc}")
                     continue
+                # Kept answering while it copies: a move across disks is a copy
+                # of gigabytes, and it froze the window (R48). The dialog is
+                # modal and its buttons are off, so nothing can be started
+                # from it meanwhile.
+                self._set_busy(True)
+
+                def step(pct, name=name):
+                    self.status.setText(f"Moving {name}: {pct}%")
+                    QApplication.processEvents()
+
                 try:
                     _, notes = coldstart.adopt_by_moving(
-                        self.reg, data, name, base=registry.base_dir())
+                        self.reg, data, name, base=registry.base_dir(), progress=step)
                     added += 1
                     moved += notes
                 except (maintenance.NotAPrefix, maintenance.DestinationInUse,
@@ -2956,6 +3027,7 @@ class FindDialog(SizedDialog):
                     problems.append(f"{name}: {e}")
                 finally:
                     self.manager.lock.release(name)
+                    self._set_busy(False)
                 continue
             try:
                 self.reg.add(name, path)
@@ -3135,6 +3207,16 @@ def keep_until_finished(thread):
     thread.finished.connect(lambda: _RUNNING_THREADS.discard(thread))
 
 
+def failed_title(done: str) -> str:
+    """The title of a failure box from the success title: "Upgraded" ->
+    "Upgrade failed". str.rstrip("ed") strips characters, not a suffix, and
+    made "Upgra failed" (R66)."""
+    verbs = {"Upgraded": "Upgrade", "Installed": "Install"}
+    if not done:
+        return "Failed"
+    return f"{verbs.get(done, done.removesuffix('d') if done.endswith('ed') else done)} failed"
+
+
 class TaskThread(QThread):
     """One long job off the UI thread: fn(progress) -> result, or
     fn(progress, note) -> result when noted, note(text) showing the step."""
@@ -3153,7 +3235,7 @@ class TaskThread(QThread):
             result = (self.fn(self.progress.emit, self.note.emit) if self.noted
                       else self.fn(self.progress.emit))
         except Exception as exc:                  # surfaced, not swallowed
-            self.done.emit(None, str(exc))
+            self.done.emit(None, error_text(exc))
             return
         self.done.emit(result, "")
 
@@ -3169,7 +3251,7 @@ def message_box(parent, icon, title, text) -> QMessageBox:
 
 class StepSignal(QObject):
     """Install steps reported from the worker thread: (key, title, "start" |
-    "check" | "done"), delivered on the UI thread; with the note line, each
+    "check" | "done" | "skipped"), delivered on the UI thread; with the note line, each
     log line, what the step is doing, and the pause being reached."""
 
     step = pyqtSignal(str, str, str)  # ty: ignore[missing-argument] -- the stubs mark arguments required
@@ -3885,8 +3967,9 @@ class SettingsDialog(SizedDialog):
         note = QLabel(
             f"Prefixes are created as subdirectories of the base directory, "
             f"alongside a '{registry.MANAGER_SUBDIR}' subdirectory holding this "
-            "application's metadata. Prefixes already managed keep their own "
-            "paths — changing this only affects new ones. Themes come from the "
+            "application's data. Changing it moves that data (the list of prefixes, "
+            "their logs, snapshots and the sign-in router) to the new folder; "
+            "prefixes already managed stay where they are. Themes come from the "
             "AffinityOnLinux installer, so the two match."
         )
         note.setObjectName("descriptionLabel")
@@ -3911,15 +3994,12 @@ class SettingsDialog(SizedDialog):
             self.base.setText(chosen)
 
     def _accept(self):
-        chosen = Path(self.base.text().strip()).expanduser() if self.base.text().strip() else registry.DEFAULT_BASE
-        if chosen != self._original_base:
-            try:
-                (chosen / registry.MANAGER_SUBDIR).mkdir(parents=True, exist_ok=True)
-            except OSError as e:
-                QMessageBox.critical(self, "Cannot use this directory", str(e))
-                return
-            registry.set_base_dir(chosen)
-            self.base_changed = True
+        typed = self.base.text().strip()
+        # Absolute, whatever was typed: a relative path saved as typed meant a
+        # different folder for every directory the manager was started from.
+        chosen = Path(typed).expanduser().resolve() if typed else registry.DEFAULT_BASE
+        if chosen != self._original_base.expanduser().resolve() and not self._change_base(chosen):
+            return
         chosen_backups = self.backup_location.text().strip()
         if chosen_backups and Path(chosen_backups).expanduser() != self._original_backups:
             backups.set_default_location(chosen_backups)
@@ -3939,6 +4019,37 @@ class SettingsDialog(SizedDialog):
             ui.set_theme(theme)
             self.theme_changed = True
         self.accept()
+
+    def _change_base(self, chosen: Path) -> bool:
+        """Move the manager's data to the new base, after saying so (R44).
+        False when nothing was changed."""
+        lock = getattr(self.parent(), "lock", None)
+        held = lock.held if lock is not None else None
+        if held is not None:
+            QMessageBox.information(
+                self, "Not now",
+                f"{held.label} is running in {held.prefix}. Change the base folder when it "
+                "has finished.")
+            return False
+        if QMessageBox.question(
+                self, "Change the base folder",
+                basemove.plan_text(self._original_base, chosen) + "\n\nChange it?") \
+                != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            notes = basemove.change_base(chosen, old_base=self._original_base)
+        except basemove.CannotChangeBase as exc:
+            QMessageBox.critical(self, "Cannot use this folder", str(exc))
+            return False
+        self.base_changed = True
+        # The affinity:// entry and its routes follow the router's new place.
+        try:
+            defaultentry.keep_router()
+        except OSError as exc:
+            notes.append(f"The sign-in router could not be updated: {exc}")
+        if notes:
+            QMessageBox.information(self, "Base folder changed", "\n\n".join(notes))
+        return True
 
     def _reset_layout(self):
         reset = getattr(self.parent(), "reset_layout", None)
@@ -4444,6 +4555,9 @@ class ManagerWindow(QMainWindow):
         self._update_thread = None
         if selfupdate.current() is not None:
             QTimer.singleShot(0, self._start_update_check)
+        fetch_failed = selfupdate.fetch_failed()
+        if fetch_failed:
+            QTimer.singleShot(0, lambda: self._offer_retry(fetch_failed))
         QTimer.singleShot(0, self._check_affinity_release)
         # A window left open for days still asks once a day.
         self._release_timer = QTimer(self)
@@ -4452,6 +4566,7 @@ class ManagerWindow(QMainWindow):
         self._release_timer.start()
         QTimer.singleShot(0, self._offer_menu_entry)
         self._lock_timer.timeout.connect(self._restart_if_free)
+        self._lock_timer.timeout.connect(self._close_if_free)
 
     # ── the manager's own updates ────────────────────────────────────────────
 
@@ -4489,7 +4604,27 @@ class ManagerWindow(QMainWindow):
         self._update_thread.found.connect(self._offer_update)
         self._update_thread.start()
 
+    def _offer_retry(self, why: str):
+        """The launcher could not get the newest copy (a download cut off, a
+        hotel Wi-Fi page answering instead) and started the one it had (R39):
+        say so, and offer to try again. A newer release found by the update
+        check replaces this with its own offer."""
+        if self._update is not None:
+            return
+        self.update_label.setText(
+            f"The manager could not get its newest version, so it started the copy it "
+            f"already had.\n{why}")
+        self.update_label.setWordWrap(True)
+        self.update_now.setText("Try again")
+        self.update_now.setEnabled(selfupdate.restart_command() is not None)
+        for button in self.update_release_buttons:
+            button.hide()
+        self.update_bar.show()
+
     def _offer_update(self, release):
+        self.update_now.setText("Update and restart")
+        for button in self.update_release_buttons:
+            button.show()
         self._update = release
         self.update_label.setText(
             f"Version {release.tag.lstrip('v')} of the manager is available "
@@ -4690,9 +4825,23 @@ class ManagerWindow(QMainWindow):
         except oplock.InUse as exc:
             self._refuse(exc)
             return
+        # Asked again now, under the lock: Affinity may have been started
+        # while the dialog was open (after an install it opens by itself),
+        # and it would write its own settings over the copy when it exits
+        # (R67).
+        pids = probe.running_pids(path) if path.exists() else []
+        if pids:
+            self._busy_done("Copying settings not started: Affinity is running there",
+                            owner=entry["name"])
+            QMessageBox.warning(
+                self, "Affinity is running there",
+                f"Affinity was started in {entry['name']} (pid {pids[0]}) while this was "
+                "open, so nothing was copied: it would write its own settings over "
+                "these when it exits. Close it, then use Copy settings… again.")
+            return False
         try:
             result = prefsseed.seed(source, destination, mode=dialog.mode())
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self._busy_done("Copying settings failed", owner=entry["name"])
             # In REPLACE mode the old settings have already been renamed aside
             # by now, so the prefix has no Settings folder at all and the only
@@ -5077,6 +5226,9 @@ class ManagerWindow(QMainWindow):
         for button in (whats_new, self.update_now, later, skip):
             button.setMinimumHeight(28)
             update_layout.addWidget(button)
+        # Shown for a newer release; hidden when the bar says the newest copy
+        # could not be fetched (_offer_retry), which has no release to describe.
+        self.update_release_buttons = (whats_new, skip)
         self.update_bar.hide()
         main_layout.addWidget(self.update_bar)
 
@@ -5349,7 +5501,7 @@ class ManagerWindow(QMainWindow):
                     "copy_settings_button",
                     "backups_button",
                     "clean_button", "fonts_button", "protect_button", "forget_button",
-                    "delete_button", "refresh_button")
+                    "delete_button", "refresh_button", "rename_button")
 
     def _busy_start(self, message, maximum=0, *, prefix=None, operation=None,
                     alive=None):
@@ -5659,8 +5811,47 @@ class ManagerWindow(QMainWindow):
     def closeEvent(self, event):
         if not self._close_install(event):
             return
+        if not self._close_operation(event):
+            return
         self._save_layout()
         super().closeEvent(event)
+
+    def _close_operation(self, event) -> bool:
+        """Any other operation running when the window is closed (a backup, a
+        restore, a clone, Update Affinity, Change Wine, Update/Repair, Start
+        and check): quitting at once stopped it mid-step (R60). Ask, and close
+        when it has finished. False while the close waits, or was called off."""
+        held = self.lock.held
+        if held is None or getattr(self, "_install_run", None):
+            return True
+        event.ignore()
+        if getattr(self, "_close_when_free", False):
+            return False                        # already on its way
+        box = message_box(
+            self, QMessageBox.Icon.Question, "Something is running",
+            f"{held.label} is running in {held.prefix}.\n\nClosing now would stop it part "
+            "way, which can leave that prefix half changed. The manager can close as "
+            "soon as it has finished.")
+        go = box.addButton("Close when it finishes", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Keep working", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(go)
+        box.exec()
+        if box.clickedButton() is not go:
+            return False
+        if self.lock.held is None:              # it finished while the box was open
+            event.accept()
+            return True
+        self._close_when_free = True
+        self.status.setText(f"Closing once {held.label} finishes…")
+        return False
+
+    def _close_if_free(self):
+        """The lock timer: close once the operation the close waited for is
+        done and nothing it reported is still on screen."""
+        if (getattr(self, "_close_when_free", False) and self.lock.held is None
+                and QApplication.activeModalWidget() is None):
+            self._close_when_free = False
+            self.close()
 
     def _close_install(self, event) -> bool:
         """An install running when the window is closed: pause it, and close
@@ -5782,8 +5973,19 @@ class ManagerWindow(QMainWindow):
         self._fit_columns()
 
         self.refresh_button.setEnabled(False)
+        # A probe still running from a refresh moments ago (two clicks, or
+        # start-up after an interrupted operation) is replaced, not freed:
+        # dropping the last reference to a running QThread aborts the manager
+        # (R59). Its rows are out of date, so it no longer reports.
+        previous = self.probe_thread
+        if previous is not None and previous.isRunning():
+            try:
+                previous.done.disconnect(self._probed)
+            except TypeError:
+                pass
         self.probe_thread = ProbeThread(self.reg.entries)
         self.probe_thread.done.connect(self._probed)
+        keep_until_finished(self.probe_thread)
         self.probe_thread.start()
 
     @staticmethod
@@ -6067,7 +6269,8 @@ class ManagerWindow(QMainWindow):
         elif what == "check":
             self.state_panel.install_activity("Checking")
         else:
-            self._show_step(0, f"Installing into {name}: {title} done")
+            self._show_step(0, f"Installing into {name}: {title} "
+                            + ("left out (optional)" if what == "skipped" else "done"))
             self.state_panel.set_banner("")
             self.state_panel.install_step(None)
             self.state_panel.refresh()
@@ -6408,7 +6611,7 @@ class ManagerWindow(QMainWindow):
         self.refresh()
         self.state_panel.refresh()
         if error:
-            QMessageBox.critical(self, f"{title.rstrip('ed')} failed" if title else "Failed",
+            QMessageBox.critical(self, failed_title(title),
                                  f"{error}\n\nAn upgrade that stops part way is undone "
                                  "before it switches installs, and finished after; "
                                  "the AppImage row in its state panel says which.")
@@ -6521,27 +6724,42 @@ class ManagerWindow(QMainWindow):
             lambda progress: backups.restore(plan, progress=progress),
             lambda result, error: self._restore_finished(plan, result, error))
 
+    def _list_set_aside(self, plan) -> list[str]:
+        """The prefix a restore set aside goes into the list, so it can be
+        launched if the restore turns out to be the wrong one, or removed with
+        everything else it left on the host. Whether the restore finished or
+        not: one that failed after the swap had set it aside too (R61)."""
+        if not (plan.moved_aside_to and plan.moved_aside_to.exists()):
+            return []
+        if self.reg.by_path(plan.moved_aside_to) is not None:
+            return []
+        aside_name = backups.aside_name(plan.backup.prefix_name)
+        try:
+            self.reg.add(aside_name, plan.moved_aside_to)
+            return [f"The prefix that was there is listed as '{aside_name}'."]
+        except (registry.InvalidName, registry.DuplicateName,
+                registry.PathInUse) as exc:
+            return [f"The prefix that was there is at {plan.moved_aside_to} ({exc})."]
+
     def _restore_finished(self, plan, notes, error):
         if error:
-            QMessageBox.critical(
-                self, "Restore failed",
-                f"{error}\n\nThe prefix that was there has not been moved.")
+            # Said from what is on disk: a failure in the desktop files comes
+            # after the prefix was swapped, and "has not been moved" was then
+            # untrue (R61).
+            if plan.moved_aside_to and plan.moved_aside_to.exists():
+                where = (f"{plan.target} holds the restored copy."
+                         if plan.target.exists() else
+                         f"{plan.target} is missing; the restored copy is at "
+                         f"{plan.target.with_name(plan.target.name + '.restoring')}.")
+                said = (f"The prefix was swapped before this failed: the one that was there "
+                        f"is now {plan.moved_aside_to}, and {where}")
+                said = "\n".join([said, *self._list_set_aside(plan)])
+            else:
+                said = "The prefix that was there has not been moved."
+            QMessageBox.critical(self, "Restore failed", f"{error}\n\n{said}")
             self.refresh()
             return
-        # The prefix that was replaced goes into the list, so it can be
-        # launched if the restore turns out to be the wrong one, or removed
-        # with everything else it left on the host.
-        extra = []
-        if plan.moved_aside_to and plan.moved_aside_to.exists():
-            aside_name = backups.aside_name(plan.backup.prefix_name)
-            try:
-                self.reg.add(aside_name, plan.moved_aside_to)
-                extra.append(f"The prefix that was there is listed as "
-                             f"'{aside_name}'.")
-            except (registry.InvalidName, registry.DuplicateName,
-                    registry.PathInUse) as exc:
-                extra.append(f"The prefix that was there is at "
-                             f"{plan.moved_aside_to} ({exc}).")
+        extra = self._list_set_aside(plan)
         if plan.restore_prefix and self.reg.by_path(plan.target) is None:
             for candidate in (plan.backup.prefix_name,
                               plan.backup.prefix_name + " restored"):
@@ -6568,6 +6786,7 @@ class ManagerWindow(QMainWindow):
             self._refuse(exc)
             return
         self._task_thread = thread           # a live reference, or Qt deletes it
+        keep_until_finished(thread)          # and one that outlives a later task's (R59)
         thread.progress.connect(lambda pct: self._busy_progress(pct, f"{message} — {pct}%"))
         thread.note.connect(lambda text: self._show_step(0, text, log=not text.startswith("Downloading"))
                             if text else None)
@@ -6761,13 +6980,16 @@ class ManagerWindow(QMainWindow):
         if not entry:
             return
         old = entry["name"]
+        # The registry's own dict: renaming.move repoints it in place, so the
+        # path before has to be kept now or a move is never logged (R65).
+        before = entry["path"]
         held = self.lock.held
         if held is not None:
             # The running operation, its state panel run and its log are keyed by
             # name and path; changing either under it would split one job in two.
             QMessageBox.information(
                 self, "Not now",
-                f"{held.operation} is running in {held.prefix}. Rename or move "
+                f"{held.label} is running in {held.prefix}. Rename or move "
                 f"{old} when it has finished.")
             return
         dialog = RenameMoveDialog(self, self.reg, entry)
@@ -6793,10 +7015,16 @@ class ManagerWindow(QMainWindow):
                 self, "Not moved",
                 (f"{old} is now {new}, but its folder was not moved:\n\n{exc}"
                  if new != old else f"The folder was not moved:\n\n{exc}"))
-        moved = self.reg.by_name(new)["path"] if self.reg.by_name(new) else entry["path"]
+        moved = self.reg.by_name(new)["path"] if self.reg.by_name(new) else before
         what = ([f"renamed from {old}"] if new != old else []) + \
-               ([f"moved to {moved}"] if moved != entry["path"] else [])
+               ([f"moved to {moved}"] if moved != before else [])
         if what:
+            # An open Commands window holds the old name and paths; a tool run
+            # from it would make a fresh prefix at the old place (R46).
+            commands_dialog = getattr(self, "_commands_dialog", None)
+            if commands_dialog is not None:
+                commands_dialog.close()
+                self._commands_dialog = None
             prefixlog.write(new, "Prefix " + " and ".join(what))
             self.status.setText(f"{new}: " + " and ".join(what) + ".")
         self.refresh()
@@ -7066,8 +7294,10 @@ class ManagerWindow(QMainWindow):
             self._refuse(exc)
             return
         freed, problems = 0, []
+        handled = 0
         try:
             for n, item in enumerate(chosen, 1):
+                handled = n - 1                 # done before this one (R63)
                 self._busy_step(n, f"Cleaning {name} — {item.path.name}")
                 if item.kind in maintenance.SHARED_KINDS:
                     if catalog is None:
@@ -7089,8 +7319,15 @@ class ManagerWindow(QMainWindow):
                 freed += got
                 problems += trouble
         except maintenance.Busy as exc:
-            self._busy_done("Nothing was removed")
-            QMessageBox.warning(self, "Still running", str(exc))
+            # A Busy on a later item comes after the earlier ones were removed,
+            # a shared Wine build among them, so "Nothing was removed" was
+            # untrue (R63).
+            said = ("Nothing was removed" if handled == 0 else
+                    f"Stopped after {handled} of {len(chosen)} item(s), freeing "
+                    f"{probe.human_size(freed)}; the rest were kept")
+            self._busy_done(said)
+            self.refresh()
+            QMessageBox.warning(self, "Still running", f"{exc}\n\n{said}.")
             return
 
         self._busy_done(f"Freed {probe.human_size(freed)} from {name}")
@@ -7190,6 +7427,7 @@ class ManagerWindow(QMainWindow):
         # reading the tree this is deleting from is the worst of the
         # collisions -- it would produce a copy that is quietly half a prefix.
         report = []
+        removed = 0
         for plan, items in chosen:
             name = plan.name
             try:
@@ -7197,17 +7435,26 @@ class ManagerWindow(QMainWindow):
             except oplock.InUse as exc:
                 report.append(f"{name}: not removed -- {exc}")
                 continue
+            notes = []
             try:
                 notes = removal.apply(self.reg, plan, items)
             finally:
                 # Released before the refresh: the registry row may be gone,
                 # and _busy_done clears the working state off an entry that
-                # has to exist.
-                self._busy_done(f"Removed {len(items)} item(s) belonging to {name}")
+                # has to exist. What it logs is what happened (R62): nothing
+                # when apply refused, and no line at all when the log itself
+                # was removed, which writing would have made again.
+                said = (f"Remove: {notes[0]}" if removal.refused(notes)
+                        else "" if any(i.kind == "log" for i in items)
+                        else f"Removed {len(items)} item(s) belonging to {name}")
+                self._busy_done(said)
+            removed += not removal.refused(notes)
             report.append(f"{name}:")
             report += [f"  {n}" for n in notes[:14]]
         self.refresh()
-        title = (f"{chosen[0][0].name} removed" if len(chosen) == 1
+        title = ("Nothing removed" if not removed
+                 else f"{chosen[0][0].name} removed" if len(chosen) == 1
+                 else f"{removed} of {len(chosen)} prefixes removed" if removed < len(chosen)
                  else f"{len(chosen)} prefixes removed")
         QMessageBox.information(self, title, "\n".join(report[:60]))
 
@@ -7312,7 +7559,7 @@ class ManagerWindow(QMainWindow):
         what = "Update all" if keys is None else "Update " + ", ".join(titles.get(k, k) for k in keys)
         recorder = installlog.Recorder(name, what)
         steps.step.connect(lambda key, _title, phase: self.state_panel.step_timing(
-            path, key if phase != "done" else None))
+            path, key if phase not in ("done", "skipped") else None))
         self.state_panel.begin_run(path)
 
         def on_step(comp, phase):

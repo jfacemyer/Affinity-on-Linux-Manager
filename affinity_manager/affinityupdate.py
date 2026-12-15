@@ -153,7 +153,7 @@ class Record:
 def _string(entry: str | None) -> str | None:
     data = entry.split("=", 1)[1].strip() if entry and "=" in entry else ""
     if data.startswith('"') and data.endswith('"'):
-        return data[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        return regfile.unescape(data[1:-1])
     return None
 
 
@@ -169,8 +169,7 @@ def record(prefix: Path) -> Record | None:
 
 def write_record(prefix: Path, rec: Record) -> None:
     """In user.reg, so the caller has Wine stopped (the update does)."""
-    def quoted(text: str) -> str:
-        return text.replace("\\", "\\\\").replace('"', '\\"')
+    quoted = regfile.escape                 # Wine's escapes (R75)
     notes = {NOTE_BACKUP: str(rec.backup), NOTE_FROM: rec.from_version,
              NOTE_TO: rec.to_version, NOTE_UNDONE: "1" if rec.undone else ""}
     regfile.set_values(Path(prefix) / "user.reg", MANAGER_KEY,
@@ -204,11 +203,36 @@ def replace_record(prefix: Path, made: backups.Backup, from_version: str,
     write_record(prefix, Record(made.path, from_version, to_version, False))
     if old is not None and old.backup != made.path and old.backup.exists():
         try:
-            backups.remove(backups.read(old.backup))
+            before = backups.read(old.backup)
+            # Only this prefix's own: a clone carried the original's record,
+            # and its first update deleted the original's backup (R70).
+            if not _same_place(before.prefix_path, prefix):
+                notes.append(f"The backup from the update before ({old.backup.name}) is "
+                             f"another prefix's ({before.prefix_name}), so it was kept")
+                return notes
+            backups.remove(before)
             notes.append(f"The backup from the update before ({old.backup.name}) was deleted")
         except (backups.BackupError, OSError) as exc:
             notes.append(f"The backup from the update before was left at {old.backup}: {exc}")
     return notes
+
+
+def _same_place(recorded: str, prefix: Path) -> bool:
+    if not recorded:
+        return False
+    try:
+        return Path(recorded).expanduser().resolve() == Path(prefix).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def clear_record(prefix: Path) -> None:
+    """Forget the update record: a copy of a prefix has no update of its own
+    to undo, and the original's backup is not its to delete (R70)."""
+    path = Path(prefix) / "user.reg"
+    if path.is_file():
+        regfile.remove_values(path, MANAGER_KEY,
+                              [f'"{n}"' for n in (NOTE_BACKUP, NOTE_FROM, NOTE_TO, NOTE_UNDONE)])
 
 
 def undo(name: str, prefix: Path, progress=None) -> list[str]:

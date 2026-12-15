@@ -8,6 +8,8 @@ def test_build_versions_are_read_from_the_name():
     assert wine_build_version("ElementalWarrior-wine-12.0-rc1") == (12, 0)
     assert wine_build_version("11.22-r3") == (11, 22)
     assert wine_build_version("12.0-rc1-r2") == (12, 0)
+    assert wine_build_version("12.0-rc1-r5-alttab") == (12, 0)
+    assert wine_build_version("11.22-r4-test2") == (11, 22)
     assert wine_build_version("system wine (wined3d fallback -- not comparable)") is None
 
 
@@ -125,3 +127,10 @@ def test_an_icd_whose_library_is_gone_is_no_driver(tmp_path, monkeypatch):
     (libs / "libamdocl64.so").write_text("")
     st = row.status(Context(prefix=prefix, options=dict(opts)))
     assert st.advice == "" and st.detail == "on (amd.icd)"
+
+
+def test_a_test_build_with_a_suffix_keeps_opencl_on():
+    # R86: a test catalog's "12.0-rc1-r5-alttab" was unreadable, so OpenCL went off
+    # whenever the test catalog was not loaded.
+    assert affinity_env("12.0-rc1-r5-alttab") == {}
+    assert affinity_env("11.12-r1-test") == {"WINEDLLOVERRIDES": "opencl=d"}

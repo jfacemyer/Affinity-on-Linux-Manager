@@ -39,6 +39,7 @@ affinity_manager/setup/catalog.py).
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -50,6 +51,7 @@ import tarfile
 import time
 import urllib.request
 import zipfile
+import zlib
 from pathlib import Path
 
 # The public home of the manager.
@@ -243,6 +245,31 @@ def in_use(path: Path) -> bool:
         except OSError:
             continue
     return False
+
+
+# The tag the release API last named, kept in the releases folder. The
+# highest version here is not always the one to start: a release can be
+# withdrawn, and latest is then an older one again (R40).
+LATEST = "latest-release"
+
+
+def remember_latest(root: Path, tag: str) -> None:
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        (root / LATEST).write_text(tag + "\n", encoding="utf-8")
+    except OSError:
+        pass                        # only costs the choice of the copy offline
+
+
+def preferred(root: Path) -> list[Path]:
+    """copies(root), with the release the API last named first when it is here."""
+    found = copies(root)
+    try:
+        tag = (root / LATEST).read_text(encoding="utf-8").strip()
+    except OSError:
+        return found
+    named = [p for p in found if p.name == tag]
+    return named + [p for p in found if p.name != tag]
 
 
 def prune(root: Path, keep: int = KEEP, current: Path | None = None) -> list[Path]:
@@ -581,14 +608,39 @@ def check_environment() -> None:
                       f"needed; this is {sys.version.split()[0]}.")
 
 
+# What the manager is told when this run could not get the newest copy and
+# started an older one, so it can say so and offer to try again (R39).
+FETCH_FAILED = "AFFINITY_MANAGER_FETCH_FAILED"
+
+# A download can fail in more ways than OSError: the connection closed half
+# way (http.client.IncompleteRead), a captive portal answering the API with a
+# web page (json.JSONDecodeError, a ValueError), a truncated or damaged
+# tarball (tarfile.TarError, EOFError, zlib.error). Each meant a traceback
+# instead of the copy already here.
+FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException,
+                tarfile.TarError, EOFError, zlib.error)
+
+
 def _newest_or_refuse(root: Path, why: str) -> Path:
-    existing = copies(root)
+    existing = preferred(root)
     if not existing:
         raise Refused(f"{why}\nThere is no earlier copy to fall back to.")
     when = time.strftime("%Y-%m-%d %H:%M",
                          time.localtime(existing[0].stat().st_mtime))
     say(f"{why}; starting the copy from {when} ({existing[0].name})")
+    os.environ[FETCH_FAILED] = f"{why}; this is the copy from {when} ({existing[0].name})"
     return existing[0]
+
+
+def _unpack_or_fall_back(root: Path, data: bytes, dest: Path, url: str) -> Path | None:
+    """Unpack a download into dest; the newest copy already here (or a
+    refusal) when it is damaged. None when it was unpacked."""
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        extract(data, dest)
+    except (Refused, tarfile.TarError, EOFError, zlib.error) as exc:
+        return _newest_or_refuse(root, f"what was downloaded from {url} is damaged ({exc})")
+    return None
 
 
 def obtain_release(root: Path, repo_url: str) -> Path:
@@ -596,8 +648,9 @@ def obtain_release(root: Path, repo_url: str) -> Path:
     the newest one already here."""
     try:
         tag = latest_release(repo_url)
-    except OSError as exc:
+    except FETCH_ERRORS as exc:
         return _newest_or_refuse(root, f"could not ask for the latest release ({exc})")
+    remember_latest(root, tag)
     dest = root / tag
     if (dest / ENTRY).is_file():
         os.utime(dest)
@@ -606,10 +659,11 @@ def obtain_release(root: Path, repo_url: str) -> Path:
     url = tarball_url(repo_url, tag)
     try:
         data = download(url)
-    except OSError as exc:
+    except FETCH_ERRORS as exc:
         return _newest_or_refuse(root, f"could not download {url} ({exc})")
-    root.mkdir(parents=True, exist_ok=True)
-    extract(data, dest)
+    fallback = _unpack_or_fall_back(root, data, dest, url)
+    if fallback is not None:
+        return fallback
     say(f"fetched release {tag}")
     return dest
 
@@ -619,16 +673,20 @@ def obtain_branch(root: Path, repo_url: str, name: str) -> Path:
     url = tarball_url(repo_url, name)
     try:
         data = download(url)
-    except OSError as exc:
+    except FETCH_ERRORS as exc:
         return _newest_or_refuse(root, f"could not download {url} ({exc})")
-    commit = commit_of(data)
+    try:
+        commit = commit_of(data)
+    except Refused as exc:
+        return _newest_or_refuse(root, str(exc))
     dest = root / commit[:12]
     if (dest / ENTRY).is_file():
         os.utime(dest)              # newest again, for the next offline run
         say(f"up to date at {commit[:12]}")
         return dest
-    root.mkdir(parents=True, exist_ok=True)
-    extract(data, dest)
+    fallback = _unpack_or_fall_back(root, data, dest, url)
+    if fallback is not None:
+        return fallback
     say(f"fetched {name} at {commit[:12]}")
     return dest
 
@@ -663,12 +721,13 @@ def main(argv=None, run=None) -> int:
     cached = "--cached" in argv
     argv = [a for a in argv if a != "--cached"]
     name = branch()
+    os.environ.pop(FETCH_FAILED, None)       # said again below if it still applies
     try:
         check_environment()
         qt_path = ensure_pyqt()
         root = cache_root(name)
         if cached and copies(root):
-            copy = copies(root)[0]
+            copy = preferred(root)[0]
         elif name is None:
             copy = obtain_release(root, repo())
         else:

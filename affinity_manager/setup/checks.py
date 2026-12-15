@@ -61,7 +61,7 @@ def _reg(prefix: Path, hive: str, key: str) -> dict[str, str]:
 
 def _string(data: str | None) -> str | None:
     if data and data.startswith('"') and data.endswith('"'):
-        return data[1:-1].replace("\\\\", "\\")
+        return regfile.unescape(data[1:-1])
     return None
 
 
@@ -325,6 +325,15 @@ class WineCheck(Check):
         cat = _cat(ctx)
         link = store.wine_link(ctx.prefix)
         rec = cat.recommended_wine()
+        if link is not None and link.is_symlink() and not (link.resolve() / "bin" / "wine").is_file():
+            # A dangling link still says which Wine the prefix ran: repair it
+            # to that build, not to the recommended one, which may be another
+            # version (R82).
+            name = Path(os.readlink(link)).name
+            build = cat.wine_by_id(name)
+            if build is not None:
+                return cat.newer_revision(build) or build
+            return self._same_version(cat, name, rec)
         if link is None or not (link.resolve() / "bin" / "wine").is_file():
             chosen = ctx.options.get("wine_build")       # the detailed install's choice
             if isinstance(chosen, str):
@@ -338,12 +347,25 @@ class WineCheck(Check):
         build = cat.wine_by_id(build_id) if build_id else cat.identify_wine(lambda rel: _sha(target / rel))
         if build is not None:
             return cat.newer_revision(build) or build
-        m = re.search(r"(\d+\.\d+)", target.name)
+        return self._same_version(cat, target.name, rec)
+
+    @staticmethod
+    def _same_version(cat, name: str, rec) -> catalog_mod.WineBuild:
+        """The newest listed revision of the Wine version a build's folder
+        name gives, RC included ("12.0-rc1-r5" is 12.0-rc1, not 12.0), and
+        never an older revision than the name's own (R82)."""
+        m = re.search(r"(\d+\.\d+(?:-rc\d+)?)(?:-r(\d+))?", name)
         version = m[1] if m else ""
+        own = int(m[2]) if m and m[2] else 0
         same = [w for w in cat.wine if w.version == version]
         if same:
-            return max(same, key=lambda w: w.revision)
-        raise InstallError(f"This prefix runs Wine {version or target.name}; moving it to Wine "
+            newest = max(same, key=lambda w: w.revision)
+            if newest.revision >= own:
+                return newest
+            raise InstallError(f"This prefix runs Wine {version}-r{own}, newer than any "
+                               f"revision in this manager's list (r{newest.revision}); "
+                               "it is left as it is.")
+        raise InstallError(f"This prefix runs Wine {version or name}; moving it to Wine "
                            f"{rec.version} is a version change. Use Change Wine on the Wine "
                            "row: it changes a copy unless you say otherwise, so this one stays as "
                            "it is to go back to.")
@@ -354,6 +376,7 @@ class WineCheck(Check):
         sharing = self.status(ctx).available == f"{build.id}, {SHARED}"
         ctx.log(f"Getting Wine {build.id}")
         unpacked = _piece_artifact(ctx, build)
+        require_quiet(ctx.prefix)           # again, after the download (R78)
         link = store.wine_link(ctx.prefix) or (ctx.prefix / new_link_name(ctx.prefix))
         if link.exists() and not link.is_symlink():
             raise InstallError(f"{link.name} in this prefix is a folder, not a link; "
@@ -382,8 +405,7 @@ def _manager_note(prefix: Path, name: str) -> str | None:
 
 
 def _set_manager_notes(prefix: Path, notes: dict[str, str]) -> None:
-    def quoted(text: str) -> str:
-        return text.replace("\\", "\\\\").replace('"', '\\"')
+    quoted = regfile.escape                 # Wine's escapes (R75)
     regfile.set_values(prefix / "user.reg", MANAGER_KEY,
                        {f'"{k}"': f'"{k}"="{quoted(v)}"' for k, v in notes.items()})
 
@@ -432,6 +454,7 @@ def change_wine(ctx: Context, build_id: str) -> list[str]:
         return [f"This prefix already runs Wine {build.id}."]
     ctx.log(f"Getting Wine {build.id}")
     unpacked = _piece_artifact(ctx, build)
+    require_quiet(ctx.prefix)               # again, after the download (R78)
     _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
     _repoint(link, unpacked)
     ctx.log(f"{link.name} now points to Wine {build.id}")
@@ -454,6 +477,7 @@ def undo_wine(ctx: Context) -> list[str]:
             raise InstallError(f"The Wine this prefix ran before ({previous}) is gone, and this "
                                "manager's list does not have it to fetch again.")
         target = _piece_artifact(ctx, build)       # Clean removed it: fetch it again
+    require_quiet(ctx.prefix)               # again, after any download (R78)
     old_target = link.resolve()
     old_id = store.linked_build(ctx.prefix, _base(ctx))
     _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
@@ -523,6 +547,7 @@ def update_prefix(ctx: Context, wine_dir: Path) -> None:
     run = ctx.options.get("run")
     runner = run if callable(run) else subprocess.run
     env = wine_env(ctx.prefix)
+    require_quiet(ctx.prefix)               # wineboot ends what runs there (R78)
     ctx.log("Updating the prefix for this Wine (wineboot)")
     try:
         runner([str(wine_dir / "bin" / "wine"), "wineboot", "-u"], env=env,
@@ -1115,13 +1140,24 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
                            "updating it.")
     out = [f"Affinity updated from {old} to {new}."]
     affinityupdate.seen(ctx.prefix, new)        # the manager's own change: no "it changed" note
+    # Recorded now, as soon as the version changed: after the repairs below,
+    # a failed step (or Affinity started as the setup closed) left Undo
+    # offering the version before last, and this backup recorded nowhere
+    # (R79).
+    if made is not None:
+        try:
+            require_quiet(ctx.prefix)
+            out += affinityupdate.replace_record(ctx.prefix, made, old or "", new or "")
+            out.append(f"Undo update puts {old} back, from {made.path.name}.")
+        except InstallError:
+            ctx.log(f"Affinity is running, so the update's backup could not be recorded "
+                    f"for Undo; it is at {made.path}")
+            out.append(f"The backup of {old} is at {made.path}; Undo update could not be "
+                       "recorded while Affinity runs. Restore it from Backups if needed.")
     redone = fix(ctx, None, include_updates=False)
     if redone:
         out.append("Set up again after the update: "
                    + ", ".join(c.title for c, _before, _after in redone))
-    if made is not None:
-        out += affinityupdate.replace_record(ctx.prefix, made, old or "", new or "")
-        out.append(f"Undo update puts {old} back, from {made.path.name}.")
     return out
 
 
@@ -1793,8 +1829,9 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
     include_optional, an optional one that fails is logged and skipped.
 
     skip names components to leave out (the detailed install's WebView2
-    switch); on_step(component, "start" | "check" | "done") is told around
-    each one ("check": installed, now checked again). ctx.checkpoint() is
+    switch); on_step(component, "start" | "check" | "done" | "skipped") is
+    told around each one ("check": installed, now checked again; "skipped":
+    an optional one that failed and was left out). ctx.checkpoint() is
     called before each component, so a pause waits and a cancel stops
     between steps, never inside one.
 
@@ -1851,7 +1888,7 @@ def fix(ctx: Context, keys: list[str] | None = None, *, include_updates: bool = 
             else:
                 raise
             if on_step:
-                on_step(comp, "done")
+                on_step(comp, "skipped")    # not "done": it was not (R56)
             continue
         if on_step:
             on_step(comp, "check")

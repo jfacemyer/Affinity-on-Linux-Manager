@@ -35,25 +35,27 @@ DEADLOCKS = "it deadlocks Affinity on this Wine build"
 def wine_build_version(build: str):
     """(major, minor) from a build name, or None: "ElementalWarrior-wine-11.19"
     (the old installer's folders) or "11.22-r3" and "12.0-rc1-r2" (the
-    shared store's)."""
+    shared store's), also with a suffix a test catalog adds
+    ("12.0-rc1-r5-alttab"): a build under test is still that version."""
     name = Path(str(build)).name
-    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?", name)
+    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(
+        r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?(?:-[A-Za-z0-9][\w.-]*)?", name)
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
 def launch_wine(prefix) -> tuple[str, Path]:
     """(build name, wine binary) a launch of this prefix runs: the build the
-    Wine link points to, or the prefix's first Wine build when the link is
-    missing or broken. FileNotFoundError when it has no Wine at all."""
+    Wine link points to or, when the link is missing or broken, the
+    prefix's newest Wine build by version, the one active_wine names too. FileNotFoundError when it has no Wine at all."""
     prefix = Path(prefix).expanduser()
     link = probe.wine_link(prefix) or prefix / probe.WINE_LINKS[1]
     wine = link / "bin" / "wine"
     if wine.is_file():
         return link.resolve().name, wine
-    builds = probe.wine_builds(prefix)
-    if not builds:
+    newest = probe.newest_build(prefix)
+    if newest is None:
         raise FileNotFoundError(f"No Wine build in {prefix}")
-    return builds[0], prefix / builds[0] / "bin" / "wine"
+    return newest, prefix / newest / "bin" / "wine"
 
 
 def opencl_off(build: str, catalog=None) -> str | None:
@@ -154,11 +156,17 @@ def user_env(prefix) -> dict:
 
 
 class Command:
-    __slots__ = ("argv", "changes", "detail", "env", "group", "label", "risky")
+    __slots__ = ("argv", "changes", "detail", "env", "group", "label", "risky", "wine")
 
-    def __init__(self, group, label, detail, argv, env=None, risky=False, changes=False):
+    def __init__(self, group, label, detail, argv, env=None, risky=False, changes=False,
+                 wine=""):
         self.group = group
         self.label = label
+        # Which Wine row this is, for its menu entry: "" for the prefix's own
+        # (the Wine link), else the build's name or "system Wine". Labels
+        # repeat for every Wine, so the label alone named one entry file for
+        # all of them (R52).
+        self.wine = wine
         self.detail = detail
         self.argv = [str(a) for a in argv]
         self.env = dict(env or {})
@@ -213,7 +221,10 @@ def _wine_binaries(prefix: Path) -> list[tuple[str, Path, str]]:
     if link is not None and (link / "bin" / "wine").is_file():
         in_use = (link / "bin" / "wine").resolve()
         seen.add(in_use)
-        out.append((in_use.parent.parent.name, in_use, IN_USE))
+        # Through the link, not the build it points to today: a menu entry
+        # made from this row follows Change Wine, and the store counts the
+        # build as used (R53).
+        out.append((in_use.parent.parent.name, link / "bin" / "wine", IN_USE))
     for name in probe.wine_builds(prefix):
         binary = (prefix / name / "bin" / "wine").resolve()
         if binary.is_file() and binary not in seen:
@@ -293,6 +304,7 @@ def for_prefix(prefix) -> list[Command]:
                     env=launch_env(prefix, wine_label),
                     risky=system,
                     changes=system,
+                    wine="" if kind == IN_USE else wine_label,
                 )
             )
 
@@ -320,6 +332,7 @@ def for_prefix(prefix) -> list[Command]:
                     env=base_env,
                     risky=risky or system,
                     changes=tool in changing or system,
+                    wine="" if kind == IN_USE else wine_label,
                 )
             )
         server = wine_dir / "wineserver"
@@ -334,6 +347,7 @@ def for_prefix(prefix) -> list[Command]:
                     argv=[server, "-k"],
                     env=base_env,
                     risky=True,
+                    wine="" if kind == IN_USE else wine_label,
                 )
             )
 
@@ -396,41 +410,55 @@ def winetricks_command(prefix: Path, base_env: dict, which=shutil.which,
     neither, a terminal set up for the prefix, to type winetricks verbs in."""
     script = pinned or pinned_winetricks()
     whose = "The manager's pinned winetricks"
+    own_copy = script is not None
     if script is None:
         system = which("winetricks")
         if system is None:
             return None
         script, whose = Path(system), "The system's winetricks (the manager's comes with the .NET step)"
     env = dict(base_env, WINEDLLOVERRIDES="winemenubuilder.exe=d")
+    on_wine, risky = "on this prefix's Wine", False
     try:
         _build, wine = launch_wine(prefix)
         env.update(WINE=str(wine), WINESERVER=str(wine.parent / "wineserver"))
     except FileNotFoundError:
-        pass
+        # Winetricks then runs whatever "wine" is on PATH: the system's (R57).
+        on_wine, risky = "on your system's Wine: this prefix has no Wine of its own", True
+        whose = SYSTEM_WARNING + whose
     note = " The manager does not track what it changes; the prefix is checked again when it closes."
+    # Run by bash, not by itself: the store's copy is read-only (0444), not
+    # executable, so running the script gave PermissionError (R81).
+    run = ["bash", str(script)] if own_copy else [str(script)]
     if which("zenity") or which("kdialog"):
-        return Command("Other", "Winetricks", f"{whose}, on this prefix's Wine.{note}",
-                       [script], env=env, changes=True)
+        return Command("Other", "Winetricks", f"{whose}, {on_wine}.{note}",
+                       run, env=env, changes=True, risky=risky)
     term = terminal(which)
     lacking = "Its window needs zenity or kdialog, and neither is installed"
     if term is None:
         return Command("Other", "Winetricks",
-                       f"{whose}. {lacking}, nor a terminal the manager knows: copy this line "
-                       f"and run it in a terminal with a verb, for example corefonts.{note}",
-                       [script], env=env, changes=True)
+                       f"{whose}, {on_wine}. {lacking}, nor a terminal the manager knows: copy "
+                       f"this line and run it in a terminal with a verb, for example corefonts.{note}",
+                       run, env=env, changes=True, risky=risky)
     # The env is in the command, not only the process: gnome-terminal and
     # xfce4-terminal hand the command to a running server, whose environment
-    # it would otherwise get. This winetricks and this Wine come first on PATH.
-    dirs = [str(script.parent)] + ([str(Path(env["WINE"]).parent)] if "WINE" in env else [])
+    # it would otherwise get. This Wine comes first on PATH. The manager's
+    # winetricks is a function running the script with bash, because bash
+    # skips a file on PATH that is not executable, and then ran the system's
+    # winetricks or none (R81).
+    dirs = ([] if own_copy else [str(script.parent)]) \
+        + ([str(Path(env["WINE"]).parent)] if "WINE" in env else [])
     shell_env = dict(env, PATH=":".join([*dirs, os.environ.get("PATH", "/usr/bin:/bin")]))
     message = (f"winetricks for {prefix.name}: type winetricks and a verb, for example "
                "winetricks corefonts")
-    hello = f"echo {shlex.quote(message)}; exec bash -i"
+    function = (f'winetricks() {{ bash {shlex.quote(str(script))} "$@"; }}; export -f winetricks; '
+                if own_copy else "")
+    hello = f"{function}echo {shlex.quote(message)}; exec bash -i"
     argv = [*term, "env", *(f"{k}={v}" for k, v in sorted(shell_env.items())), "bash", "-c", hello]
     return Command("Other", "Winetricks (in a terminal)",
-                   f"{whose}. {lacking}, so this opens a terminal set up for the prefix; "
-                   f"type winetricks and a verb there, for example winetricks corefonts.{note}",
-                   argv, env={}, changes=True)
+                   f"{whose}, {on_wine}. {lacking}, so this opens a terminal set up for the "
+                   f"prefix; type winetricks and a verb there, for example winetricks "
+                   f"corefonts.{note}",
+                   argv, env={}, changes=True, risky=risky)
 
 
 def launch_affinity(prefix, *, wine_build: str | None = None) -> subprocess.Popen:
