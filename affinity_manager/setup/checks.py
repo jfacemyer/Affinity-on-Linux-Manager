@@ -1030,6 +1030,13 @@ class AffinityCheck(Check):
             out.append(Choice("Update a copy instead", "update-copy", v["latest"],
                               tooltip="Clone this prefix and update the clone; this one stays "
                                       "as it is"))
+        # The old Update and AffinityUpdater.sh could do this; New prefix's
+        # Options was the only place left that took a file of one's own (R26).
+        if v.get("version"):
+            out.append(Choice("Update from an installer file of your own…", "update-file",
+                              tooltip="Back up Affinity and its settings, then run the "
+                                      "Affinity setup you choose over it, then check "
+                                      "everything again"))
         if v.get("undo"):
             out.append(Choice(f"Undo update (back to {v['undo']})", "undo", v["undo"],
                               tooltip="Put back the Affinity and settings backed up before the "
@@ -1037,7 +1044,7 @@ class AffinityCheck(Check):
         return out
 
     def choices_label(self, status: Status) -> str:
-        return "Undo update"        # the only choice there is without an update out
+        return "Update…"            # an installer file of one's own, or Undo update
 
     def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
         if key == "update":
@@ -1068,6 +1075,9 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
     before = probe.affinity_version(ctx.prefix)
     found = ctx.options.get("affinity_latest")
     target = (found.get("version") if isinstance(found, dict) else None) or "the current release"
+    own = ctx.options.get("affinity_installer")
+    if isinstance(own, (str, Path)):
+        target = f"the setup in {Path(own).name}"
     made = None
     if backup:
         ctx.log("Backing up Affinity and its settings before the update (Program level)")

@@ -93,8 +93,10 @@ def test_undo_asks_then_points_back(win, monkeypatch):
 def upd(monkeypatch):
     calls = []
     w = types.SimpleNamespace(calls=calls)
-    w._update_affinity_in = lambda name, path, backup, copy_of=None: calls.append(
-        ("update", name, backup, copy_of))
+    w._update_affinity_in = lambda name, path, backup, copy_of=None, installer=None: calls.append(
+        ("update", name, backup, copy_of) + ((installer,) if installer else ()))
+    w._update_affinity_from_file = lambda entry, version: \
+        app.ManagerWindow._update_affinity_from_file(w, entry, version)
     w._undo_affinity_update = lambda name, path: calls.append(("undo", name))
     w.clone_selected = lambda entry, **kw: calls.append(("clone", entry["name"], kw))
     w._update_affinity_copy = lambda entry, target, version: app.ManagerWindow._update_affinity_copy(
@@ -132,3 +134,13 @@ def test_undo_update_asks_first(upd, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: YES))
     app.ManagerWindow.update_affinity(upd, ENTRY, "undo", "3.3.3.5004")
     assert upd.calls == [("undo", "Work")]
+
+
+def test_update_from_an_installer_file_of_his_own(upd, monkeypatch):
+    """R26: the old Update and AffinityUpdater.sh took a file he had."""
+    monkeypatch.setattr(app.QFileDialog, "getOpenFileName",
+                        staticmethod(lambda *a, **k: ("/dl/affinity-x64-3.3.5.exe", "")))
+    monkeypatch.setattr(app.uistate, "remember_dir", lambda *a: None)
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: YES))
+    app.ManagerWindow.update_affinity(upd, ENTRY, "update-file", None)
+    assert upd.calls == [("update", "Work", True, None, "/dl/affinity-x64-3.3.5.exe")]

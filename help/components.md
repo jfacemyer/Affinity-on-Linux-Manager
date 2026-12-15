@@ -88,6 +88,7 @@ Once a day the manager asks Serif's download server which release it is serving 
 
 - **Update to …** first backs up Affinity and its settings (the Affinity + settings level of a backup, a few GB) to your backup location, then opens Serif's setup over the installed Affinity, then checks everything again and sets up whatever the update undid. If the backup cannot be made, nothing is updated.
 - **Update a copy instead** clones the prefix and updates the clone; the prefix you work in stays as it is. When it is done, the manager asks whether to make the copy the Default.
+- **Update from an installer file of your own…** does the same as **Update to …**, with an Affinity installer you already have: a release you kept, or one you downloaded yourself. It is there even when no newer release is out.
 - **Undo update** puts back the Affinity and settings from the backup taken before the last update. The Affinity it replaces is renamed, not deleted. That backup is kept until the next update replaces it, or until you delete it in **Backup / Snapshot…**.
 
 Affinity's own updater works too. The next time the manager checks the prefix it notices the new version, says so above the list, and checks everything again.

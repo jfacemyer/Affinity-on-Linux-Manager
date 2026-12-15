@@ -2346,7 +2346,7 @@ class NewPrefixDialog(SizedDialog):
                 uistate.start_dir("affinity-installer", Path.home()),
                 "Installers (*.exe);;All files (*)")
             if chosen:
-                uistate.remember_dir("affinity-installer", chosen)
+                uistate.remember_dir("installer", chosen)
                 self.own_installer = chosen
                 self.installer.setItemText(self.installer.currentIndex(), chosen)
             elif not self.own_installer:
@@ -7503,6 +7503,9 @@ class ManagerWindow(QMainWindow):
         if choice == "update-copy":
             self._update_affinity_copy(entry, payload, version)
             return
+        if choice == "update-file":
+            self._update_affinity_from_file(entry, version)
+            return
         if choice != "update":
             return
         where = backups.default_location()
@@ -7523,6 +7526,30 @@ class ManagerWindow(QMainWindow):
         elif box.clickedButton() is copy:
             self._update_affinity_copy(entry, payload, version)
 
+    def _update_affinity_from_file(self, entry, version):
+        """Update from an Affinity installer he already has (R26), as the old
+        Update and AffinityUpdater.sh did: the same backup, setup window and
+        checks as Update."""
+        name, path = entry["name"], Path(entry["path"]).expanduser()
+        start = uistate.start_dir("affinity-installer", Path.home())
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, "An Affinity installer", start,
+            "Installers (*.exe);;All files (*)")
+        if not chosen:
+            return
+        uistate.remember_dir("affinity-installer", chosen)
+        where = backups.default_location()
+        if QMessageBox.question(
+                self, "Update Affinity",
+                f"Run {Path(chosen).name} over Affinity {version} in {name}?\n\n"
+                f"First Affinity and its settings are backed up (a few GB) to {where}. Then "
+                "Serif's setup window opens: click Install in it, and Close when it is done. "
+                "Afterwards everything is checked again, and anything the update undid is set "
+                f"up again.\n\nUndo update puts {version} back from that backup.") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        self._update_affinity_in(name, path, backup=True, installer=chosen)
+
     def _update_affinity_copy(self, entry, target, version):
         name = entry["name"]
         self.clone_selected(
@@ -7532,7 +7559,7 @@ class ManagerWindow(QMainWindow):
             then=lambda new_name, new_path: self._update_affinity_in(
                 new_name, Path(new_path), backup=False, copy_of=name))
 
-    def _update_affinity_in(self, name, path, *, backup, copy_of=None):
+    def _update_affinity_in(self, name, path, *, backup, copy_of=None, installer=None):
         activity = liveness.scan(path)
         if activity.state != liveness.QUIET:
             QMessageBox.information(
@@ -7545,6 +7572,8 @@ class ManagerWindow(QMainWindow):
                    "affinity_latest": affinityupdate.latest(),
                    "backup_location": str(backups.default_location()),
                    **StatePanel.check_options()}
+        if installer:
+            options["affinity_installer"] = str(installer)
 
         def work(_progress, note):
             def say(line):
