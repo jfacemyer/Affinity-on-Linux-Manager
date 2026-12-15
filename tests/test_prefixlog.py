@@ -76,8 +76,8 @@ def test_an_operation_starting_on_a_full_log_quotes_its_own_lines(tmp_path, monk
     prefixlog.write("P", "x" * 200)
     start = prefixlog.begin("P", "Install")
     prefixlog.write("P", "step one")
-    assert "=== Install ===" in prefixlog.read_from("P", start)
-    assert "step one" in prefixlog.read_from("P", start)
+    assert "=== Install ===" in _since(start)
+    assert "step one" in _since(start)
 
 
 def test_a_log_that_rotated_during_the_operation_is_read_from_its_start(tmp_path, monkeypatch):
@@ -87,4 +87,12 @@ def test_a_log_that_rotated_during_the_operation_is_read_from_its_start(tmp_path
     start = prefixlog.begin("P", "Install")
     prefixlog.write("P", "y" * 200)              # the log fills up
     prefixlog.write("P", "last words")           # and rotates here
-    assert "last words" in prefixlog.read_from("P", start)
+    assert "last words" in _since(start)
+
+
+def _since(start):
+    """The window's reading of an operation's part of the log (_log_tail),
+    which is where the offset is used."""
+    from affinity_manager import prefixlog
+    import AffinityLinuxManager as app
+    return app.ManagerWindow._log_tail({"log": str(prefixlog.path_for("P")), "log_offset": start})

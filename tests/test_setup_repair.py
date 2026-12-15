@@ -466,9 +466,9 @@ def test_a_verb_that_failed_twice_but_installed_counts_as_done(env):
     wine = InstallsButFails(fails=5)
     env.ctx.options["run"] = wine
     checks.fix(env.ctx, ["msxml"])
-    assert len(wine.verbs()) == 2
+    assert len(wine.verbs()) == 1               # O5: there after the first failure, no second run
     assert state(env, "msxml") is State.OK
-    assert any("counts as done" in line for line in env.log)
+    assert any("what it installs is there" in line for line in env.log)
 
 
 def test_a_stray_upper_case_temp_folder_is_folded_back(env):

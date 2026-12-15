@@ -5027,6 +5027,11 @@ class ManagerWindow(QMainWindow):
         if not path or offset is None:
             return ""
         try:
+            # A log that rotated during the operation is shorter than where it
+            # began: what the operation wrote since is the whole of the new one
+            # (R55).
+            if offset > os.path.getsize(path):
+                offset = 0
             with open(path, "r", encoding="utf-8", errors="replace") as f:
                 f.seek(offset)
                 text = f.read(limit).strip()

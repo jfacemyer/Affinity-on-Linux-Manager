@@ -42,7 +42,7 @@ MANAGER_SUBDIR = "Manager"
 RESERVED_DIRS = (MANAGER_SUBDIR, "Store", "Backups")
 # An AppImage install's siblings (appimage.SIBLINGS, spelled here because
 # appimage imports this module).
-RESERVED_SUFFIXES = (".previous", ".backups", ".upgrading", ".installing",
+RESERVED_SUFFIXES = (".previous", ".backups", ".lock", ".upgrading", ".installing",
                      ".switching", ".removing")
 
 
