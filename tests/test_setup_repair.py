@@ -243,6 +243,81 @@ def test_winmetadata_installs_and_moves_wines_shadows_aside(env):
     assert not (folder / "Windows.Foundation.winmd").exists()   # only the combined file is taken
 
 
+GENERATED = b"MZ generated from Wine's IDL"
+
+
+def ship_winmd(env, data=GENERATED):
+    """The prefix's Wine build ships its own Windows.winmd (builder 0183)."""
+    shipped = (env.prefix / "Affinity-on-Linux-Wine").resolve() / checks.SHIPPED_WINMD
+    shipped.parent.mkdir(parents=True, exist_ok=True)
+    shipped.write_bytes(data)
+    return shipped
+
+
+def test_winmetadata_takes_the_wine_builds_own_file_without_downloading(env):
+    folder = env.prefix / "drive_c/windows/system32/WinMetadata"
+    (folder / "Windows.winmd").unlink()
+    ship_winmd(env)
+    fetched = []
+    env.ctx.options["fetch"] = lambda url, *a: fetched.append(url)
+    assert state(env, "winmetadata") is State.MISSING
+    checks.fix(env.ctx, ["winmetadata"])
+    assert (folder / "Windows.winmd").read_bytes() == GENERATED
+    assert fetched == []
+    comp = next(c for c in checks.components() if c.key == "winmetadata")
+    assert comp.status(env.ctx) == Status(State.OK, "Windows.winmd, from the Wine build")
+
+
+def test_the_third_party_file_is_offered_the_builds_own_as_an_update(env):
+    ship_winmd(env)
+    comp = next(c for c in checks.components() if c.key == "winmetadata")
+    status = comp.status(env.ctx)
+    assert status.state is State.OUTDATED and "third-party" in status.detail
+    assert checks.fix(env.ctx, include_updates=False) == []     # never done unasked
+    checks.fix(env.ctx, ["winmetadata"])                          # Update
+    folder = env.prefix / "drive_c/windows/system32/WinMetadata"
+    assert (folder / "Windows.winmd").read_bytes() == GENERATED
+    assert state(env, "winmetadata") is State.OK
+
+
+def test_without_a_shipped_file_the_pinned_download_is_still_used(env):
+    folder = env.prefix / "drive_c/windows/system32/WinMetadata"
+    (folder / "Windows.winmd").unlink()
+    checks.fix(env.ctx, ["winmetadata"])
+    assert (folder / "Windows.winmd").read_bytes() == WINMD
+    assert state(env, "winmetadata") is State.OK
+    assert any("downloaded" in line for line in env.log)
+
+
+def test_two_metadata_folders_are_merged_into_one(env):
+    """wine.inf makes winmetadata; the manager used to place its file in a
+    second folder, WinMetadata, and Wine read only one of the two."""
+    sys32 = env.prefix / "drive_c/windows/system32"
+    wines = sys32 / "winmetadata"
+    wines.mkdir()
+    (wines / "windows.storage.winmd").write_bytes(b"wine's")
+    assert state(env, "winmetadata") is State.BROKEN
+    checks.fix(env.ctx, ["winmetadata"])
+    assert [p.name for p in checks.metadata_folders(env.prefix)] == ["WinMetadata"]
+    kept = sys32 / "WinMetadata"
+    assert (kept / "Windows.winmd").read_bytes() == WINMD
+    assert (kept / ".wine-shadowed" / "winmetadata" / "windows.storage.winmd").exists()
+    assert state(env, "winmetadata") is State.OK
+
+
+def test_the_file_goes_into_wines_own_folder_when_that_is_the_only_one(env):
+    sys32 = env.prefix / "drive_c/windows/system32"
+    (sys32 / "WinMetadata" / "Windows.winmd").unlink()
+    (sys32 / "WinMetadata").rmdir()
+    (sys32 / "winmetadata").mkdir()
+    (sys32 / "winmetadata" / "windows.foundation.winmd").write_bytes(b"wine's")
+    checks.fix(env.ctx, ["winmetadata"])
+    assert [p.name for p in checks.metadata_folders(env.prefix)] == ["winmetadata"]
+    assert (sys32 / "winmetadata" / "Windows.winmd").read_bytes() == WINMD
+    assert (sys32 / "winmetadata" / ".wine-shadowed" / "windows.foundation.winmd").exists()
+    assert state(env, "winmetadata") is State.OK
+
+
 FACADES = {"System.Runtime.WindowsRuntime": b"MZ winrt", "System.Runtime.WindowsRuntime.UI.Xaml": b"MZ xaml"}
 NDP48 = b"MZ ndp48"
 
@@ -561,6 +636,24 @@ def test_a_missing_wine_link_is_made_to_the_shared_build(wine_env):
     assert [a[1:] for a in env.calls] == [["wineboot", "-u"], ["-w"]]
     winmd = env.prefix / "drive_c/windows/system32/WinMetadata"
     assert (winmd / ".wine-shadowed/windows.foundation.winmd").exists()
+    assert state(env, "winmetadata") is State.OK
+
+
+def test_wineboot_making_its_own_folder_is_merged_after_an_update(wine_env):
+    """A wineboot whose winmetadata lands beside the manager's WinMetadata
+    (Python's mkdir is case-sensitive; Wine's lookup is not)."""
+    env = wine_env
+
+    def run(argv, **kw):
+        env.calls.append(argv)
+        if argv[1:] == ["wineboot", "-u"]:
+            wines = env.prefix / "drive_c/windows/system32/winmetadata"
+            wines.mkdir(exist_ok=True)
+            (wines / "windows.foundation.winmd").write_bytes(b"w")
+    env.ctx.options["run"] = run
+    (env.prefix / "Affinity-on-Linux-Wine").unlink()
+    checks.fix(env.ctx, ["wine"])
+    assert [p.name for p in checks.metadata_folders(env.prefix)] == ["WinMetadata"]
     assert state(env, "winmetadata") is State.OK
 
 

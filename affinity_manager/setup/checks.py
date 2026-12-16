@@ -565,14 +565,11 @@ def update_prefix(ctx: Context, wine_dir: Path) -> None:
                timeout=WINEBOOT_TIMEOUT, check=False, capture_output=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError(f"wineboot did not finish: {exc}") from exc
-    folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
-    if (folder / "Windows.winmd").is_file():
-        moved = shadowing_winmds(folder)
+    if (metadata_folder(ctx.prefix) / "Windows.winmd").is_file():
+        merge_metadata_folders(ctx)
+        moved = move_shadows_aside(metadata_folder(ctx.prefix))
         if moved:
-            (folder / ".wine-shadowed").mkdir(exist_ok=True)
-            for name in moved:
-                (folder / name).replace(folder / ".wine-shadowed" / name)
-            ctx.log(f"Moved aside the {len(moved)} winmd files wineboot put back")
+            ctx.log(f"Moved aside the {moved} winmd files wineboot put back")
 
 
 def is_wine_builtin(path: Path) -> bool:
@@ -924,6 +921,67 @@ def choose(ctx: Context, key: str, choice: str, payload: object) -> list[str]:
     return by_key[key].choose(ctx, choice, payload)
 
 
+# Where a Wine build from our builder keeps the combined Windows.winmd it
+# generates from Wine's own IDL (builder patch 0183), relative to the build.
+SHIPPED_WINMD = Path("share") / "wine" / "winmd" / "Windows.winmd"
+SHADOWED = ".wine-shadowed"
+
+
+def shipped_winmd(prefix: Path) -> Path | None:
+    """The Windows.winmd the prefix's Wine build ships, if it ships one.
+    Builds before it do not: the catalog's pinned download stands in."""
+    link = store.wine_link(prefix)
+    if link is None:
+        return None
+    path = link / SHIPPED_WINMD
+    return path if path.is_file() else None
+
+
+def metadata_folders(prefix: Path) -> list[Path]:
+    """Every folder in system32 named WinMetadata in any case. Wine looks
+    the folder up whatever its case and reads only one of them, whichever
+    its directory listing gives first; Python is case-sensitive, so placing
+    the file in WinMetadata beside wine.inf's winmetadata made a second
+    folder that Wine never read."""
+    sys32 = prefix / "drive_c" / "windows" / "system32"
+    try:
+        return sorted(p for p in sys32.iterdir()
+                      if p.name.lower() == "winmetadata" and p.is_dir())
+    except OSError:
+        return []
+
+
+def metadata_folder(prefix: Path) -> Path:
+    """The folder to use: the one holding Windows.winmd, else the one there
+    is (wine.inf makes winmetadata), else a new WinMetadata."""
+    folders = metadata_folders(prefix)
+    for folder in folders:
+        if (folder / "Windows.winmd").is_file():
+            return folder
+    if folders:
+        return folders[0]
+    return prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
+
+
+def merge_metadata_folders(ctx: Context) -> None:
+    """Leave one metadata folder: each other one is moved whole into the
+    kept folder's .wine-shadowed, where Wine does not look (it reads only
+    the .winmd files directly in the folder). Nothing is deleted."""
+    keep = metadata_folder(ctx.prefix)
+    for folder in metadata_folders(ctx.prefix):
+        if folder == keep:
+            continue
+        aside = keep / SHADOWED
+        aside.mkdir(exist_ok=True)
+        dest = aside / folder.name
+        n = 1
+        while dest.exists():
+            n += 1
+            dest = aside / f"{folder.name}-{n}"
+        folder.replace(dest)
+        ctx.log(f"Moved the second metadata folder, {folder.name}, into {keep.name}/{SHADOWED}")
+
+
 def shadowing_winmds(folder: Path) -> list[str]:
     """Wine's own per-namespace files (windows.storage.winmd and the rest,
     lower case, from wine.inf), which RoResolveNamespace finds before the
@@ -934,38 +992,64 @@ def shadowing_winmds(folder: Path) -> list[str]:
                   if p.suffix.lower() == ".winmd" and p.name != "Windows.winmd")
 
 
+def move_shadows_aside(folder: Path) -> int:
+    """Move the shadowing files into .wine-shadowed: they are Wine's, and
+    wineboot puts them back whenever the prefix is updated."""
+    moved = shadowing_winmds(folder)
+    if moved:
+        (folder / SHADOWED).mkdir(exist_ok=True)
+        for name in moved:
+            (folder / name).replace(folder / SHADOWED / name)
+    return len(moved)
+
+
 class WinMetadataCheck(Check):
     def status(self, ctx: Context) -> Status:
-        art = _cat(ctx)["winmetadata"]
-        folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
-        winmd = folder / "Windows.winmd"
-        shadows = shadowing_winmds(folder)
+        folders = metadata_folders(ctx.prefix)
+        if len(folders) > 1:
+            names = ", ".join(f.name for f in folders)
+            return Status(State.BROKEN, f"two metadata folders ({names}); Wine reads only one, "
+                          "so documents handed to Affinity may never open")
+        winmd = metadata_folder(ctx.prefix) / "Windows.winmd"
+        shadows = shadowing_winmds(winmd.parent)
         if not winmd.is_file():
             return Status(State.MISSING, "Windows.winmd is not installed")
         if shadows:
             return Status(State.BROKEN, f"{len(shadows)} per-namespace files shadow Windows.winmd, "
                           "so documents handed to Affinity never open")
-        if _sha(winmd) != art.files["Windows.winmd"]:
+        have = _sha(winmd)
+        shipped = shipped_winmd(ctx.prefix)
+        if shipped is not None:
+            if have == _sha(shipped):
+                return Status(State.OK, "Windows.winmd, from the Wine build")
+            if have == _cat(ctx)["winmetadata"].files["Windows.winmd"]:
+                return Status(State.OUTDATED, "Windows.winmd, the third-party copy",
+                              available="the one this Wine build ships")
+            return Status(State.OUTDATED, "Windows.winmd, not the one this Wine build ships",
+                          available="the one this Wine build ships")
+        if have != _cat(ctx)["winmetadata"].files["Windows.winmd"]:
             return Status(State.BROKEN, "Windows.winmd is not the pinned file")
         return Status(State.OK, "Windows.winmd")
 
     def install(self, ctx: Context) -> None:
-        """The combined Windows.winmd, and Wine's shadowing files moved aside
-        (into .wine-shadowed, as the installer does: they are Wine's, and
-        wineboot puts them back whenever the prefix is updated, which is why
-        this check exists)."""
+        """The combined Windows.winmd -- the one the Wine build ships, else
+        the catalog's pinned download -- in the one metadata folder, and
+        Wine's shadowing files moved aside (into .wine-shadowed, as the
+        installer does: they are Wine's, and wineboot puts them back
+        whenever the prefix is updated, which is why this check exists)."""
         require_quiet(ctx.prefix)
-        source = _piece(ctx, "winmetadata") / "Windows.winmd"
-        folder = ctx.prefix / "drive_c" / "windows" / "system32" / "WinMetadata"
+        shipped = shipped_winmd(ctx.prefix)
+        if shipped is not None:
+            source, where = shipped, "from the Wine build"
+        else:
+            source, where = _piece(ctx, "winmetadata") / "Windows.winmd", "downloaded"
+        merge_metadata_folders(ctx)
+        folder = metadata_folder(ctx.prefix)
         _place(source, folder / "Windows.winmd")
-        aside = folder / ".wine-shadowed"
-        moved = shadowing_winmds(folder)
+        moved = move_shadows_aside(folder)
         if moved:
-            aside.mkdir(exist_ok=True)
-            for name in moved:
-                (folder / name).replace(aside / name)
-            ctx.log(f"Moved {len(moved)} of Wine's per-namespace winmd files aside")
-        ctx.log("Installed Windows.winmd")
+            ctx.log(f"Moved {moved} of Wine's per-namespace winmd files aside")
+        ctx.log(f"Installed Windows.winmd ({where})")
 
 
 # The two .NET Framework assemblies winetricks' dotnet48 leaves out: Microsoft's

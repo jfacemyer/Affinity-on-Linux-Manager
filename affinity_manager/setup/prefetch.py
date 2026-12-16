@@ -40,14 +40,22 @@ class Stopped(Exception):
 
 def jobs(ctx: Context, skip: Collection[str] = ()) -> list[tuple[str, Callable]]:
     """[(what, fetch(progress))] still to download for this install, in order."""
-    from .checks import _base, _cat  # checks imports this module
+    from .checks import (  # checks imports this module
+        SHIPPED_WINMD,
+        _base,
+        _cat,
+        shipped_winmd,
+    )
     cat = _cat(ctx)
     base = _base(ctx)
     fetch = ctx.options.get("fetch")
     out: list[tuple[str, Callable]] = []
+    wine_ships_winmd = shipped_winmd(ctx.prefix) is not None
     for key in ORDER:
         if key in skip:
             continue
+        if key == "winmetadata" and wine_ships_winmd:
+            continue        # the Wine build brings its own Windows.winmd
         if key == "affinity":
             if not probe.has_affinity(ctx.prefix):
                 out.append(("Affinity's installer",
@@ -58,6 +66,9 @@ def jobs(ctx: Context, skip: Collection[str] = ()) -> list[tuple[str, Callable]]
             art = (cat.wine_by_id(wanted) if isinstance(wanted, str) else None) \
                 or cat.recommended_wine()
             name = f"Wine {art.id}"
+            # A build whose catalog entry pins its generated Windows.winmd
+            # brings it along: the third-party download is not needed.
+            wine_ships_winmd = wine_ships_winmd or SHIPPED_WINMD.as_posix() in art.files
         else:
             art = cat.pieces.get(key)
             if art is None:
