@@ -30,8 +30,13 @@ from . import affinity_setup, store
 from .engine import Cancelled, Context
 
 # In the order the install's steps need them.
-ORDER = ("wine", "winetricks", "winmetadata", "affinity", "webview2",
+# WebView2's is the Fixed Version runtime; the Evergreen setup, its fallback,
+# is downloaded by its step only if it is needed.
+ORDER = ("wine", "winetricks", "winmetadata", "affinity", "webview2-fixed",
          "vkd3d-proton", "loader", "document-title", "launcher")
+# The install row a download belongs to, where the two names differ: leaving
+# the row out (skip) leaves its download out too.
+ROW = {"webview2-fixed": "webview2"}
 
 
 class Stopped(Exception):
@@ -52,7 +57,7 @@ def jobs(ctx: Context, skip: Collection[str] = ()) -> list[tuple[str, Callable]]
     out: list[tuple[str, Callable]] = []
     wine_ships_winmd = shipped_winmd(ctx.prefix) is not None
     for key in ORDER:
-        if key in skip:
+        if key in skip or ROW.get(key, key) in skip:
             continue
         if key == "winmetadata" and wine_ships_winmd:
             continue        # the Wine build brings its own Windows.winmd

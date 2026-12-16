@@ -13,6 +13,10 @@ The smaller pieces (vkd3d-proton, the loader...) are unpacked here too and
 copied from here into each prefix, because they have to sit beside
 Affinity.exe; the store is then where a repair copies them from.
 
+Microsoft's Fixed Version WebView2 runtime (webview2-fixed) is used in
+place, like Wine: each prefix's WebView2 policy names its folder here, so a
+version that a prefix names is never removed (webview2_users).
+
 Nothing is removed while a prefix still links to it. A build no prefix uses
 is offered in Clean; it is never deleted behind the user's back.
 """
@@ -262,6 +266,43 @@ def extract(archive: Path, dest: Path, top: str = "") -> None:
                 raise StoreError(f"the archive has a device or other special file: {member.name}")
 
 
+def extract_cab(archive: Path, dest: Path, top: str = "") -> None:
+    """Unpack a Microsoft cabinet into dest, which must not exist yet, with
+    cabextract (a host tool the manager already asks for). cabextract itself
+    refuses absolute and ../ names; what it wrote is checked again here, and
+    everything must sit in the cabinet's one top folder, which becomes dest."""
+    tool = shutil.which("cabextract")
+    if tool is None:
+        raise StoreError(f"Unpacking {archive.name} needs cabextract, which is not installed.")
+    work = dest.with_name(dest.name + ".cab")
+    _discard(work)
+    work.mkdir(parents=True)
+    try:
+        # Microsoft's cabinets carry a signature after the data, which
+        # cabextract reports as "extra bytes" on stderr and otherwise ignores.
+        done = subprocess.run([tool, "-q", "-d", str(work), str(archive)],
+                              capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise StoreError(f"cabextract could not unpack {archive.name}: "
+                             f"{(done.stderr or done.stdout).strip()[-300:]}")
+        for folder, dirs, files in os.walk(work):
+            for name in (*dirs, *files):
+                p = Path(folder) / name
+                if p.is_symlink() or not (p.is_dir() or p.is_file()):
+                    raise StoreError(f"the archive has a link or special file: {p.relative_to(work)}")
+        source = work
+        if top:
+            stray = sorted(p.name for p in work.iterdir() if p.name != top)
+            if stray:
+                raise StoreError(f"the archive has {stray[0]} outside its folder {top}/")
+            source = work / top
+            if not source.is_dir():
+                raise StoreError(f"the archive has no folder {top}/")
+        source.rename(dest)
+    finally:
+        _discard(work)
+
+
 def _set_writable(tree: Path, writable: bool) -> None:
     for folder, dirs, files in os.walk(tree, topdown=False):
         for name in files:
@@ -289,6 +330,8 @@ def unpack(art: Artifact, progress: Progress | None = None, fetch=_default_fetch
     try:
         if art.is_archive:
             extract(archive, partial, art.top)
+        elif art.is_cab:
+            extract_cab(archive, partial, art.top)
         else:
             partial.mkdir(parents=True)
             shutil.copyfile(archive, partial / art.file_name)

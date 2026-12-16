@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import maintenance
-from .setup import affinity_setup, store
+from .setup import affinity_setup, store, webview2
 from .setup.catalog import Catalog
 
 WINE, PIECES, DOWNLOADS, INSTALLERS, OTHER = (
@@ -203,6 +203,13 @@ def inventory(prefixes: Iterable[Path], catalog: Catalog | None, base: Path | No
                     out.append(Entry(PIECES, title, d, maintenance._du(d),
                                      "Current: installs and updates copy it from here", None,
                                      "the manager installs this version", _when("Unpacked", d)))
+                elif kind_dir.name == webview2.STORE_KIND and webview2.users(d, prefixes):
+                    # Used in place, like Wine: the prefixes' WebView2 policy names it.
+                    out.append(Entry(PIECES, title, d, maintenance._du(d),
+                                     f"Used by {_names(webview2.users(d, prefixes), names)} "
+                                     "for Affinity's Help", None,
+                                     "a prefix uses it: Update its WebView2 row first",
+                                     _when("Unpacked", d)))
                 elif catalog is not None:
                     out.append(Entry(PIECES, title, d, maintenance._du(d),
                                      "An older version the manager no longer installs; prefixes "

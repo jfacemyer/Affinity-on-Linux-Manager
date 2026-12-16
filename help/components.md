@@ -115,6 +115,10 @@ Affinity's own updater works too. The next time the manager checks the prefix it
 
 Microsoft's WebView2: the Edge browser engine that Windows programs build in to show web pages inside their own windows. Affinity draws its Help window with it. Affinity works without it, but Help stays empty.
 
+The manager uses Microsoft's **Fixed Version** runtime: it is downloaded from Microsoft once, unpacked into the manager's shared store and used from there by every prefix, so nothing is installed inside the prefix and Microsoft's Edge updater never runs. The row then reads "Fixed Version, shared". If it cannot be had, the manager runs Microsoft's usual WebView2 setup in the prefix instead, as it did before. A prefix that already has that runtime keeps it. When a newer manager pins a newer runtime, the row offers **Update**; the older one stays in the store until **Clean** removes it, and is never removed while a prefix uses it.
+
+Either way, the runtime is set to run as Windows 7: as Windows 11 its browser process crashes, Help stays empty, and Affinity can close on the next opening of Help.
+
 Project: [WebView2](https://developer.microsoft.com/microsoft-edge/webview2)
 
 ### Native images
