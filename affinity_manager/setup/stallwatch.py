@@ -209,14 +209,75 @@ def end_step(prefix: Path, proc_root: str = "/proc", grace: float = 5.0) -> list
     return [p.pid for p in procs]
 
 
+# x86-64 numbers of the calls a stuck thread is usually in.
+SYSCALLS = {0: "read", 7: "poll", 16: "ioctl", 23: "select", 35: "nanosleep",
+            45: "recvfrom", 47: "recvmsg", 61: "wait4", 202: "futex",
+            230: "clock_nanosleep", 232: "epoll_wait", 270: "pselect6",
+            271: "ppoll", 281: "epoll_pwait", 441: "epoll_pwait2"}
+# Calls whose first argument is a file descriptor worth naming.
+FD_CALLS = {"read", "ioctl", "recvfrom", "recvmsg", "epoll_wait", "epoll_pwait",
+            "epoll_pwait2"}
+
+
+def _unix_sockets(proc_root: str) -> dict[str, str]:
+    """socket inode -> its path, for naming the X display or wineserver."""
+    names: dict[str, str] = {}
+    try:
+        for line in Path(proc_root, "net", "unix").read_text(errors="replace").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 8:
+                names[parts[6]] = parts[7]
+    except OSError:
+        pass
+    return names
+
+
+def thread_call(task: Path, fds: Path, sockets: dict[str, str]) -> str:
+    """The system call a thread is in, read from /proc without stopping it
+    (a parent may read its own descendants' under Yama scope 1). A wait on
+    the X display tells an input-method or X hang from a Wine lock, which a
+    wchan of futex_wait cannot. "" when it cannot be read."""
+    try:
+        fields = (task / "syscall").read_text(errors="replace").split()
+    except OSError:
+        return ""
+    if not fields or fields[0] == "running":
+        return "running" if fields else ""
+    try:
+        nr = int(fields[0])
+    except ValueError:
+        return ""
+    if nr < 0:
+        return "user"
+    name = SYSCALLS.get(nr, f"sys{nr}")
+    if name in FD_CALLS and len(fields) > 1:
+        try:
+            target = os.readlink(fds / str(int(fields[1], 16)))
+        except (OSError, ValueError):
+            return name
+        if target.startswith("socket:["):
+            target = sockets.get(target[8:-1], "socket")
+        name += f"({_short(target)})"
+    return name
+
+
+def _short(target: str) -> str:
+    """The last two parts of a path: .X11-unix/X0, dev/ntsync, wineserver's
+    socket; anything else (pipe:[..]) as it is."""
+    parts = [p for p in target.split("/") if p]
+    return "/".join(parts[-2:]) if len(parts) > 1 else target
+
+
 def snapshot(prefix: Path, proc_root: str = "/proc") -> list[str]:
-    """Every program in the prefix, its CPU, and what its threads wait on:
-    for the log, so a stopped run says why."""
+    """Every program in the prefix, its CPU, and what its threads wait on
+    (state, kernel wait channel and system call): for the log, so a stopped
+    run says why."""
     try:
         hz = os.sysconf("SC_CLK_TCK")
     except (ValueError, OSError):
         hz = 100
     lines = []
+    sockets = _unix_sockets(proc_root)
     for p in liveness.scan(prefix, proc_root, wine_only=False).procs:
         base = Path(proc_root, str(p.pid))
         try:
@@ -233,7 +294,8 @@ def snapshot(prefix: Path, proc_root: str = "/proc") -> list[str]:
                     chan = (task / "wchan").read_text(errors="replace").strip() or "-"
                 except (OSError, IndexError):
                     continue
-                key = f"{state}:{chan}"
+                call = thread_call(task, base / "fd", sockets)
+                key = f"{state}:{chan}" + (f":{call}" if call else "")
                 waits[key] = waits.get(key, 0) + 1
         except OSError:
             pass

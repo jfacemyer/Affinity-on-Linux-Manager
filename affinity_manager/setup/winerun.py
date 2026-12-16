@@ -15,6 +15,11 @@ What is carried over from the old installer, each one learned the hard way:
 - The .NET verbs run without --force, so a verb winetricks can see is done is
   skipped rather than re-running the chain where Wine wedges (the 64-bit
   ngen.exe that never returns).
+- Runs nobody types into have no input method (XMODIFIERS=@im=none). An X
+  input method such as fcitx5 makes every Wine thread do a handshake with it
+  as the thread starts; one vc_redist run hung at exactly that point
+  (docs: the install-stalls notes, I1). Installers have no use for one;
+  winecfg and the Winetricks window, which someone may type into, keep it.
 - One retry after a failure, from a quiet prefix. A run that has stopped
   doing anything is taken to be stuck and stopped after a few minutes
   (stallwatch), and the retry runs it again; a hard limit of 45 minutes per
@@ -49,8 +54,10 @@ def wine_dir(prefix: Path) -> Path:
     return target
 
 
-def env(prefix: Path, wine: Path) -> dict[str, str]:
+def env(prefix: Path, wine: Path, unattended: bool = False) -> dict[str, str]:
     e = dict(os.environ)
+    if unattended:
+        e["XMODIFIERS"] = "@im=none"
     e.update(WINEPREFIX=str(prefix), WINEDEBUG="-all",
              WINE=str(wine / "bin" / "wine"), WINESERVER=str(wine / "bin" / "wineserver"),
              PATH=f"{wine / 'bin'}:{e.get('PATH', '')}",
@@ -119,11 +126,11 @@ def run(ctx: Context, argv: list[str], *, timeout: int = HARD_LIMIT, watch: bool
         log.write(f"\n$ {' '.join(argv)}\n")
         log.flush()
         if watch and not callable(ctx.options.get("run")):
-            return _watched(ctx, argv, env(ctx.prefix, wine), log, timeout,
+            return _watched(ctx, argv, env(ctx.prefix, wine, unattended=True), log, timeout,
                             (Path(ctx.prefix) / LOG_NAME, *extra), count_compiler,
                             what or Path(argv[0]).name)
         try:
-            result = _runner(ctx)(argv, env=env(ctx.prefix, wine), timeout=timeout,
+            result = _runner(ctx)(argv, env=env(ctx.prefix, wine, unattended=watch), timeout=timeout,
                                   stdout=log, stderr=subprocess.STDOUT, check=False)
         except subprocess.TimeoutExpired:
             log.write(f"(stopped after {timeout} s)\n")

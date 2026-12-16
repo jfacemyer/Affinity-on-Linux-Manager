@@ -125,6 +125,52 @@ def test_the_snapshot_says_what_each_program_waits_on(proc):
     assert "S:ntsync_schedule.isra.0 x1" in lines[0] and "CPU 0.2 s" in lines[0]
 
 
+def test_the_snapshot_names_the_call_and_what_it_waits_on(proc):
+    """I1: an X or input-method wait must be told from a Wine lock without
+    stopping the program. The X display's socket is named through
+    /proc/net/unix, ntsync's device through the fd link."""
+    import os
+    pid = proc.spawn("vc_redist.x86.e", r"Y:\vcrun2022\vc_redist.x86.exe", 0.1)
+    base = Path(proc.root, str(pid))
+    for tid, call in ((pid + 1000, "0 0x5 0x7ffd 0x1 0 0 0x7ffd 0x7f"),
+                      (pid + 1001, "16 0x9 0x40084e0d 0x7ffd 0 0 0 0x7ffd 0x7f"),
+                      (pid + 1002, "202 0x7f00 0x80 0 0 0 0 0x7ffd 0x7f"),
+                      (pid + 1003, "-1 0x7ffd 0x7f")):
+        task = base / "task" / str(tid)
+        task.mkdir()
+        (task / "stat").write_text((base / "stat").read_text())
+        (task / "wchan").write_text("x")
+        (task / "syscall").write_text(call + "\n")
+    (base / "fd").mkdir()
+    os.symlink("socket:[4242]", base / "fd" / "5")
+    os.symlink("/dev/ntsync", base / "fd" / "9")
+    (Path(proc.root) / "net").mkdir(exist_ok=True)
+    (Path(proc.root) / "net" / "unix").write_text(
+        "Num RefCount Protocol Flags Type St Inode Path\n"
+        "0000: 00000003 00000000 00000000 0001 03 4242 /tmp/.X11-unix/X0\n")
+    line = stallwatch.snapshot(proc.prefix, proc_root=proc.root)[0]
+    assert "S:x:read(.X11-unix/X0) x1" in line
+    assert "S:x:ioctl(dev/ntsync) x1" in line
+    assert "S:x:futex x1" in line and "S:x:user x1" in line
+    # the main thread has no syscall file to read: state and wchan alone
+    assert "S:ntsync_schedule.isra.0 x1" in line
+
+
+def test_setup_runs_have_no_input_method_but_windows_people_type_in_keep_it(tmp_path):
+    """I1: every Wine thread's XOpenIM handshake with fcitx5 or ibus is where
+    the one vc_redist hang stopped; installers need no input method."""
+    from affinity_manager.setup import winerun
+    assert winerun.env(tmp_path, tmp_path, unattended=True)["XMODIFIERS"] == "@im=none"
+    assert winerun.env(tmp_path, tmp_path).get("XMODIFIERS") != "@im=none"
+
+
+def test_a_watched_run_gets_the_unattended_environment(wine, monkeypatch):
+    seen = []
+    monkeypatch.setattr(winerun, "_watched", lambda ctx, argv, environ, *a: seen.append(environ) or True)
+    assert winerun.run(wine.ctx, ["true"]) is True
+    assert seen[0]["XMODIFIERS"] == "@im=none"
+
+
 @pytest.fixture
 def wine(tmp_path, monkeypatch):
     prefix = tmp_path / "prefix"
