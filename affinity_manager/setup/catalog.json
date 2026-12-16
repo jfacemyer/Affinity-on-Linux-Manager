@@ -172,7 +172,7 @@
       "files": {
         "Windows.winmd": "e74592f1e74a77058d041f9c018bd30ffd10628bc839b451742a19680823098a"
       },
-      "note": "WinRT metadata for the document handoff and the Canva sign-in. To be generated in our Wine build (item 6)."
+      "note": "WinRT metadata for the document handoff and the Canva sign-in, for Wine builds that do not ship their own share/wine/winmd/Windows.winmd (generated from Wine's IDL since builder patch 0183)."
     },
     "winetricks": {
       "id": "20260125",

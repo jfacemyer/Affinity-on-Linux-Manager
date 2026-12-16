@@ -101,6 +101,22 @@ def test_the_queue_fetches_in_the_install_order_and_skips_what_is_there(cache, m
                      "vkd3d-proton.bin", "launcher.bin"]
 
 
+def test_no_winmd_download_when_the_wine_build_ships_one(cache, monkeypatch):
+    """A build whose catalog entry pins its generated Windows.winmd brings it
+    along: the third-party download is left out of the queue."""
+    pieces = {k: plain(k, k.encode() * 50, f"{k}.bin") for k in ("winetricks", "winmetadata")}
+    wine = catalog.WineBuild(kind="wine", id="12.0-rc1-r7", version="12.0-rc1", revision=7,
+                             url="https://e.org/wine.tar.xz", sha256=sha(b"wine" * 50), size=200,
+                             top="", files={"share/wine/winmd/Windows.winmd": "b" * 64},
+                             recommended=True)
+    cat = catalog.Catalog(wine=(wine,), pieces=pieces)
+    monkeypatch.setattr(affinity_setup, "prefetch_installer", lambda ctx, progress: None)
+    ctx = Context(prefix=cache / "p", options={"catalog": cat, "base": cache / "base"},
+                  log=lambda line: None)
+    assert [name for name, _ in prefetch.jobs(ctx)] == ["Wine 12.0-rc1-r7", "winetricks.bin (1)",
+                                                        "Affinity's installer"]
+
+
 def test_cancelling_the_install_stops_the_queue(cache):
     art = plain("webview2", b"z" * 10, "w.exe")
     stop = []

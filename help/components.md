@@ -86,7 +86,7 @@ On a laptop whose screen runs on the integrated GPU while a separate, faster one
 
 ### WinRT metadata
 
-Windows Runtime metadata (the .winmd files): descriptions of Windows' newer system interfaces, which .NET programs read before they can call them. Affinity uses them to hand a document opened from the file manager to the Affinity already running, and to receive the Canva sign-in from the browser. Wine does not include them, so the manager adds them.
+Windows Runtime metadata (the .winmd files): descriptions of Windows' newer system interfaces, which .NET programs read before they can call them. Affinity uses them to hand a document opened from the file manager to the Affinity already running, and to receive the Canva sign-in from the browser. Wine's own cover only a part, so the manager adds a combined file: the Wine build's own, or a download for older builds.
 
 ### .NET WinRT facades
 
