@@ -194,7 +194,21 @@
       "files": {
         "MicrosoftEdgeWebView2RuntimeInstallerX64.exe": "e6d4f8887e57d9772cd301b2e1e1d46be67ac991bd194c84ab8f10fe850f8bb6"
       },
-      "note": "The standalone WebView2 Runtime installer, for Affinity's Help. Installs runtime 142.0.3595.94."
+      "note": "The standalone WebView2 Runtime installer, for Affinity's Help. Installs runtime 142.0.3595.94. Only the fallback since A4: used when the Fixed Version runtime below cannot be."
+    },
+    "webview2-fixed": {
+      "id": "159.0.4402.55",
+      "version": "159.0.4402.55",
+      "url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/23187849-6448-4ddb-a795-f73e2e5381e5/Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64.cab",
+      "sha256": "959cd7b6a485455e48c4434c8a91d41d35d2f46412ab4c9a75def82320be3fe4",
+      "size": 437491712,
+      "top": "Microsoft.WebView2.FixedVersionRuntime.159.0.4402.55.x64",
+      "files": {
+        "msedgewebview2.exe": "969609756af706eaccb6bb3d034ead3f35de709e7443c03cdff4db9c3ef754a2",
+        "msedge.dll": "3d6afd3cf1f3aca01482162a7bca5bb1abb258f7163264fc6f3ed4eb10695186",
+        "EBWebView/x64/EmbeddedBrowserWebView.dll": "e1c61e47ab4f977e51b561ddce65ff56e8c88eda52ee679ec9d6bb6f1a91a87d"
+      },
+      "note": "Microsoft's Fixed Version WebView2 runtime, for Affinity's Help: unpacked once with cabextract into the store and shared by every prefix, which selects it through the WebView2 BrowserExecutableFolder policy. Microsoft offers only the newest two major versions on its download page; move the pin up with each manager release."
     }
   },
   "corefonts": {

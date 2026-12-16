@@ -44,7 +44,7 @@ from .. import (
     regfile,
     renderer,
 )
-from . import affinity_setup, prefetch, store, winerun
+from . import affinity_setup, prefetch, store, webview2, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
 
@@ -1190,36 +1190,101 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
     return out
 
 
-WEBVIEW2_APPDEFAULTS = r"Software\\Wine\\AppDefaults\\msedgewebview2.exe"
+WEBVIEW2_APPDEFAULTS = webview2.APPDEFAULTS
 
 
 class WebView2Check(Check):
-    """The runtime, and msedgewebview2.exe run as Windows 7: as Windows 11 its
-    GPU processes die at startup and Help stays empty (still so on 11.19 with
-    runtime 142)."""
+    """The runtime that draws Affinity's Help, and msedgewebview2.exe run as
+    Windows 7: as Windows 11 its browser process crashes, Help stays empty
+    and Affinity dies on the next opening (runtimes 142 and 159).
+
+    First choice (decision 7, A4): Microsoft's Fixed Version runtime, unpacked
+    once into the store and named by the prefix's WebView2 policy; no setup
+    program, no Edge Update. Fallback: the Evergreen runtime's own setup, as
+    before. A prefix that already has the Evergreen runtime keeps it."""
+
+    def _evergreen(self, ctx: Context) -> list[str]:
+        app = ctx.prefix / "drive_c" / "Program Files (x86)" / "Microsoft" / "EdgeWebView" / "Application"
+        return sorted(p.parent.name for p in app.glob("*/msedgewebview2.exe")) if app.is_dir() else []
+
+    def _win7(self, ctx: Context) -> bool:
+        version = _string(_reg(ctx.prefix, "user.reg", WEBVIEW2_APPDEFAULTS).get("Version"))
+        return (version or "").lower() == "win7"
+
+    def _fixed(self, ctx: Context) -> Status | None:
+        """The Fixed Version runtime's state when the policy names one, else
+        None. It wins over an Evergreen runtime, as in WebView2 itself."""
+        named = webview2.policy(ctx.prefix)
+        if named is None:
+            return None
+        folder = webview2.unix_path(ctx.prefix, named)
+        if not webview2.has_runtime(folder):
+            return Status(State.BROKEN, f"WebView2's folder {named} is missing, so Affinity's Help is blank")
+        version = webview2.store_version(folder, store.root(_base(ctx)))
+        pinned = _cat(ctx).pieces.get(webview2.STORE_KIND)
+        if version is not None and pinned is not None and version != pinned.id:
+            return Status(State.OUTDATED, f"WebView2 {version}; {pinned.id} is on offer",
+                          available=pinned.id)
+        return Status(State.OK, f"WebView2 {version or named} (Fixed Version, shared)")
 
     def status(self, ctx: Context) -> Status:
-        app = ctx.prefix / "drive_c" / "Program Files (x86)" / "Microsoft" / "EdgeWebView" / "Application"
-        found = sorted(p.parent.name for p in app.glob("*/msedgewebview2.exe")) if app.is_dir() else []
-        if not found:
+        fixed = self._fixed(ctx)
+        if fixed is not None and fixed.state is State.BROKEN:
+            return fixed
+        found = self._evergreen(ctx)
+        if fixed is None and not found:
             return Status(State.MISSING, "WebView2 is not installed, so Affinity's Help is blank")
-        version = _string(_reg(ctx.prefix, "user.reg", WEBVIEW2_APPDEFAULTS).get("Version"))
-        if (version or "").lower() != "win7":
-            return Status(State.BROKEN, f"WebView2 {found[-1]} is not set to run as Windows 7, "
+        if not self._win7(ctx):
+            what = fixed.detail if fixed is not None else f"WebView2 {found[-1]}"
+            return Status(State.BROKEN, f"{what} is not set to run as Windows 7, "
                           "so Help may stay blank")
+        if fixed is not None:
+            return fixed
         return Status(State.OK, f"WebView2 {found[-1]}")
+
+    def _use_fixed(self, ctx: Context) -> None:
+        """The pinned Fixed Version runtime, unpacked in the store, named by
+        the prefix's policy. Raises InstallError when it cannot be used."""
+        if webview2.STORE_KIND not in _cat(ctx).pieces:
+            raise InstallError("the catalog names no Fixed Version runtime")
+        folder = _piece(ctx, webview2.STORE_KIND)
+        named = webview2.windows_path(ctx.prefix, folder)
+        if named is None:
+            raise InstallError(f"no drive letter in this prefix reaches {folder}")
+        webview2.set_policy(ctx.prefix, named)
+        ctx.log(f"WebView2 {_cat(ctx)[webview2.STORE_KIND].version} (Microsoft's Fixed Version "
+                f"runtime) is used from the shared store: {named}")
+
+    def _use_evergreen(self, ctx: Context) -> None:
+        setup = _piece(ctx, "webview2") / _cat(ctx)["webview2"].file_name
+        ctx.log("Running the WebView2 Runtime setup (a few minutes)")
+        # The setup returns once the runtime is in; Edge Update, which it
+        # leaves running for ever, is ended by the stop that follows.
+        winerun.wine_program(ctx, str(setup), "/silent", "/install", allow_failure=True)
+        if not self._evergreen(ctx):
+            raise InstallError("The WebView2 setup finished without installing the runtime; "
+                               f"see {winerun.LOG_NAME} in the prefix folder.")
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
-        if self.status(ctx).state is State.MISSING:
-            setup = _piece(ctx, "webview2") / _cat(ctx)["webview2"].file_name
-            ctx.log("Running the WebView2 Runtime setup (a few minutes)")
-            # The setup returns once the runtime is in; Edge Update, which it
-            # leaves running for ever, is ended by the stop that follows.
-            winerun.wine_program(ctx, str(setup), "/silent", "/install", allow_failure=True)
-            if self.status(ctx).state is State.MISSING:
-                raise InstallError("The WebView2 setup finished without installing the runtime; "
-                                   f"see {winerun.LOG_NAME} in the prefix folder.")
+        fixed = self._fixed(ctx)
+        needed = (fixed.state is not State.OK) if fixed is not None else not self._evergreen(ctx)
+        if needed:
+            try:
+                self._use_fixed(ctx)
+            except InstallError as exc:
+                # A policy naming a folder that is not there would keep Help
+                # blank even with the Evergreen runtime installed.
+                if fixed is not None and fixed.state is State.BROKEN:
+                    webview2.clear_policy(ctx.prefix)
+                if fixed is not None and fixed.state is State.OUTDATED:
+                    ctx.log(f"The newer Fixed Version WebView2 could not be set up ({exc}); "
+                            "the one in use stays")
+                else:
+                    ctx.log(f"Microsoft's Fixed Version WebView2 could not be set up ({exc}); "
+                            "installing the Evergreen runtime instead")
+                    if not self._evergreen(ctx):
+                        self._use_evergreen(ctx)
         regfile.set_values(ctx.prefix / "user.reg", WEBVIEW2_APPDEFAULTS,
                            {'"Version"': '"Version"="win7"'})
         ctx.log("WebView2 set to run as Windows 7")

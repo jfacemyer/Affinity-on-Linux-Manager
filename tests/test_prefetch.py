@@ -77,8 +77,8 @@ def test_a_waiting_step_can_still_be_cancelled(cache):
 
 def test_the_queue_fetches_in_the_install_order_and_skips_what_is_there(cache, monkeypatch):
     pieces = {k: plain(k, k.encode() * 50, f"{k}.bin") for k in
-              ("winetricks", "winmetadata", "webview2", "vkd3d-proton", "loader",
-               "document-title", "launcher")}
+              ("winetricks", "winmetadata", "webview2", "webview2-fixed", "vkd3d-proton",
+               "loader", "document-title", "launcher")}
     wine = catalog.WineBuild(kind="wine", id="11.22-r4", version="11.22", revision=4,
                              url="https://e.org/wine.tar.xz", sha256=sha(b"wine" * 50),
                              size=200, top="", files={}, recommended=True)
@@ -97,8 +97,23 @@ def test_the_queue_fetches_in_the_install_order_and_skips_what_is_there(cache, m
                   log=lambda line: None)
     q = prefetch.start(ctx, skip={"document-title"})
     q.thread.join(10)
-    assert order == ["wine.tar.xz", "winetricks.bin", "winmetadata.bin", "Affinity", "webview2.bin",
-                     "vkd3d-proton.bin", "launcher.bin"]
+    # WebView2's download is the Fixed Version runtime; the Evergreen setup,
+    # its fallback, is fetched by the step only when it is needed.
+    assert order == ["wine.tar.xz", "winetricks.bin", "winmetadata.bin", "Affinity",
+                     "webview2-fixed.bin", "vkd3d-proton.bin", "launcher.bin"]
+
+
+def test_leaving_webview2_out_leaves_its_download_out(cache, monkeypatch):
+    pieces = {k: plain(k, k.encode() * 50, f"{k}.bin") for k in ("webview2", "webview2-fixed", "loader")}
+    wine = catalog.WineBuild(kind="wine", id="11.22-r4", version="11.22", revision=4,
+                             url="https://e.org/wine.tar.xz", sha256=sha(b"wine" * 50),
+                             size=200, top="", files={}, recommended=True)
+    cat = catalog.Catalog(wine=(wine,), pieces=pieces)
+    monkeypatch.setattr(prefetch.probe, "has_affinity", lambda prefix: True)
+    ctx = Context(prefix=cache / "p", options={"catalog": cat, "base": cache / "base"},
+                  log=lambda line: None)
+    names = [name for name, _job in prefetch.jobs(ctx, skip={"webview2", "wine"})]
+    assert names == ["loader.bin (1)"]
 
 
 def test_cancelling_the_install_stops_the_queue(cache):

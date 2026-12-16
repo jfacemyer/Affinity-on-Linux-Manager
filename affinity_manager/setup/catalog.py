@@ -68,6 +68,12 @@ class Artifact:
     def is_archive(self) -> bool:
         return self.file_name.endswith((".tar.xz", ".tar.gz", ".tar.zst", ".tar"))
 
+    @property
+    def is_cab(self) -> bool:
+        """A Microsoft cabinet (the Fixed Version WebView2 runtime), unpacked
+        with cabextract."""
+        return self.file_name.lower().endswith(".cab")
+
 
 @dataclass(frozen=True)
 class WineBuild(Artifact):

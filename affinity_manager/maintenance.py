@@ -1074,7 +1074,7 @@ def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
     install that Affinity again. Downloads already unpacked, superseded small
     pieces and unfinished leftovers are spoil."""
     from . import managerfiles
-    from .setup import affinity_setup
+    from .setup import affinity_setup, webview2
     store = _store()
     items: list[Item] = []
     root = store.root(base)
@@ -1096,6 +1096,8 @@ def shared_cleanable(prefixes, catalog, base: Path | None = None) -> list[Item]:
                     if not managerfiles._partial_alive(d):      # else still being unpacked
                         items.append(Item(d, "store-temp", _du(d), "Shared: an unpack that never finished"))
                 elif kind_dir.name != "wine" and d.is_dir() and pins.get(kind_dir.name) != d.name:
+                    if kind_dir.name == webview2.STORE_KIND and webview2.users(d, prefixes):
+                        continue                # a prefix's Help runs from it
                     items.append(Item(d, "store-piece", _du(d),
                                       f"Shared: {kind_dir.name} {d.name}, which this manager no "
                                       "longer installs (prefixes keep their own copies)"))
@@ -1128,7 +1130,7 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
     """Remove shared items, each only from the folder it belongs in and only
     after checking again that nothing uses it. Returns (bytes freed, problems)."""
     from . import managerfiles
-    from .setup import affinity_setup
+    from .setup import affinity_setup, webview2
     store = _store()
     root = store.root(base).resolve()
     cache = store.cache_dir().resolve()
@@ -1155,6 +1157,9 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
                     raise store.StoreError(f"{target} is not in the store")
                 if item.kind == "store-piece" and (parent.name == "wine" or pins.get(parent.name) == target.name):
                     raise store.StoreError(f"{target.name} is still in use")
+                if (item.kind == "store-piece" and parent.name == webview2.STORE_KIND
+                        and webview2.users(target, prefixes)):
+                    raise store.InUse(f"WebView2 {target.name} is used by a prefix's Help")
                 if item.kind == "store-temp" and ".partial-" not in target.name:
                     raise store.StoreError(f"{target.name} is not an unfinished unpack")
                 store._discard(target)
