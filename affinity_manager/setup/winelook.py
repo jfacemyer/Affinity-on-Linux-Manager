@@ -20,7 +20,7 @@ COLORS_KEY = r"Control Panel\\Colors"
 THEME_KEY = r"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager"
 PERSONALIZE_KEY = r"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 MANAGER_KEY = affinityupdate.MANAGER_KEY
-COLORS_MARK = "WineColors"          # "light" when he chose Wine's own light colors
+COLORS_MARK = "WineColors"          # "dark", "dark-styled" or "light": what was chosen here
 
 # The old installer's wine-dark-theme.reg (AffinityOnLinux, from Zeinok's gist),
 # which it imported into every prefix. Its "ButtonAlternativeFace" is a
@@ -71,19 +71,23 @@ def _user_reg(ctx: Context):
     return reg
 
 
-def set_dark(ctx: Context) -> None:
+def set_dark(ctx: Context, styled: bool = False) -> None:
     """The old installer's import, written straight into user.reg: the
     colors, the visual style off (an active theme draws over them), and the
-    apps-use-dark flags."""
+    apps-use-dark flags. styled keeps Wine's visual style on with them."""
     checks.require_quiet(ctx.prefix)
     reg = _user_reg(ctx)
     regfile.set_values(reg, COLORS_KEY, _entries(DARK))
-    regfile.remove_values(reg, THEME_KEY, ["ColorName", "DllName", "LoadedBefore", "SizeName"])
-    regfile.set_values(reg, THEME_KEY, {'"ThemeActive"': '"ThemeActive"="0"'})
+    if styled:
+        regfile.set_values(reg, THEME_KEY, {f'"{n}"': f'"{n}"={v}' for n, v in LIGHT_THEME.items()})
+    else:
+        regfile.remove_values(reg, THEME_KEY, ["ColorName", "DllName", "LoadedBefore", "SizeName"])
+        regfile.set_values(reg, THEME_KEY, {'"ThemeActive"': '"ThemeActive"="0"'})
     regfile.set_values(reg, PERSONALIZE_KEY, {
         '"AppsUseLightTheme"': '"AppsUseLightTheme"=dword:00000000',
         '"SystemUsesLightTheme"': '"SystemUsesLightTheme"=dword:00000000'})
-    regfile.remove_values(reg, MANAGER_KEY, [COLORS_MARK])
+    mark = "dark-styled" if styled else "dark"
+    regfile.set_values(reg, MANAGER_KEY, {f'"{COLORS_MARK}"': f'"{COLORS_MARK}"="{mark}"'})
 
 
 def set_light(ctx: Context) -> None:
@@ -99,15 +103,26 @@ class WineColorsCheck(checks.Check):
     """Wine's own windows (file pickers, message boxes, Serif's setup) in
     the dark colors the old installer gave them, to sit beside Affinity's
     dark interface. Wine's light default is a choice, never a fault once
-    chosen; colors someone set by hand are left as they are."""
+    chosen; colors someone set by hand are left as they are. So is the
+    visual style turned back on after the manager set the dark colors:
+    wineboot never turns it on over a 0 (wine.inf adds it no-clobber), so
+    on there is someone's choice, and Change Wine must not undo it (R88)."""
 
-    CHOICES = (("dark", "Dark, to match Affinity"), ("light", "Wine's own light colors"))
+    CHOICES = (("dark", "Dark, to match Affinity"),
+               ("dark-styled", "Dark, with Wine's visual style on"),
+               ("light", "Wine's own light colors"))
 
     def status(self, ctx: Context) -> Status:
         colors = {n: checks._string(v) for n, v in checks._reg(ctx.prefix, "user.reg", COLORS_KEY).items()}
-        chose_light = checks._string(checks._reg(ctx.prefix, "user.reg", MANAGER_KEY).get(COLORS_MARK)) == "light"
+        mark = checks._string(checks._reg(ctx.prefix, "user.reg", MANAGER_KEY).get(COLORS_MARK))
+        chose_light = mark == "light"
         styled = checks._string(checks._reg(ctx.prefix, "user.reg", THEME_KEY).get("ThemeActive")) != "0"
         if all(colors.get(n) == v for n, v in DARK.items()):
+            if styled and mark in ("dark", "dark-styled"):
+                # set here with the style off, or chosen with it on: on now
+                # is a choice
+                return Status(State.OK, "dark, with Wine's visual style on (chosen)",
+                              values={"now": "dark-styled"})
             if styled:
                 # aero.msstyles paints over the colors: the old installer
                 # turned the visual style off with them.
@@ -134,11 +149,12 @@ class WineColorsCheck(checks.Check):
     def choose(self, ctx: Context, key: str, payload: object) -> list[str]:
         if key != "colors" or payload not in dict(self.CHOICES):
             return super().choose(ctx, key, payload)
-        if payload == "dark":
-            set_dark(ctx)
-        else:
+        if payload == "light":
             set_light(ctx)
-        look = "dark" if payload == "dark" else "in Wine's own light colors"
+        else:
+            set_dark(ctx, styled=payload == "dark-styled")
+        look = {"dark": "dark", "dark-styled": "dark, with Wine's visual style on",
+                "light": "in Wine's own light colors"}[str(payload)]
         return [f"Wine's windows are now {look}. It takes effect the next time Affinity starts."]
 
     def install(self, ctx: Context) -> None:

@@ -68,7 +68,7 @@ def test_a_new_install_gets_the_dark_colors(ctx):
 
 def test_light_is_a_choice_that_sticks_and_dark_comes_back(ctx):
     row = comp("colors")
-    assert [c.checked for c in row.choices(row.status(ctx))] == [True, False]
+    assert [c.checked for c in row.choices(row.status(ctx))] == [True, False, False]
     row.choose(ctx, "colors", "light")
     st = row.status(ctx)
     assert st.state is State.OK and "chosen" in st.detail
@@ -76,7 +76,34 @@ def test_light_is_a_choice_that_sticks_and_dark_comes_back(ctx):
     assert checks.fix(ctx) == []                    # a chosen light is not undone by Update all
     row.choose(ctx, "colors", "dark")
     assert row.status(ctx).detail.startswith("dark")
-    assert '"WineColors"' not in user(ctx, winelook.MANAGER_KEY)
+    assert user(ctx, winelook.MANAGER_KEY)['"WineColors"'] == '"WineColors"="dark"'
+
+
+def test_the_visual_style_turned_back_on_is_kept(ctx):
+    """R88: dark colors set here, then the style turned on by hand; Change
+    Wine (fix) turned it off again."""
+    light(ctx)
+    comp("colors").install(ctx)
+    regfile.set_values(ctx.prefix / "user.reg", winelook.THEME_KEY, {'"ThemeActive"': '"ThemeActive"="1"'})
+    st = comp("colors").status(ctx)
+    assert st.state is State.OK and "visual style on" in st.detail
+    assert checks.fix(ctx) == []
+    assert user(ctx, winelook.THEME_KEY)['"ThemeActive"'] == '"ThemeActive"="1"'
+
+
+def test_dark_with_the_visual_style_is_a_choice(ctx):
+    light(ctx)
+    row = comp("colors")
+    row.choose(ctx, "colors", "dark-styled")
+    st = row.status(ctx)
+    assert st.state is State.OK
+    assert [c.checked for c in row.choices(st)] == [False, True, False]
+    assert user(ctx, winelook.COLORS_KEY)['"Window"'] == '"Window"="35 38 41"'
+    theme = user(ctx, winelook.THEME_KEY)
+    assert theme['"ThemeActive"'] == '"ThemeActive"="1"' and '"DllName"' in theme
+    assert checks.fix(ctx) == []
+    row.choose(ctx, "colors", "dark")
+    assert user(ctx, winelook.THEME_KEY)['"ThemeActive"'] == '"ThemeActive"="0"'
 
 
 def test_colors_set_by_hand_are_left_alone(ctx):
