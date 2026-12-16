@@ -19,28 +19,10 @@
       }
     },
     {
-      "id": "12.0-rc1-r6",
-      "version": "12.0-rc1",
-      "revision": 6,
-      "recommended": true,
-      "opencl": "works",
-      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/12.0-rc1-r6/ElementalWarrior-wine-12.0-rc1.tar.xz",
-      "sha256": "59022510d7d53a5323bc532ab90cb0b2f51dbc2acf6f27be30505de86746c51f",
-      "size": 112130168,
-      "top": "ElementalWarrior-wine-12.0-rc1",
-      "note": "Wine 12.0 release candidate: Alt+Tab back into Affinity no longer opens its menu, and it runs on glibc 2.35 (Ubuntu 22.04, Mint 21, Debian 12); everything in r5",
-      "glibc": "2.35",
-      "fingerprint": {
-        "lib/wine/x86_64-unix/ntdll.so": "def9fbf9e5f3d318ef6e270b7f4abc11123d422d425c435a914532bd9d0f0f1a",
-        "lib/wine/x86_64-unix/win32u.so": "95ec287c031ae4e911ff9c7dbe129d76eef47543b27c24aa3998ca5794205539",
-        "lib/wine/x86_64-unix/winex11.so": "f582bf0e0b43eeba052db8d0db773a76564fc8fe5612fa3d688a608b80b64e49"
-      }
-    },
-    {
       "id": "12.0-rc1-r5",
       "version": "12.0-rc1",
       "revision": 5,
-      "recommended": false,
+      "recommended": true,
       "opencl": "works",
       "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/12.0-rc1-r5/ElementalWarrior-wine-12.0-rc1.tar.xz",
       "sha256": "45d79286226a9e8ef57b8247071e9070875dd028abd0190bfdd29e07a4b75cc2",
