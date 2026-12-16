@@ -13,7 +13,9 @@ found:
   distribution with none installed.
 - Every release since 11.21 needs glibc 2.38 or newer (it calls glibc's C23
   __isoc23_* functions). Debian 12 (2.36), Ubuntu 22.04 and Mint 21 (2.35)
-  cannot start it at all: "version GLIBC_2.38 not found".
+  cannot start it at all: "version GLIBC_2.38 not found". A build made
+  with the builder's glibc235.h needs only 2.35 and ran on Ubuntu 22.04,
+  Debian 12 and 13; the catalog says so per build ("glibc", R87).
 - A bare image runs console programs. A window needs libX11 and libXext
   (winex11 links them) plus the X extensions it loads at run time, and
   FreeType to draw text. Vulkan needs the loader and a driver for the GPU;
@@ -40,7 +42,16 @@ from pathlib import Path
 from . import gpus as gpus_mod
 from . import hosttools
 
+# What a build needs when its catalog entry does not say: every release
+# from 11.21 to 12.0-rc1-r5. Builds made with the builder's glibc235.h need
+# only 2.35 (R87) and say so in the catalog ("glibc": "2.35").
 GLIBC_MIN = (2, 38)
+
+
+def parse_glibc(text: str) -> tuple[int, int]:
+    """"2.35" -> (2, 35); ValueError for anything else."""
+    major, minor = text.strip().split(".")
+    return int(major), int(minor)
 
 
 @dataclass(frozen=True)
@@ -138,23 +149,29 @@ def glibc_version() -> tuple[int, int] | None:
 _RUNNING = object()
 
 
-def glibc_problem(version: tuple[int, int] | None | object = _RUNNING) -> str | None:
-    """Why our Wine cannot run on this system's C library, or None. The
-    running system's, unless a version (or None: not glibc) is given."""
+def glibc_problem(version: tuple[int, int] | None | object = _RUNNING,
+                  minimum: tuple[int, int] = GLIBC_MIN) -> str | None:
+    """Why a Wine needing glibc minimum cannot run on this system's C
+    library, or None. The running system's, unless a version (or None: not
+    glibc) is given."""
     if version is _RUNNING:
         version = glibc_version()
     if not (version is None or isinstance(version, tuple)):
         raise TypeError(f"glibc version {version!r}")
-    need = ".".join(map(str, GLIBC_MIN))
+    need = ".".join(map(str, minimum))
     if version is None:
         return (f"This system does not use glibc, and the manager's Wine needs glibc {need} "
                 "or newer.")
-    if version < GLIBC_MIN:
+    if version < minimum:
         have = ".".join(map(str, version))
+        if minimum <= (2, 35):
+            which = ("Ubuntu 22.04, Debian 12, Linux Mint 21 and later releases have it.")
+        else:
+            which = ("Ubuntu 24.04, Debian 13, Fedora 39, openSUSE Tumbleweed, Arch and later "
+                     "releases have it. Debian 12, Ubuntu 22.04 and Linux Mint 21 are too old "
+                     "to run it.")
         return (f"This system's C library is glibc {have}, and the manager's Wine needs {need} "
-                "or newer: Ubuntu 24.04, Debian 13, Fedora 39, openSUSE Tumbleweed, Arch and "
-                "later releases have it. Debian 12, Ubuntu 22.04 and Linux Mint 21 are too old "
-                "to run it.")
+                f"or newer: {which}")
     return None
 
 
@@ -234,11 +251,12 @@ def missing(required: bool | None = True, known=None, dirs: tuple[str, ...] = LI
             and not present(lib.soname, known, dirs)]
 
 
-def require(error=RuntimeError, known=None, dirs: tuple[str, ...] = LIB_DIRS) -> None:
+def require(error=RuntimeError, known=None, dirs: tuple[str, ...] = LIB_DIRS,
+            glibc: tuple[int, int] = GLIBC_MIN) -> None:
     """Raise error(advice) when our Wine cannot run here: glibc too old, or
     a required library missing. A missing Vulkan driver does not stop an
     install (a virtual machine has none); the window warns of it."""
-    problem = glibc_problem()
+    problem = glibc_problem(_RUNNING, glibc)
     if problem:
         raise error(problem)
     gone = missing(True, known, dirs)

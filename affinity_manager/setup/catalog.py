@@ -31,6 +31,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import hostlibs
+
 CATALOG = Path(__file__).with_name("catalog.json")
 SCHEMA = 1
 TEST_CATALOG = "AFFINITY_MANAGER_TEST_CATALOG"
@@ -73,6 +75,7 @@ class WineBuild(Artifact):
     recommended: bool = False
     opencl: str = "works"    # "works", or "off": turned off at launch (it deadlocks)
     testing: bool = False    # out for testing: said wherever the build is named
+    glibc: tuple[int, int] = (2, 38)    # the oldest glibc it runs on (R87)
     # A few files' SHA-256, enough to recognize this build in a prefix that
     # holds its own unpacked copy and whose folder name says only "11.22".
     fingerprint: dict[str, str] = field(default_factory=dict)
@@ -163,12 +166,16 @@ def _wine(raw: dict, local: bool = False) -> WineBuild:
     _require(raw.get("opencl", "works") in ("works", "off"),
              f"wine {raw.get('id')}: opencl must be 'works' or 'off'")
     testing = local or bool(raw.get("testing"))
+    try:
+        glibc = hostlibs.parse_glibc(str(raw.get("glibc", "2.38")))
+    except ValueError:
+        raise CatalogError(f"wine {raw.get('id')}: glibc must be a version like \"2.35\"") from None
     _require(not (testing and raw.get("recommended")),
              f"wine {raw.get('id')}: a build under test is never the recommended one")
     return WineBuild(**_fields("wine", raw, local), revision=int(raw.get("revision", 0)),
                      recommended=bool(raw.get("recommended")),
                      opencl=raw.get("opencl", "works"),
-                     testing=testing,
+                     testing=testing, glibc=glibc,
                      fingerprint=dict(fingerprint))
 
 

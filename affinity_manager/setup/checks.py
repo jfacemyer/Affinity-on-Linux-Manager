@@ -373,8 +373,8 @@ class WineCheck(Check):
 
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
-        hostlibs.require(InstallError)
         build = self._target(ctx)
+        hostlibs.require(InstallError, glibc=build.glibc)
         sharing = self.status(ctx).available == f"{build.id}, {SHARED}"
         ctx.log(f"Getting Wine {build.id}")
         unpacked = _piece_artifact(ctx, build)
@@ -453,6 +453,9 @@ def change_wine(ctx: Context, build_id: str) -> list[str]:
     build = cat.wine_by_id(build_id)
     if build is None:
         raise InstallError(f"Wine {build_id} is not in this manager's list.")
+    problem = hostlibs.glibc_problem(hostlibs._RUNNING, build.glibc)
+    if problem:
+        raise InstallError(problem)
     link = _changeable_link(ctx)
     old_target = link.resolve()
     old_id = store.linked_build(ctx.prefix, _base(ctx))
