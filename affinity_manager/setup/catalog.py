@@ -112,6 +112,15 @@ class Catalog:
     wine: tuple[WineBuild, ...]
     pieces: dict[str, Artifact]      # every other kind, one pinned artifact each
     fonts: tuple[FontPackage, ...] = ()
+    # The newest Affinity release tested with this manager release. A newer
+    # one will probably work, but nobody has looked yet: the manager says so.
+    affinity_tested: str = ""
+
+    def untested_affinity(self, version: str | None) -> bool:
+        """Whether version is newer than any Affinity tested with this
+        manager; False when either is unknown, so nothing is said on a guess."""
+        a, b = _affinity_key(version), _affinity_key(self.affinity_tested)
+        return bool(a and b) and a > b
 
     def recommended_wine(self) -> WineBuild:
         return next(w for w in self.wine if w.recommended)
@@ -207,6 +216,12 @@ def _fonts(raw: dict) -> tuple[FontPackage, ...]:
     return tuple(out)
 
 
+def _affinity_key(text: str | None) -> tuple[int, ...]:
+    if not text or not re.fullmatch(r"\d+(?:\.\d+){1,3}", text):
+        return ()
+    return tuple(int(n) for n in text.split("."))
+
+
 def parse(data: dict) -> Catalog:
     _require(data.get("schema") == SCHEMA, f"catalog schema {data.get('schema')!r}, expected {SCHEMA}")
     builds = [_wine(raw) for raw in data.get("wine", [])]
@@ -227,7 +242,11 @@ def parse(data: dict) -> Catalog:
         merged = {k: host[k] for k in ("id", "version", "url", "sha256", "size", "top") if k in host}
         merged.update(files=raw["files"], note=raw.get("note", ""))
         pieces[kind] = Artifact(**_fields(kind, merged), within=raw["in"])
-    return Catalog(wine=tuple(builds), pieces=pieces, fonts=_fonts(data.get("corefonts", {})))
+    tested = data.get("affinity_tested", "")
+    _require(tested == "" or bool(_affinity_key(tested)),
+             f"affinity_tested {tested!r} is not an Affinity version like 3.3.4.5118")
+    return Catalog(wine=tuple(builds), pieces=pieces, fonts=_fonts(data.get("corefonts", {})),
+                   affinity_tested=tested)
 
 
 def with_test_builds(cat: Catalog, data: dict) -> Catalog:
@@ -244,7 +263,8 @@ def with_test_builds(cat: Catalog, data: dict) -> Catalog:
         _require(build.id not in shipped and all(build.id != w.id for w in added),
                  f"test wine {build.id}: that id is already in the catalog")
         added.append(build)
-    return Catalog(wine=cat.wine + tuple(added), pieces=cat.pieces, fonts=cat.fonts)
+    return Catalog(wine=cat.wine + tuple(added), pieces=cat.pieces, fonts=cat.fonts,
+                   affinity_tested=cat.affinity_tested)
 
 
 def load(path: Path = CATALOG, environ=None) -> Catalog:

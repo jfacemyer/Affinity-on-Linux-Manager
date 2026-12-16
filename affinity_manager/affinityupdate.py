@@ -40,6 +40,16 @@ NOTE_FROM = "UpdateFrom"
 NOTE_TO = "UpdateTo"
 NOTE_UNDONE = "UpdateUndone"
 
+# Where to say an untested Affinity release does not work (report.MANAGER_REPO).
+ISSUES_URL = "https://github.com/jfacemyer/Affinity-on-Linux-Manager/issues"
+
+
+def untested_note(version: str) -> str:
+    """What the manager says about an Affinity newer than any it was tested
+    with (catalog affinity_tested)."""
+    return (f"Affinity {version} has not been tested with this version of the manager yet. It "
+            f"will probably work. If it does not, please open an issue at {ISSUES_URL}.")
+
 
 def version_key(text: str | None) -> tuple[int, ...]:
     try:

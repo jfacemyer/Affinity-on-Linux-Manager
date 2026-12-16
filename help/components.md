@@ -104,6 +104,8 @@ Installing it opens Serif's own setup window once: click **Install**, then **Clo
 
 Once a day the manager asks Serif's download server which release it is serving (a few small reads, not the whole installer); offline, it says nothing. When a newer Affinity is out, this row says **Update**. That is a suggestion, not a problem, and Update all leaves it out, because an update is a backup, a large download and a click in Serif's setup window.
 
+Each release of the manager names the newest Affinity it was tested with. A newer Affinity still installs and updates, but the manager says it is not yet tested: it will probably work, and if it does not, please open an issue on the [manager's GitHub](https://github.com/jfacemyer/Affinity-on-Linux-Manager/issues). **Update to …** asks before updating to one, and an untested Affinity already installed shows **Untested** on this row.
+
 - **Update to …** first backs up Affinity and its settings (the Affinity + settings level of a backup, a few GB) to your backup location, then opens Serif's setup over the installed Affinity, then checks everything again and sets up whatever the update undid. If the backup cannot be made, nothing is updated.
 - **Update a copy instead** clones the prefix and updates the clone; the prefix you work in stays as it is. When it is done, the manager asks whether to make the copy the Default.
 - **Update from an installer file of your own…** does the same as **Update to …**, with an Affinity installer you already have: a release you kept, or one you downloaded yourself. It is there even when no newer release is out.

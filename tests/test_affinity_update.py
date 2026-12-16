@@ -211,3 +211,82 @@ def test_the_backup_is_recorded_even_when_a_repair_after_it_fails(updating, monk
         checks.update_affinity(u.ctx)
     rec = affinityupdate.record(u.prefix)
     assert rec is not None and rec.backup == u.made[0] and rec.to_version == "3.3.4.5100"
+
+
+# ── an Affinity newer than any tested with this manager ──────────────────────
+
+def _tested_up_to(env, version):  # noqa: F811
+    import dataclasses
+    env.ctx.options["catalog"] = dataclasses.replace(env.ctx.options["catalog"],
+                                                     affinity_tested=version)
+
+
+def test_the_shipped_catalog_names_the_newest_tested_affinity():
+    from affinity_manager.setup import catalog
+    cat = catalog.load()
+    assert cat.affinity_tested and not cat.untested_affinity(cat.affinity_tested)
+    assert cat.untested_affinity(cat.affinity_tested + "1")       # a later build
+    assert not cat.untested_affinity("3.3.0.4850") and not cat.untested_affinity(None)
+    with pytest.raises(catalog.CatalogError, match="affinity_tested"):
+        catalog.parse({"schema": 1, "affinity_tested": "latest", "wine": [
+            {"id": "w", "version": "1", "revision": 1, "recommended": True,
+             "url": "https://x/w.tar.xz", "sha256": "0" * 64, "size": 1}]})
+
+
+def test_an_untested_release_out_says_so_and_how_to_report(env):  # noqa: F811
+    _tested_up_to(env, "3.3.3.5004")
+    env.ctx.options["affinity_latest"] = {"version": "3.3.4.5100", "published": "2026-12-01"}
+    st = AFF.status(env.ctx)
+    assert st.advice == "Update"
+    assert st.detail == ("Affinity 3.3.3.5004; 3.3.4.5100 is out (2026-12-01), "
+                         "not yet tested with this manager")
+    update = AFF.choices(st)[0]
+    assert "will probably work" in update.tooltip and affinityupdate.ISSUES_URL in update.tooltip
+
+
+def test_a_tested_release_out_says_nothing_more(env):  # noqa: F811
+    _tested_up_to(env, "3.3.4.5100")
+    env.ctx.options["affinity_latest"] = {"version": "3.3.4.5100"}
+    st = AFF.status(env.ctx)
+    assert "tested" not in st.detail and "tested" not in AFF.choices(st)[0].tooltip
+
+
+def test_an_untested_affinity_already_installed_is_advice(env, monkeypatch):  # noqa: F811
+    """Affinity's own updater, or a setup file of his own, can install one."""
+    _tested_up_to(env, "3.3.2.4940")
+    st = AFF.status(env.ctx)
+    assert st.state is State.OK and st.advice == "Untested"
+    assert "not yet tested" in st.detail and "issue" in st.detail
+
+
+def test_an_update_to_an_untested_release_asks_first(updating):
+    u = updating
+    _tested_up_to(u, "3.3.3.5004")
+    asked = []
+    u.ctx.ask = lambda title, text: asked.append((title, text)) or False
+    notes = checks.update_affinity(u.ctx)
+    assert notes == ["Affinity was not updated: 3.3.4.5100 is not tested yet."]
+    assert u.made == [] and u.versions["now"] == "3.3.3.5004"
+    assert "will probably work" in asked[0][1] and affinityupdate.ISSUES_URL in asked[0][1]
+
+    u.ctx.ask = lambda title, text: True
+    notes = checks.update_affinity(u.ctx)
+    assert notes[0] == "Affinity updated from 3.3.3.5004 to 3.3.4.5100."
+    assert affinityupdate.untested_note("3.3.4.5100") in notes
+
+
+def test_an_update_to_a_tested_release_does_not_ask(updating):
+    u = updating
+    _tested_up_to(u, "3.3.4.5100")
+    u.ctx.ask = lambda title, text: pytest.fail("asked about a tested release")
+    assert checks.update_affinity(u.ctx)[0].startswith("Affinity updated")
+
+
+def test_a_new_install_of_an_untested_release_logs_the_note(env, monkeypatch):  # noqa: F811
+    _tested_up_to(env, "3.3.3.5004")
+    monkeypatch.setattr(affinity_setup, "install", lambda ctx: None)
+    monkeypatch.setattr(checks.probe, "affinity_version", lambda _p: "3.3.4.5118")
+    logged = []
+    env.ctx.log = logged.append
+    AFF.install(env.ctx)
+    assert logged == [affinityupdate.untested_note("3.3.4.5118")]

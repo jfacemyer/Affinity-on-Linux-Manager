@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "affinity_tested": "3.3.4.5118",
   "wine": [
     {
       "id": "11.22-r4",

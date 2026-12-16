@@ -1163,19 +1163,30 @@ class AffinityCheck(Check):
                   "undo": (rec.from_version or "the version before")
                   if rec is not None and rec.usable else None}
         detail = f"Affinity {version}" if version else "Affinity (version unknown)"
+        cat = _cat(ctx)
+        values["latest_untested"] = cat.untested_affinity(latest)
         if affinityupdate.newer(latest, version):
             when = found.get("published") if isinstance(found, dict) else ""
-            return Status(State.OK, f"{detail}; {latest} is out" + (f" ({when})" if when else ""),
-                          advice="Update", values=values)
+            untested = ", not yet tested with this manager" if values["latest_untested"] else ""
+            return Status(State.OK, f"{detail}; {latest} is out" + (f" ({when})" if when else "")
+                          + untested, advice="Update", values=values)
+        if cat.untested_affinity(version):
+            # Installed by Affinity's own updater, or from a file of one's own.
+            return Status(State.OK, f"{detail}, not yet tested with this manager: it will "
+                          "probably work; if not, please open an issue on the manager's GitHub",
+                          advice="Untested", values=values)
         return Status(State.OK, detail, values=values)
 
     def choices(self, status: Status) -> list[Choice]:
         v = status.values
         out = []
         if affinityupdate.newer(v.get("latest"), v.get("version")):
+            tip = ("Back up Affinity and its settings, then run Serif's setup over it, then "
+                   "check everything again")
+            if v.get("latest_untested"):
+                tip += ". " + affinityupdate.untested_note(v["latest"])
             out.append(Choice(f"Update to {v['latest']}", "update", v["latest"], primary=True,
-                              tooltip="Back up Affinity and its settings, then run Serif's setup "
-                                      "over it, then check everything again"))
+                              tooltip=tip))
             out.append(Choice("Update a copy instead", "update-copy", v["latest"],
                               tooltip="Clone this prefix and update the clone; this one stays "
                                       "as it is"))
@@ -1211,6 +1222,9 @@ class AffinityCheck(Check):
     def install(self, ctx: Context) -> None:
         require_quiet(ctx.prefix)
         affinity_setup.install(ctx)
+        version = probe.affinity_version(ctx.prefix)
+        if version and _cat(ctx).untested_affinity(version):
+            ctx.log(affinityupdate.untested_note(version))
 
 
 def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
@@ -1227,6 +1241,11 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
     own = ctx.options.get("affinity_installer")
     if isinstance(own, (str, Path)):
         target = f"the setup in {Path(own).name}"
+    elif _cat(ctx).untested_affinity(target) and not ctx.ask(
+            f"Affinity {target} is not tested yet",
+            affinityupdate.untested_note(target) + "\n\nThe update backs up Affinity first, so "
+            "Undo update can put this version back.\n\nUpdate anyway?"):
+        return [f"Affinity was not updated: {target} is not tested yet."]
     made = None
     if backup:
         ctx.log("Backing up Affinity and its settings before the update (Program level)")
@@ -1252,6 +1271,8 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
         raise InstallError(f"Affinity is still {old or before}: the setup ended without "
                            "updating it.")
     out = [f"Affinity updated from {old} to {new}."]
+    if new and _cat(ctx).untested_affinity(new):
+        out.append(affinityupdate.untested_note(new))
     affinityupdate.seen(ctx.prefix, new)        # the manager's own change: no "it changed" note
     # Recorded now, as soon as the version changed: after the repairs below,
     # a failed step (or Affinity started as the setup closed) left Undo
