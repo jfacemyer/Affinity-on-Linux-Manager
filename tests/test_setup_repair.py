@@ -1108,3 +1108,13 @@ def test_the_wine_step_refuses_a_system_our_wine_cannot_run_on(wine_env, monkeyp
     (wine_env.prefix / "Affinity-on-Linux-Wine").unlink()
     with pytest.raises(checks.InstallError, match="2.36"):
         checks.WineCheck("wine", "Wine", "").install(wine_env.ctx)
+
+
+def test_the_wine_step_checks_glibc_against_the_builds_own_minimum(wine_env, monkeypatch):
+    # R87: a build made with glibc235.h says "glibc": "2.35" in the catalog.
+    from affinity_manager import hostlibs
+    seen = []
+    monkeypatch.setattr(hostlibs, "glibc_problem", lambda version, minimum: seen.append(minimum))
+    (wine_env.prefix / "Affinity-on-Linux-Wine").unlink()
+    checks.WineCheck("wine", "Wine", "").install(wine_env.ctx)
+    assert seen == [(2, 38)]                # the test catalog's builds say nothing: 2.38

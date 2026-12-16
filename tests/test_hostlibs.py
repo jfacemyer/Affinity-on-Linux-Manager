@@ -216,3 +216,37 @@ def test_a_missing_vulkan_driver_is_said_but_does_not_hold_the_install(tmp_path,
         assert "draw slowly or not at all" in d.tools_text.text()
     finally:
         d.reject()
+
+
+# ── a build's own minimum (R87) ──────────────────────────────────────────────
+
+@pytest.mark.parametrize("version, ok", [((2, 34), False), ((2, 35), True), ((2, 36), True)])
+def test_a_build_made_for_glibc_2_35_runs_on_ubuntu_22_04(real, version, ok):
+    # The builder's glibc235.h: run on Ubuntu 22.04 and Debian 12 (12-15).
+    problem = real.glibc_problem(version, (2, 35))
+    assert (problem is None) == ok
+    if not ok:
+        assert "2.35" in problem and "Ubuntu 22.04" in problem and "too old" not in problem
+
+
+def _raw_wine(**more):
+    raw = {"id": "12.0-rc1-r6", "version": "12.0-rc1", "url": "https://example.invalid/w.tar.zst",
+           "sha256": "0" * 64, "size": 1, "revision": 6}
+    raw.update(more)
+    return raw
+
+
+def test_the_catalog_reads_a_builds_glibc_and_defaults_to_2_38():
+    from affinity_manager.setup import catalog
+    assert catalog._wine(_raw_wine()).glibc == (2, 38)
+    assert catalog._wine(_raw_wine(glibc="2.35")).glibc == (2, 35)
+    with pytest.raises(catalog.CatalogError, match="glibc"):
+        catalog._wine(_raw_wine(glibc="new"))
+
+
+def test_require_uses_the_minimum_it_is_given(real, monkeypatch):
+    seen = []
+    monkeypatch.setattr(hostlibs, "glibc_problem", lambda version, minimum: seen.append(minimum))
+    hostlibs.require(InstallError, known=frozenset(lib.soname for lib in hostlibs.LIBRARIES),
+                     dirs=(), glibc=(2, 35))
+    assert seen == [(2, 35)]
