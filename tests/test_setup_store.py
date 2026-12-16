@@ -148,7 +148,7 @@ def test_every_build_from_a_test_catalog_is_under_test():
 
 @pytest.mark.parametrize("test, message", [
     (trial_build(recommended=True), "never the recommended"),
-    (trial_build(id="11.22-r3"), "already in the catalog"),
+    ({"schema": 1, "wine": trial_build()["wine"] * 2}, "twice in the test catalog"),
     (trial_build(url="http://e.org/w"), "https or file"),
     (trial_build(url="file:w.tar.xz"), "https or file"),
     (dict(trial_build(), pieces={}), "only add Wine builds"),
@@ -157,6 +157,18 @@ def test_every_build_from_a_test_catalog_is_under_test():
 def test_a_test_catalog_cannot_change_what_ships(test, message):
     with pytest.raises(catalog.CatalogError, match=message):
         catalog.with_test_builds(catalog.parse(good_catalog()), test)
+
+
+def test_a_test_build_released_since_is_skipped_and_the_rest_still_loads():
+    """O12: the day a tested build is published under the same id, the test
+    catalog kept failing as a whole."""
+    test = trial_build(id="11.22-r3")
+    test["wine"].append(dict(test["wine"][0], id="11.22-r9", revision=9))
+    cat = catalog.with_test_builds(catalog.parse(good_catalog()), test)
+    r3 = cat.wine_by_id("11.22-r3")
+    assert r3 is not None and r3.url.startswith("https://") and not r3.testing
+    assert cat.wine_by_id("11.22-r9") is not None
+    assert [w.id for w in cat.wine].count("11.22-r3") == 1
 
 
 def test_the_shipped_catalog_never_names_a_local_file():

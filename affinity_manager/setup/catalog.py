@@ -26,6 +26,7 @@ recommended one, and every build from a test catalog counts as under test.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -260,8 +261,14 @@ def with_test_builds(cat: Catalog, data: dict) -> Catalog:
         _require(not raw.get("recommended"),
                  f"test wine {raw.get('id')}: a test build is never the recommended one")
         build = _wine(raw, local=True)
-        _require(build.id not in shipped and all(build.id != w.id for w in added),
-                 f"test wine {build.id}: that id is already in the catalog")
+        if build.id in shipped:
+            # Released since it was tested: the published build is the one
+            # to use, and the rest of the test catalog still loads (O12).
+            logging.getLogger(__name__).info(
+                "test wine %s is in the catalog now; the published build is used", build.id)
+            continue
+        _require(all(build.id != w.id for w in added),
+                 f"test wine {build.id}: that id is twice in the test catalog")
         added.append(build)
     return Catalog(wine=cat.wine + tuple(added), pieces=cat.pieces, fonts=cat.fonts,
                    affinity_tested=cat.affinity_tested)
