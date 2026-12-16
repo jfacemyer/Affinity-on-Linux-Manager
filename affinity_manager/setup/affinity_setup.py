@@ -11,7 +11,7 @@ downloads.affinity.studio serves the current release under one name, with
 no versioned URL and no published hash, so the installer cannot be pinned
 like the catalog's pieces. Installers are kept after a successful install,
 named by the Affinity version they installed, so a later install in any
-prefix need not fetch 650 MB again, and an older Affinity can be installed
+prefix need not fetch nearly 1 GB again, and an older Affinity can be installed
 on purpose. A kept installer counts as the current release when its size,
 its first 64 KiB and its last 256 KiB match what the server holds (two small
 ranged requests; the end of the file is its signature, which differs
@@ -180,7 +180,7 @@ def choose_installer(ctx: Context) -> tuple[Path, bool]:
             if _prefetched.pop(str(dest), False) and dest.is_file():
                 ctx.log("Using Affinity's installer, downloaded in the background")
                 return dest, True
-            ctx.log("Downloading Affinity (about 650 MB)")
+            ctx.log("Downloading Affinity (nearly 1 GB)")
             try:
                 return download(DOWNLOAD_URL, dest, report), True
             except BaseException:

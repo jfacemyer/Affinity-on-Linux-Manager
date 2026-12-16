@@ -6,7 +6,7 @@ manager could say "the current release" and not which one, and a new prefix
 was created without anyone knowing what it would get.
 
 The version is in the installer itself, in the standard Windows version
-resource. The installer is 670 MB, but the resource is small and its address
+resource. The installer is nearly 1 GB, but the resource is small and its address
 is in the first few kilobytes, and the server answers range requests -- so
 reading it is three requests and well under a megabyte. The same parser reads
 an installer kept on disk, which is what a pinned install uses.
@@ -141,7 +141,7 @@ def current(url: str = CURRENT_URL, timeout: float = 15.0) -> Release:
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 if response.status != 206:
-                    # Ignoring the range would mean downloading 670 MB to read
+                    # Ignoring the range would mean downloading nearly 1 GB to read
                     # a few kilobytes of it. Not done.
                     raise Unknown("the download server does not allow reading "
                                   "part of the file")

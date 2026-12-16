@@ -265,7 +265,7 @@ def cleanable(prefix) -> list[Item]:
             items.append(Item(f, "archive", _du(f),
                               "A downloaded archive, already unpacked beside it"))
 
-    # The old installer kept Affinity's setup in the prefix (about 650 MB);
+    # The old installer kept Affinity's setup in the prefix (nearly 1 GB);
     # the manager keeps its installers in its own store, so these are only
     # offered for removal, not ticked: one may be the only copy of an older
     # release (R32).

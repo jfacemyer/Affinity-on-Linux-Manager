@@ -1144,7 +1144,7 @@ class AffinityCheck(Check):
     """Affinity itself, and Update Affinity (decision 16): the release the
     daily check found (the affinity_latest option), Update, Update a copy
     instead, and Undo update. An update available is advice, not a problem,
-    and Update all leaves it out: it is a backup, a 650 MB download and
+    and Update all leaves it out: it is a backup, a download of nearly 1 GB and
     Serif's setup window, which wants a click."""
 
     def status(self, ctx: Context) -> Status:

@@ -129,7 +129,7 @@ def being_written(path: Path, proc_root: str = "/proc") -> bool:
 
 
 def progress_text(entry: Entry, size: int | None = None) -> str:
-    """A download that is going: "Downloading now: 312 of 650 MB"."""
+    """A download that is going: "Downloading now: 312 of 928 MB"."""
     size = entry.size if size is None else size
     if entry.total > 0:
         return f"Downloading now: {size >> 20} of {entry.total >> 20} MB"

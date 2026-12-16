@@ -2,7 +2,7 @@
 
 Once a day, in the background, the manager reads which Affinity release the
 download server is serving (release.current: three small ranged reads, never
-the 650 MB installer). Offline, or anything else that goes wrong, is silence:
+the installer, nearly 1 GB). Offline, or anything else that goes wrong, is silence:
 the last answer stays, and the next start asks again.
 
 An update from the state panel takes an automatic backup at the Program level

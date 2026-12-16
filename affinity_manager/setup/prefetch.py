@@ -2,7 +2,7 @@
 its steps run.
 
 Without this, each step downloaded its own piece when it got to it: Wine,
-then .NET's long setup, then the 650 MB Affinity installer, then WebView2,
+then .NET's long setup, then the Affinity installer (nearly 1 GB), then WebView2,
 each a wait of its own. Now the install starts this queue first, and while
 Wine and .NET install, the rest arrives. A step that reaches a piece still
 on its way waits for that download (store.claimed), shown its progress,
@@ -144,7 +144,7 @@ class Queue:
 
 def line(name: str, done: int, total: int, left: int) -> str:
     """The status line: "Downloading in the background: Affinity's installer,
-    312 of 650 MB (2 more after it)"."""
+    312 of 928 MB (2 more after it)"."""
     text = f"Downloading in the background: {name}"
     if total > 0:
         text += f", {done >> 20} of {total >> 20} MB"
