@@ -158,8 +158,14 @@ class WineColorsCheck(checks.Check):
         return [f"Wine's windows are now {look}. It takes effect the next time Affinity starts."]
 
     def install(self, ctx: Context) -> None:
-        set_dark(ctx)
-        ctx.log("Gave Wine's own windows the dark colors")
+        """Dark, keeping a choice of the visual style made here: with the
+        style on, wineboot writes the theme's light colors over the dark
+        ones, and repairing that must not also turn the style off."""
+        mark = checks._string(checks._reg(ctx.prefix, "user.reg", MANAGER_KEY).get(COLORS_MARK))
+        styled = mark == "dark-styled"
+        set_dark(ctx, styled=styled)
+        ctx.log("Gave Wine's own windows the dark colors"
+                + (", with Wine's visual style on as chosen" if styled else ""))
 
 
 # ── crypt32 (O1) ─────────────────────────────────────────────────────────────

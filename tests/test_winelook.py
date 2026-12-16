@@ -106,6 +106,23 @@ def test_dark_with_the_visual_style_is_a_choice(ctx):
     assert user(ctx, winelook.THEME_KEY)['"ThemeActive"'] == '"ThemeActive"="0"'
 
 
+def test_dark_styled_survives_wineboot_writing_the_light_colors(ctx):
+    """Change Wine on a prefix set to dark with the visual style: wineboot
+    wrote the theme's light colors back, and the repair turned the style off
+    and forgot the choice (12-16, his Default prefix)."""
+    light(ctx)
+    row = comp("colors")
+    row.choose(ctx, "colors", "dark-styled")
+    regfile.set_values(ctx.prefix / "user.reg", winelook.COLORS_KEY, winelook._entries(winelook.LIGHT))
+    assert row.status(ctx).state is State.MISSING
+    assert row in [c for c, _b, _a in checks.fix(ctx)]
+    st = row.status(ctx)
+    assert st.state is State.OK and st.values["now"] == "dark-styled"
+    assert user(ctx, winelook.THEME_KEY)['"ThemeActive"'] == '"ThemeActive"="1"'
+    assert user(ctx, winelook.MANAGER_KEY)['"WineColors"'] == '"WineColors"="dark-styled"'
+    assert user(ctx, winelook.COLORS_KEY)['"Window"'] == '"Window"="35 38 41"'
+
+
 def test_colors_set_by_hand_are_left_alone(ctx):
     regfile.set_values(ctx.prefix / "user.reg", winelook.COLORS_KEY, {'"Window"': '"Window"="10 20 30"'})
     st = comp("colors").status(ctx)
