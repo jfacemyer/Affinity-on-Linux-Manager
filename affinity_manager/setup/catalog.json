@@ -129,18 +129,18 @@
       "note": "Affinity's Direct3D 12, on Vulkan"
     },
     "loader": {
-      "id": "1.2.0",
-      "version": "1.2.0",
-      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.2.0/aol-loader-1.2.0.tar.xz",
-      "sha256": "37148921fd308ead13c0b209a2e3c9381c48c29a5685e0b973a27c33142e0d92",
-      "size": 687812,
+      "id": "1.2.1",
+      "version": "1.2.1",
+      "url": "https://github.com/jfacemyer/AffinityOnLinuxLoader/releases/download/v1.2.1/aol-loader-1.2.1.tar.xz",
+      "sha256": "aad11c21966ca0344c61fbd037b9b8681329b097e07c648e8fa02d3348d06695",
+      "size": 687380,
       "top": "aol-loader",
       "files": {
         "aol-bootstrap.dll": "e9e9db4609f4a856a7b9b54857ac12cfa28f6c4ae37355504a376b69e0d1fae3",
-        "aol-loader.dll": "bf77c7e427fb96cec3dc6792a388d59bc65fa0ac951ed2f85e7031ab5d37be7c",
+        "aol-loader.dll": "1c97a9c73faac368c6abd3a41e9df2f4165d48e3c3b3eb19100e72f25a136eab",
         "0Harmony.dll": "77e6901ecc606aec66c2a972782a3779e4f50c037d2d165eb7ececdd4d8f794d",
-        "aol/plugins/aol-fixes.dll": "2e3f483c1da18b71ad68a24c3810c9239cdcbab91199b399d9d1dc7d12d64753",
-        "aol/compat/AffinityPluginLoader.dll": "0a93253675230cf88cb6317caa2e747cf936729c9d41d1a6a64606f1e25412f6"
+        "aol/plugins/aol-fixes.dll": "47b3562e147d30ba7769d6696587a10fcd4bccabfae6d5c0eb59bac25ca82262",
+        "aol/compat/AffinityPluginLoader.dll": "72bca2d7ef01d603eefb5a38cfbd8726a16b50b6a27a3dad0d9420d54daa1483"
       },
       "note": "Fixes to Affinity's own code, applied in memory"
     },
