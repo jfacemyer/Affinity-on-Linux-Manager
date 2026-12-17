@@ -123,20 +123,6 @@ Your home folder, user name, computer name, email addresses and anything
 like a sign-in code are taken out before it is written, and nothing is
 sent until you send it. **Read the report** shows you the file first.
 
-## Colored tool icons (Return Colors)
-
-Affinity 3 draws its tool icons in gray. Return Affinity Colors, by Shawn Beachy, puts version 2's colored icons back by changing Affinity's `Serif.Affinity.dll`. The manager does not do this itself, because it changes Affinity's own files, but an optional helper script runs it for you:
-
-1. Close Affinity in the prefix.
-2. Download [return-colors.py](https://github.com/jfacemyer/Affinity-on-Linux-Manager/raw/main/docs/return-colors.py).
-3. In a terminal, run `python3 return-colors.py` with the prefix's folder (the Path column in the list), for example `python3 return-colors.py ~/.AffinityLinuxManager/MyPrefix`. Without a folder it lists the prefixes that have Affinity.
-
-It downloads Return Affinity Colors 3.0.1 once (93 MB, checked against its pinned SHA-256), runs it inside the prefix with the prefix's own Wine, and keeps the original DLL in a folder beside the prefix, named like it with `-return-colors-backup` added. Tools that are new in Affinity 3 have no colored icon and stay gray.
-
-- `--restore` puts Affinity's gray icons back; `--status` says which icons the prefix has.
-- An Affinity update brings the gray icons back. Run the helper again afterwards.
-- If you rename the prefix, rename its backup folder too; delete the folder when you delete the prefix.
-
 ## Where did a button from the old installer go?
 
 | Old installer | Here |
@@ -159,5 +145,5 @@ It downloads Return Affinity Colors 3.0.1 once (93 MB, checked against its pinne
 | Fix Settings (v3), Install Affinity on Linux fixes | The loader row, under Affinity on Linux add-ons: the settings fix is part of the loader. |
 | Wine Configuration, Winetricks | **Commands**. |
 | Uninstall | **Delete**, under Maintenance. |
-| Return Colors (v3) | Not a button: [Colored tool icons](#colored-tool-icons-return-colors) has an optional helper. |
+| Return Colors (v3) | Not offered: it changes Affinity's own files, and an Affinity update undoes it. |
 | Install from File Manager, Launch (Ubuntu Snapshot) | Not offered. |
