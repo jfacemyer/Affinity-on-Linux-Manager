@@ -33,6 +33,7 @@ from pathlib import Path
 from PyQt6.QtCore import QRect, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -276,6 +277,7 @@ class StatePanel(QFrame):
         self._appimage: AppImageFacts | None = None
         self.reports: Path | None = None      # where Start and check keeps its results
         self.busy = False                     # an operation holds the manager's lock
+        self._centered: str | None = None     # the step the list last scrolled to
         # Install mode (begin_install): the prefix being installed into, what
         # is left out, the row being worked on and what it is doing.
         self._install: Path | None = None
@@ -764,6 +766,8 @@ class StatePanel(QFrame):
         installing = self.installing()
         owned = not installing and self.appimage_owned()
         self.tree.setColumnHidden(4, not (self._prefix is not None and self._prefix in self._times))
+        bar = self.tree.verticalScrollBar()
+        scrolled = bar.value() if bar is not None else 0
         self.tree.clear()
         bold = QFont(self.tree.font())
         bold.setBold(True)
@@ -882,6 +886,25 @@ class StatePanel(QFrame):
             self.install_bar.setValue(done)
             self.install_bar.setToolTip(f"{done} of {total} done")
             self._paint_current()
+        self._keep_scroll(scrolled)
+
+    def _keep_scroll(self, scrolled: int) -> None:
+        """Clearing the list scrolls it to the top. Put back where it was,
+        and when the install moves on to another step, center that row, so
+        the step at work stays in sight without undoing scrolling of the
+        user's own while a step runs."""
+        bar = self.tree.verticalScrollBar()
+        if bar is not None:
+            bar.setValue(scrolled)
+        if not self.installing():
+            self._centered = None
+            return
+        if self._current is None or self._current == self._centered:
+            return
+        item = self._row_for(self._current)
+        if item is not None:
+            self.tree.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
+            self._centered = self._current
 
     @staticmethod
     def _row_button(label: str, tip: str) -> QPushButton:
