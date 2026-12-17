@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" alt="Affinity on Linux Manager icon" width="96">
+
 # Affinity on Linux Manager
 
 Keep several Affinity installs on one Linux machine, and decide which one your
