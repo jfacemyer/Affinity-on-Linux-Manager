@@ -58,6 +58,6 @@ def test_scrolling_away_during_a_step_is_kept_until_the_next(tmp_path):
     panel.install_step(last)
     QAPP.processEvents()
     assert bar.value() > 0
-    row_y, middle = center_of(panel, last)
+    row_y, _middle = center_of(panel, last)
     assert panel.tree.viewport().rect().contains(0, row_y)
     panel.end_install()

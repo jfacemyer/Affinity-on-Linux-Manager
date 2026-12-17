@@ -153,8 +153,11 @@ def _now() -> str:
 
 
 # The install choices worth keeping across sessions (set_install_pending).
+# Every choice New prefix makes (install_options). One left out is lost when
+# the install is carried on in a later session: make_default was, and a
+# resumed install did not become the Default it was asked to be.
 INSTALL_OPTIONS = ("wine_build", "affinity_installer", "desktop_scale",
-                   "interface_dpi", "interface_chosen")
+                   "interface_dpi", "interface_chosen", "make_default")
 
 
 def install_pending(entry: dict) -> tuple[dict, set[str]] | None:
