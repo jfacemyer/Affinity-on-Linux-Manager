@@ -624,49 +624,68 @@ class DotNetCheck(Check):
             ctx.log("Set the Windows version back to Windows 11 after .NET")
 
 
+# What winetricks' vcrun2022 writes into DllOverrides (load_vcrun2022 in the
+# pinned winetricks 20260125: w_override_dlls native,builtin, the second call
+# 64-bit only), and the part of it Affinity uses (decision 5). Serif ships
+# Microsoft's runtime beside Affinity.exe (vcruntime140, vcruntime140_1,
+# msvcp140, concrt140 and the rest), but without a native-first override Wine
+# loads its own builtins instead: measured on a clone without the overrides
+# (T9), they came from the Wine build. With them, the copies in Affinity's
+# folder are loaded. The asterisk makes the override hold for a load by full
+# path too, as winetricks writes it.
+VC_RUNTIME_DLLS = ("concrt140", "msvcp140", "msvcp140_1", "msvcp140_2", "msvcp140_atomic_wait",
+                   "msvcp140_codecvt_ids", "vcamp140", "vccorlib140", "vcomp140", "vcruntime140",
+                   "vcruntime140_1")
+VC_RUNTIME_OVERRIDES = {f'"*{d}"': f'"*{d}"="native,builtin"' for d in VC_RUNTIME_DLLS}
+
+
+def vc_runtime_installed(prefix: Path) -> bool:
+    """Microsoft's runtime installed into system32 by vc_redist (winetricks'
+    vcrun2022, in prefixes made before decision 5's change). Its installer
+    leaves Wine's msvcp140.dll in place (Wine's carries a higher version
+    number); vcruntime140.dll is the file it does put in, so that one tells."""
+    dll = prefix / "drive_c" / "windows" / "system32" / "vcruntime140.dll"
+    return dll.is_file() and not is_wine_builtin(dll)
+
+
+def missing_vc_overrides(prefix: Path) -> list[str]:
+    """The runtime DLLs with no native-first override, with or without the
+    asterisk."""
+    ov = _overrides(prefix)
+    return [d for d in VC_RUNTIME_DLLS
+            if not (ov.get(f"*{d}", "").startswith("native") or ov.get(d, "").startswith("native"))]
+
+
 class VcRuntimeCheck(Check):
-    """Microsoft's C++ runtime. Its installer leaves Wine's msvcp140.dll in
-    place (Wine's carries a higher version number), in every prefix the
-    installer has made; what it does put in is vcruntime140.dll, so that is
-    the file that tells."""
+    """Microsoft's C++ runtime: the copies Serif ships beside Affinity.exe,
+    used through native-first overrides. Nothing is installed into system32
+    any more (decision 5): vc_redist was the step that hung once (I1), and
+    Affinity loads the runtime from its own folder. A prefix that has the
+    real runtime installed is left as it is."""
 
     def status(self, ctx: Context) -> Status:
-        dll = ctx.prefix / "drive_c" / "windows" / "system32" / "vcruntime140.dll"
-        if not dll.is_file() or is_wine_builtin(dll):
-            return Status(State.MISSING, "the Visual C++ 2022 runtime is not installed")
-        return Status(State.OK, "Visual C++ 2022 runtime")
-
-    def install(self, ctx: Context) -> None:
-        _winetricks(ctx, "vcrun2022", installed=lambda _v: self.status(ctx).state is State.OK)
-
-
-class MsxmlCheck(Check):
-    """MSXML 3 and 6, which the installer has always added. Kept until the
-    scheduled test shows whether Affinity 3 needs them (item 5)."""
-
-    def status(self, ctx: Context) -> Status:
-        logged = winetricks_log(ctx.prefix)
-        missing = [v for v in ("msxml3", "msxml6")
-                   if v not in logged and not msxml_on_disk(ctx.prefix, v)]
-        if len(missing) == 2:
-            return Status(State.MISSING, "MSXML 3 and 6 are not installed")
+        if vc_runtime_installed(ctx.prefix):
+            return Status(State.OK, "Visual C++ 2022 runtime installed")
+        missing = missing_vc_overrides(ctx.prefix)
+        if len(missing) == len(VC_RUNTIME_DLLS):
+            return Status(State.MISSING, "the C++ runtime overrides are not set, so Wine's own "
+                          "runtime is used instead of the copies beside Affinity.exe")
         if missing:
-            return Status(State.MISSING, f"{missing[0].upper().replace('MSXML', 'MSXML ')} is not installed")
-        return Status(State.OK, "MSXML 3 and 6")
+            return Status(State.BROKEN, f"{len(missing)} of {len(VC_RUNTIME_DLLS)} C++ runtime "
+                          "overrides are not set: " + ", ".join(missing[:3])
+                          + (" …" if len(missing) > 3 else ""))
+        return Status(State.OK, "Microsoft's C++ runtime beside Affinity.exe, native first")
 
     def install(self, ctx: Context) -> None:
-        logged = winetricks_log(ctx.prefix)
-        _winetricks(ctx, *[v for v in ("msxml3", "msxml6")
-                           if v not in logged and not msxml_on_disk(ctx.prefix, v)],
-                    installed=lambda verb: msxml_on_disk(ctx.prefix, verb))
-
-
-def msxml_on_disk(prefix: Path, verb: str) -> bool:
-    """Microsoft's msxml3.dll or msxml6.dll (not Wine's) in both system
-    folders: what the verb puts in."""
-    windows = prefix / "drive_c" / "windows"
-    dlls = [windows / sub / f"{verb}.dll" for sub in ("system32", "syswow64")]
-    return all(d.is_file() and not is_wine_builtin(d) for d in dlls)
+        """The overrides alone, written straight into user.reg: no vc_redist."""
+        require_quiet(ctx.prefix)
+        if not (ctx.prefix / "user.reg").is_file():
+            raise InstallError("Wine has not made this prefix yet.")
+        changed = regfile.set_values(ctx.prefix / "user.reg", r"Software\\Wine\\DllOverrides",
+                                     VC_RUNTIME_OVERRIDES)
+        if changed:
+            ctx.log(f"Set {len(changed)} C++ runtime override(s) to native first, so Affinity "
+                    "uses Microsoft's runtime from its own folder")
 
 
 # The registrations the installer's font step writes: (name in the Fonts key, file).
@@ -2053,8 +2072,6 @@ def components() -> list[Check]:
                     requires=("wine",), group=W),
         VcRuntimeCheck("vcrun2022", "Visual C++ runtime",
                        "Microsoft's C++ runtime, for Affinity's native code.", requires=("wine",), group=W),
-        MsxmlCheck("msxml", "MSXML", "Microsoft's XML libraries, which the installer has always added.",
-                   requires=("wine",), group=W),
         FontsCheck("fonts", "Core fonts", "Tahoma, Arial and the other fonts Affinity's interface uses.",
                    requires=("wine",), group=W),
         WindowsVersionCheck("winver", "Windows version", "The Windows version Wine reports to Affinity.",

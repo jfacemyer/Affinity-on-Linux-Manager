@@ -55,7 +55,7 @@ def test_a_step_refuses_with_the_command(monkeypatch):
                           which=lambda c: None if c == "cabextract" else "/usr/bin/" + c)
     text = str(caught.value)
     assert "missing cabextract" in text and "sudo apt install cabextract" in text
-    assert "Visual C++" in text
+    assert "core fonts" in text
 
 
 def test_new_prefix_holds_install_until_the_tools_are_there(tmp_path, monkeypatch):

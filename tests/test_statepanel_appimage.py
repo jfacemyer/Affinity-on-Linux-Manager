@@ -163,7 +163,7 @@ def test_the_appimage_supersedes_every_rows_own_verdict(tmp_path):
     panel._prefix = tmp_path
     panel._checked(str(tmp_path), [
         (comps["loader"], Status(State.OUTDATED, "loader 1.0.2", available="1.2.0")),
-        (comps["msxml"], Status(State.MISSING, "MSXML 3 and 6 are not installed")),
+        (comps["vcrun2022"], Status(State.MISSING, "the C++ runtime overrides are not set")),
         (comps["opencl"], Status(State.UNKNOWN, "no Wine build to start Affinity with")),
         (comps["dotnet48"], Status(State.OK, ".NET Framework 4.8", advice="Differs"))],
         facts(wine="11.22-r4"))
@@ -171,7 +171,7 @@ def test_the_appimage_supersedes_every_rows_own_verdict(tmp_path):
                                    for i in range(panel.tree.topLevelItemCount())) if r is not None}
     loader = next(r for t, r in rows.items() if "loader" in t.lower())
     assert loader.text(0) == "● In the AppImage" and "a newer AppImage brings 1.2.0" in loader.text(2)
-    assert rows["MSXML"].text(0) == "○ Not in the AppImage"
+    assert rows["Visual C++ runtime"].text(0) == "○ Not in the AppImage"
     assert rows["OpenCL"].text(0) == "– Not checked here"
     assert rows[".NET Framework 4.8"].text(0) == "● In the AppImage"      # no "Differs"
     assert "suggestion" not in panel.summary.text()

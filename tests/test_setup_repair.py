@@ -514,35 +514,31 @@ def test_dotnet_runs_the_pinned_winetricks_without_force(env):
 
 
 def test_a_failed_verb_is_retried_once_then_reported(env):
-    log = env.prefix / "winetricks.log"
-    log.write_text(log.read_text().replace("msxml6\n", ""))
+    (env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll").unlink()
     wine = FakeWine(fails=5)
     env.ctx.options["run"] = wine
     with pytest.raises(InstallError, match="failed twice"):
-        checks.fix(env.ctx, ["msxml"])
-    assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "--force", "msxml6"]] * 2
+        checks.fix(env.ctx, ["dotnet48"])
+    assert wine.verbs() == [["--unattended", "--no-isolate", "--optout", "dotnet48"]] * 2
 
 
 def test_a_verb_that_failed_twice_but_installed_counts_as_done(env):
-    """R2: winetricks reports failure, but msxml6.dll is Microsoft's in both
-    system folders: the old installer went on, and so does the manager."""
-    log = env.prefix / "winetricks.log"
-    log.write_text(log.read_text().replace("msxml6\n", ""))
-    windows = env.prefix / "drive_c/windows"
+    """R2: winetricks reports failure, but what the verb installs is there
+    (Microsoft's clr.dll): the old installer went on, and so does the manager."""
+    clr = env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+    clr.unlink()
 
     class InstallsButFails(FakeWine):
         def __call__(self, argv, **kw):
             if argv[0] == "bash":
-                for sub in ("system32", "syswow64"):
-                    (windows / sub).mkdir(parents=True, exist_ok=True)
-                    (windows / sub / "msxml6.dll").write_bytes(b"MZ microsoft")
+                clr.write_bytes(b"MZ microsoft")
             return super().__call__(argv, **kw)
 
     wine = InstallsButFails(fails=5)
     env.ctx.options["run"] = wine
-    checks.fix(env.ctx, ["msxml"])
+    checks.fix(env.ctx, ["dotnet48"])
     assert len(wine.verbs()) == 1               # O5: there after the first failure, no second run
-    assert state(env, "msxml") is State.OK
+    assert state(env, "dotnet48") is State.OK
     assert any("what it installs is there" in line for line in env.log)
 
 
@@ -550,10 +546,10 @@ def test_a_stray_upper_case_temp_folder_is_folded_back(env):
     windows = env.prefix / "drive_c" / "windows"
     (windows / "Temp").mkdir()
     (windows / "Temp" / "left.reg").write_text("x")
-    log = env.prefix / "winetricks.log"
-    log.write_text(log.read_text().replace("msxml3\n", ""))
-    env.ctx.options["run"] = FakeWine(effect=lambda verb: log.write_text(log.read_text() + verb + "\n"))
-    checks.fix(env.ctx, ["msxml"])
+    clr = env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll"
+    clr.unlink()
+    env.ctx.options["run"] = FakeWine(effect=lambda verb: clr.write_bytes(b"MZ microsoft"))
+    checks.fix(env.ctx, ["dotnet48"])
     assert not (windows / "Temp").exists() and (windows / "temp" / "left.reg").exists()
 
 
@@ -1093,8 +1089,7 @@ def test_change_wine_refuses_a_folder_and_a_running_prefix(three_wines, monkeypa
 def test_an_affinity_started_during_a_verb_is_not_ended(env, monkeypatch):
     """Started from the menu while winetricks ran: the retry would have run
     wineserver -k on it. The step stops and says so instead."""
-    log = env.prefix / "winetricks.log"
-    log.write_text(log.read_text().replace("msxml6\n", ""))
+    (env.prefix / "drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/clr.dll").unlink()
     wine = FakeWine(fails=1)
     real_call = wine.__call__
 
@@ -1105,7 +1100,7 @@ def test_an_affinity_started_during_a_verb_is_not_ended(env, monkeypatch):
         return result
     env.ctx.options["run"] = call
     with pytest.raises(InstallError, match="started in this prefix"):
-        checks.fix(env.ctx, ["msxml"])
+        checks.fix(env.ctx, ["dotnet48"])
     first_verb = next(i for i, a in enumerate(wine.argv) if a[0] == "bash")
     assert not any(a[-1] == "-k" for a in wine.argv[first_verb:])
     assert len(wine.verbs()) == 1                       # no retry either
@@ -1227,3 +1222,53 @@ def test_the_wine_step_checks_glibc_against_the_builds_own_minimum(wine_env, mon
     (wine_env.prefix / "Affinity-on-Linux-Wine").unlink()
     checks.WineCheck("wine", "Wine", "").install(wine_env.ctx)
     assert seen == [(2, 38)]                # the test catalog's builds say nothing: 2.38
+
+
+# ── decision 5: the C++ runtime by its overrides, no vc_redist, no MSXML ────
+
+
+def _no_runtime(env):
+    (env.prefix / "drive_c/windows/system32/vcruntime140.dll").write_bytes(b"MZ Wine builtin DLL")
+    (env.prefix / "winetricks.log").write_text("dotnet48\n")
+
+
+def test_the_runtime_step_writes_the_overrides_and_runs_nothing(env):
+    _no_runtime(env)
+    wine = FakeWine()
+    env.ctx.options["run"] = wine
+    done = checks.fix(env.ctx, ["vcrun2022"])
+    assert [(c.key, b.state, a.state) for c, b, a in done] == [
+        ("vcrun2022", State.MISSING, State.OK)]
+    assert wine.argv == []                              # no winetricks, no vc_redist
+    values = checks.regfile.read_values(env.prefix / "user.reg", r"Software\\Wine\\DllOverrides")
+    for name, entry in checks.VC_RUNTIME_OVERRIDES.items():
+        assert values[name].strip() == entry
+    assert values['"d3d12"'].strip() == '"d3d12"="native,builtin"'    # the others kept
+    assert (env.prefix / "winetricks.log").read_text() == "dotnet48\n"
+
+
+def test_a_new_install_runs_neither_vcrun2022_nor_msxml(env):
+    """fix(None), as install_new runs it, on a prefix with neither."""
+    _no_runtime(env)
+    wine = FakeWine()
+    env.ctx.options["run"] = wine
+    checks.fix(env.ctx)
+    assert not any(v[-1] in ("vcrun2022", "msxml3", "msxml6") for v in wine.verbs())
+    assert wine.verbs() == []
+    assert state(env, "vcrun2022") is State.OK
+
+
+def test_a_prefix_with_the_real_runtime_is_left_alone(env):
+    before = (env.prefix / "user.reg").read_text()
+    wine = FakeWine()
+    env.ctx.options["run"] = wine
+    assert checks.fix(env.ctx) == []
+    assert (env.prefix / "user.reg").read_text() == before and wine.argv == []
+
+
+def test_the_runtime_overrides_wait_for_a_quiet_prefix(env, monkeypatch):
+    _no_runtime(env)
+    monkeypatch.setattr(liveness, "scan", lambda _p: Busy())
+    with pytest.raises(InstallError, match="running"):
+        checks.fix(env.ctx, ["vcrun2022"])
+    assert "*vcruntime140" not in (env.prefix / "user.reg").read_text()

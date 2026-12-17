@@ -32,13 +32,13 @@ The manager installs Microsoft's own .NET with winetricks. It is the longest ste
 
 ### Visual C++ runtime
 
-Microsoft's Visual C++ 2015-2022 runtime: the shared library code (msvcp140, vcruntime140 and others) that programs written in C++ load when they start. Affinity's drawing engine is C++, so it needs this runtime, as it does on Windows.
+Microsoft's Visual C++ 2015-2022 runtime: the shared library code (msvcp140, vcruntime140 and others) that programs written in C++ load when they start. Affinity's drawing engine is C++, and Serif ships Microsoft's runtime in Affinity's own folder. Wine has its own versions of these libraries and loads them first unless told otherwise, so the manager sets them to native first.
 
 Project: [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
 
-### MSXML
+The row checks those settings (Wine's DLL overrides for msvcp140, vcruntime140, concrt140 and the rest, the same ones winetricks' vcrun2022 writes) and its button writes them. Nothing is installed: Microsoft's runtime installer is no longer run, because Affinity loads the runtime from its own folder, and that installer was the step that sometimes stopped an install. A prefix that already has the runtime installed is left as it is.
 
-Microsoft's XML libraries, MSXML 3 and 6, which Windows programs use to read and write XML. Wine has its own versions; Microsoft's are what Affinity installs on Linux have always added, to match Windows, where they are part of the system.
+MSXML 3 and 6, which earlier installs added, are no longer installed: Affinity does not use them (it reads XML with .NET). Prefixes that have them keep them.
 
 ### Core fonts
 

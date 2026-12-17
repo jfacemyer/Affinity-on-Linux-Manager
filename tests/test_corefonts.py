@@ -28,7 +28,8 @@ def test_the_shipped_packages_cover_every_core_font_and_are_pinned():
                                     "https://downloads.sourceforge.net/corefonts/"))
     # The old installer's pins, which match winetricks' own.
     assert {p.file: p.sha256[:12] for p in pkgs}["IELPKTH.CAB"] == "c1be3fb8f004"
-    assert SHIPPED["winetricks"].note.startswith("Used for .NET 4.8, the Visual C++ runtime and MSXML")
+    assert SHIPPED["winetricks"].note.startswith("Used for .NET 4.8")
+    assert "MSXML" not in SHIPPED["winetricks"].note and "Visual C++" not in SHIPPED["winetricks"].note
 
 
 class Cab(FakeWine):

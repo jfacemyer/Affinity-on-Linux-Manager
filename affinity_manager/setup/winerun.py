@@ -5,7 +5,7 @@ What is carried over from the old installer, each one learned the hard way:
 - The prefix's C:\\windows\\temp must be the lower-case "temp". A "Temp" beside
   it is what Wine opens, while winetricks writes its .reg files into "temp",
   and every winetricks registry change then fails with "file not found"
-  (vcrun2022's overrides, renderer=vulkan). A stray copy is folded back.
+  (.NET's mscoree override, renderer=vulkan). A stray copy is folded back.
 - Wine's menu builder is off in the environment *and* in the registry:
   winetricks replaces WINEDLLOVERRIDES outright for the .NET installers, and
   those would otherwise write wine-extension-*.desktop files and claim the

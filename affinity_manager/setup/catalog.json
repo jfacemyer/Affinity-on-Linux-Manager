@@ -184,7 +184,7 @@
       "files": {
         "winetricks": "431f82fc74000e6c864409f1d8fb495d696c03928808e3e8acffc45179312a7b"
       },
-      "note": "Used for .NET 4.8, the Visual C++ runtime and MSXML, and for the core fonts only when they cannot be installed directly. Its crypt32 verb is never run."
+      "note": "Used for .NET 4.8, and for the core fonts only when they cannot be installed directly. Its crypt32 verb is never run."
     },
     "webview2": {
       "id": "142.0.3595.94",

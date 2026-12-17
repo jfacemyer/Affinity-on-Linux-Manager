@@ -402,3 +402,59 @@ def test_a_prefix_with_the_real_segoe_ui_symbol_needs_no_stand_in(prefix):
                    .replace('"Segoe UI Symbol"="Arial"\n', ""))
     (prefix / "drive_c/windows/Fonts/seguisym.ttf").write_bytes(b"font")
     assert checks.missing_replacements(prefix) == ["Segoe UI"]
+
+
+# ── decision 5: no MSXML, and the C++ runtime by its overrides alone ─────────
+
+
+def _as_new_install(prefix: Path) -> None:
+    """A prefix the new install made: Wine's own vcruntime140.dll in
+    system32, no runtime overrides, and neither vcrun2022 nor MSXML in
+    winetricks.log."""
+    (prefix / "drive_c/windows/system32/vcruntime140.dll").write_bytes(b"MZ Wine builtin DLL")
+    (prefix / "winetricks.log").write_text("dotnet48\n")
+
+
+def test_no_row_asks_for_msxml(prefix):
+    """Affinity never loads msxml (T9): a prefix without it is complete."""
+    _as_new_install(prefix)
+    user = prefix / "user.reg"
+    checks.regfile.set_values(user, r"Software\\Wine\\DllOverrides", checks.VC_RUNTIME_OVERRIDES)
+    assert "msxml" not in {c.key for c in checks.components()}
+    assert only_problem(prefix) == {}
+
+
+def test_the_runtime_row_reads_the_overrides(prefix):
+    _as_new_install(prefix)
+    st = only_problem(prefix)["vcrun2022"]
+    assert st[0] is State.MISSING and "Wine's own runtime" in st[1]
+    user = prefix / "user.reg"
+    half = dict(list(checks.VC_RUNTIME_OVERRIDES.items())[:5])
+    checks.regfile.set_values(user, r"Software\\Wine\\DllOverrides", half)
+    st = only_problem(prefix)["vcrun2022"]
+    assert st[0] is State.BROKEN and st[1].startswith("6 of 11")
+    checks.regfile.set_values(user, r"Software\\Wine\\DllOverrides", checks.VC_RUNTIME_OVERRIDES)
+    assert "vcrun2022" not in only_problem(prefix)
+
+
+def test_overrides_without_the_asterisk_count_too(prefix):
+    _as_new_install(prefix)
+    checks.regfile.set_values(prefix / "user.reg", r"Software\\Wine\\DllOverrides",
+                              {f'"{d}"': f'"{d}"="native,builtin"' for d in checks.VC_RUNTIME_DLLS})
+    assert "vcrun2022" not in only_problem(prefix)
+
+
+def test_a_prefix_with_the_real_runtime_is_ok_without_the_overrides(prefix):
+    """Made before the change: vc_redist's vcruntime140.dll in system32."""
+    assert "*vcruntime140" not in (prefix / "user.reg").read_text()
+    assert "vcrun2022" not in only_problem(prefix)
+
+
+def test_the_overrides_are_what_winetricks_vcrun2022_writes():
+    """load_vcrun2022 in the pinned winetricks 20260125: both
+    w_override_dlls calls, each name with winetricks' asterisk."""
+    assert set(checks.VC_RUNTIME_DLLS) == {
+        "concrt140", "msvcp140", "msvcp140_1", "msvcp140_2", "msvcp140_atomic_wait",
+        "msvcp140_codecvt_ids", "vcamp140", "vccorlib140", "vcomp140", "vcruntime140",
+        "vcruntime140_1"}
+    assert checks.VC_RUNTIME_OVERRIDES['"*vcruntime140_1"'] == '"*vcruntime140_1"="native,builtin"'

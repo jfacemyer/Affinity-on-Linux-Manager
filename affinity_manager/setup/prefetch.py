@@ -9,8 +9,8 @@ on its way waits for that download (store.claimed), shown its progress,
 instead of fetching it again.
 
 Only the manager's own downloads are queued: the catalog's pieces and
-Affinity's installer. .NET, the Visual C++ runtime, MSXML and the core fonts
-are fetched by winetricks into its own cache when their steps run.
+Affinity's installer. .NET is fetched by winetricks into its own cache when
+its step runs, and so are the core fonts when they cannot be fetched directly.
 
 A failure here is not the install's: it is noted, and the step downloads the
 piece itself as before. Cancelling the install stops the queue at once.

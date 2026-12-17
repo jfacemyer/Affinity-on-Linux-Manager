@@ -4,10 +4,12 @@ command that installs them on this distribution.
 The manager installs nothing on the system (decision 3): when something is
 missing it names it and gives the command to copy into a terminal. Without
 these, an install got as far as the Visual C++ runtime -- after ten minutes
-of .NET -- and stopped with "winetricks failed twice": winetricks unpacks
-the Visual C++ runtime, MSXML and the core fonts with cabextract, and stops
-without it (w_die "Cannot find cabextract"). The old installer installed it
-with the distribution's packages; nothing in the manager checked for it.
+of .NET -- and stopped with "winetricks failed twice": winetricks unpacked
+the Visual C++ runtime with cabextract, and stops without it (w_die "Cannot
+find cabextract"). The old installer installed it with the distribution's
+packages; nothing in the manager checked for it. The runtime step no longer
+runs winetricks (decision 5), but the core fonts still come out of
+Microsoft's installers with cabextract.
 
 Package names, by distribution family. Arch's (7zip, since 2024) is
 measured on Manjaro. dnf and zypper are given the file /usr/bin/7z rather
@@ -37,12 +39,11 @@ class Tool:
     packages: dict[str, str]      # family -> package (or file) to install
 
 
-DOWNLOADER = Tool(("curl", "wget", "aria2c"), "winetricks downloads .NET and the Visual C++ "
-                  "runtime with it", {"apt": "curl", "dnf": "curl", "zypper": "curl",
-                                      "pacman": "curl"})
-CABEXTRACT = Tool(("cabextract",), "winetricks unpacks the Visual C++ runtime, MSXML and the "
-                  "core fonts with it", {"apt": "cabextract", "dnf": "cabextract",
-                                         "zypper": "cabextract", "pacman": "cabextract"})
+DOWNLOADER = Tool(("curl", "wget", "aria2c"), "winetricks downloads .NET with it",
+                  {"apt": "curl", "dnf": "curl", "zypper": "curl", "pacman": "curl"})
+CABEXTRACT = Tool(("cabextract",), "the core fonts come out of Microsoft's installers with it",
+                  {"apt": "cabextract", "dnf": "cabextract", "zypper": "cabextract",
+                   "pacman": "cabextract"})
 SEVEN_ZIP = Tool(("7z",), ".NET's WinRT facades come out of Microsoft's installer with it, "
                  "and so does Affinity when its setup window fails",
                  {"apt": "p7zip-full", "dnf": "/usr/bin/7z", "zypper": "/usr/bin/7z",
