@@ -36,7 +36,7 @@ Microsoft's Visual C++ 2015-2022 runtime: the shared library code (msvcp140, vcr
 
 Project: [Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
 
-The row checks those settings (Wine's DLL overrides for msvcp140, vcruntime140, concrt140 and the rest, the same ones winetricks' vcrun2022 writes) and its button writes them. Nothing is installed: Microsoft's runtime installer is no longer run, because Affinity loads the runtime from its own folder, and that installer was the step that sometimes stopped an install. A prefix that already has the runtime installed is left as it is.
+The row checks those settings (Wine's DLL overrides for msvcp140, vcruntime140, concrt140 and the rest, the same ones winetricks' vcrun2022 writes) and its button writes them. Nothing is installed: Microsoft's runtime installer is no longer run, because Affinity loads the runtime from its own folder, and that installer was the step that sometimes stopped an install. A prefix that already has the runtime installed is left as it is. A program started from another folder, such as a plugin's helper, finds no Microsoft runtime in Windows' system folder and uses Wine's own, as Affinity itself did before these settings; if a plugin fails for that reason, copying the runtime's DLLs from Affinity's folder into the plugin's folder gives it Microsoft's.
 
 MSXML 3 and 6, which earlier installs added, are no longer installed: Affinity does not use them (it reads XML with .NET). Prefixes that have them keep them.
 
