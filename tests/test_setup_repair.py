@@ -1013,6 +1013,22 @@ def test_changing_wine_repoints_runs_wineboot_and_offers_undo(three_wines):
     assert _wine(env).status(env.ctx).values["previous"] == "11.21-r6"   # Undo undoes the Undo
 
 
+def test_undo_wine_puts_back_the_metadata_the_build_ships(three_wines):
+    """The build changed to ships no Windows.winmd, so the third-party copy
+    goes in; going back to a build that ships its own must take that one
+    again, not leave the copy offered as an update."""
+    env = three_wines
+    ship_winmd(env)                                      # 11.22-r3 ships its own
+    checks.fix(env.ctx, ["winmetadata"])
+    assert state(env, "winmetadata") is State.OK
+    checks.choose(env.ctx, "wine", "build", {"id": "11.21-r6"})
+    assert state(env, "winmetadata") is State.OK         # the change put the copy in
+    notes = checks.choose(env.ctx, "wine", "undo", None)
+    comp = next(c for c in checks.components() if c.key == "winmetadata")
+    assert comp.status(env.ctx) == Status(State.OK, "Windows.winmd, from the Wine build")
+    assert "WinRT metadata" in notes[-1]
+
+
 def test_a_newer_revision_is_a_revision_change(three_wines):
     env = three_wines
     checks.choose(env.ctx, "wine", "build", {"id": "11.22-r2"})

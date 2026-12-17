@@ -433,11 +433,23 @@ def _changeable_link(ctx: Context) -> Path:
     return link
 
 
+# Components whose right state is whatever the Wine build carries, so a
+# change of build updates them along with what it repairs.
+FOLLOWS_WINE = ("winmetadata",)
+
+
 def _after_wine_change(ctx: Context, wine_dir: Path, what: str) -> list[str]:
     """wineboot -u under the new Wine, then whatever the checks find the
     change needs (the build-dependent steps), as at install."""
     update_prefix(ctx, wine_dir)
     redone = fix(ctx, None, include_updates=False)
+    # What follows the build is no update to ask about: back on a build that
+    # ships its own Windows.winmd, the third-party copy the other build
+    # needed would otherwise stay, offered as an update.
+    stale = [c.key for c in components()
+             if c.key in FOLLOWS_WINE and c.status(ctx).state is State.OUTDATED]
+    if stale:
+        redone += fix(ctx, stale)
     out = [what]
     if redone:
         out.append("Set up again for it: " + ", ".join(c.title for c, _before, _after in redone))
