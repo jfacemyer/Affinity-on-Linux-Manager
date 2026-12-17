@@ -689,22 +689,27 @@ CORE_FONTS = (
 )
 
 
-# Wine has no Segoe UI, which parts of Affinity's interface ask for (the
-# export preset names). Without a stand-in Wine picks a face from the host's
-# own fonts, which differs per machine; a damaged one drew the presets'
-# hyphens as boxes (queue O14). Tahoma is what the rest of the interface uses.
+# Wine has none of the Segoe faces Affinity's interface asks for. Segoe UI
+# is asked for by parts of the interface (the export preset names); without
+# a stand-in Wine picks a face from the host's own fonts, which differs per
+# machine, and a damaged one drew the presets' hyphens as boxes (queue O14).
+# Tahoma is what the rest of the interface uses. Segoe UI Symbol is where
+# WPF looks for characters Tahoma lacks; without it the arrows in the
+# Auto-Correct list (← → ↔) are boxes. Arial, a core font, has them.
 FONT_REPLACEMENTS_KEY = r"Software\\Wine\\Fonts\\Replacements"
-FONT_REPLACEMENTS = {"Segoe UI": "Tahoma"}
+FONT_REPLACEMENTS = {"Segoe UI": "Tahoma", "Segoe UI Symbol": "Arial"}
+# How each real font's files start, for a prefix that has the real one.
+_REAL_FONT_FILES = {"Segoe UI": "segoeui", "Segoe UI Symbol": "seguisym"}
 
 
 def missing_replacements(prefix: Path) -> list[str]:
     """The stand-ins not set, skipping a font the prefix really has."""
     have = _reg(prefix, "user.reg", FONT_REPLACEMENTS_KEY)
     fonts_dir = prefix / "drive_c" / "windows" / "Fonts"
-    real = fonts_dir.is_dir() and any(f.name.lower().startswith("segoeui")
-                                      for f in fonts_dir.iterdir())
+    files = [f.name.lower() for f in fonts_dir.iterdir()] if fonts_dir.is_dir() else []
     return [name for name, face in FONT_REPLACEMENTS.items()
-            if _string(have.get(name)) != face and not (name == "Segoe UI" and real)]
+            if _string(have.get(name)) != face
+            and not any(f.startswith(_REAL_FONT_FILES[name]) for f in files)]
 
 
 class FontsCheck(Check):

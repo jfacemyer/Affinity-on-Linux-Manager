@@ -94,7 +94,7 @@ def build_prefix(root: Path) -> Path:
         r"Control Panel\\Desktop": {"LogPixels": "dword:000000c0"},
         r"Software\\Wine\\DllOverrides": {"d3d12": '"native,builtin"', "d3d12core": '"native,builtin"'},
         r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
-        r"Software\\Wine\\Fonts\\Replacements": {"Segoe UI": '"Tahoma"'},
+        r"Software\\Wine\\Fonts\\Replacements": {"Segoe UI": '"Tahoma"', "Segoe UI Symbol": '"Arial"'},
         r"Software\\Wine\\AppDefaults\\msedgewebview2.exe": {"Version": '"win7"'},
         r"Control Panel\\Colors": {n: f'"{v}"' for n, v in winelook.DARK.items()},
         r"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager": {"ThemeActive": '"0"'},
@@ -367,3 +367,38 @@ def test_a_prefix_with_the_real_segoe_ui_needs_no_stand_in(prefix):
     reg.write_text(reg.read_text().replace('"Segoe UI"="Tahoma"\n', ""))
     (prefix / "drive_c/windows/Fonts/segoeui.ttf").write_bytes(b"font")
     assert checks.missing_replacements(prefix) == []
+
+
+def test_segoe_ui_symbol_without_a_stand_in_is_broken_and_fonts_fix_sets_arial(prefix):
+    """O14: characters Tahoma lacks go to Segoe UI Symbol, which Wine lacks;
+    the Auto-Correct list's arrows drew as boxes. Arial has them."""
+    ctx = Context(prefix=prefix)
+    reg = prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"Segoe UI Symbol"="Arial"\n', ""))
+    assert checks.missing_replacements(prefix) == ["Segoe UI Symbol"]
+    status = checks.FontsCheck("fonts", "", "").status(ctx)
+    assert status.state is State.BROKEN and "Segoe UI Symbol" in status.detail
+    logs = []
+    checks.FontsCheck("fonts", "", "").install(Context(prefix=prefix, log=logs.append))
+    text = reg.read_text()
+    assert '"Segoe UI Symbol"="Arial"' in text and text.count('"Segoe UI"="Tahoma"') == 1
+    assert checks.FontsCheck("fonts", "", "").status(ctx).state is State.OK
+    assert any("Arial for Segoe UI Symbol" in line for line in logs)
+
+
+def test_both_stand_ins_are_set_in_one_fix(prefix):
+    reg = prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"Segoe UI"="Tahoma"\n', "")
+                   .replace('"Segoe UI Symbol"="Arial"\n', ""))
+    assert checks.missing_replacements(prefix) == ["Segoe UI", "Segoe UI Symbol"]
+    checks.FontsCheck("fonts", "", "").install(Context(prefix=prefix, log=lambda _l: None))
+    assert checks.missing_replacements(prefix) == []
+
+
+def test_a_prefix_with_the_real_segoe_ui_symbol_needs_no_stand_in(prefix):
+    """Each real font only excuses its own stand-in."""
+    reg = prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"Segoe UI"="Tahoma"\n', "")
+                   .replace('"Segoe UI Symbol"="Arial"\n', ""))
+    (prefix / "drive_c/windows/Fonts/seguisym.ttf").write_bytes(b"font")
+    assert checks.missing_replacements(prefix) == ["Segoe UI"]
