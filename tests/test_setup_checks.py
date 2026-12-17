@@ -94,6 +94,7 @@ def build_prefix(root: Path) -> Path:
         r"Control Panel\\Desktop": {"LogPixels": "dword:000000c0"},
         r"Software\\Wine\\DllOverrides": {"d3d12": '"native,builtin"', "d3d12core": '"native,builtin"'},
         r"Software\\Wine\\Direct3D": {"renderer": '"vulkan"'},
+        r"Software\\Wine\\Fonts\\Replacements": {"Segoe UI": '"Tahoma"'},
         r"Software\\Wine\\AppDefaults\\msedgewebview2.exe": {"Version": '"win7"'},
         r"Control Panel\\Colors": {n: f'"{v}"' for n, v in winelook.DARK.items()},
         r"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager": {"ThemeActive": '"0"'},
@@ -344,3 +345,25 @@ def test_a_fonts_full_name_is_read_from_the_file(tmp_path):
     assert checks.regfile.font_full_name(font) == "Extra Sans Bold"
     (tmp_path / "bad.ttf").write_bytes(b"ttf")
     assert checks.regfile.font_full_name(tmp_path / "bad.ttf") is None
+
+
+def test_segoe_ui_without_a_stand_in_is_broken_and_fonts_fix_sets_tahoma(prefix):
+    """O14: Wine has no Segoe UI; the export presets' hyphens drew as boxes
+    in whatever host font Wine fell back to."""
+    ctx = Context(prefix=prefix)
+    reg = prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"Segoe UI"="Tahoma"\n', ""))
+    status = checks.FontsCheck("fonts", "", "").status(ctx)
+    assert status.state is State.BROKEN and "Segoe UI" in status.detail
+    logs = []
+    checks.FontsCheck("fonts", "", "").install(Context(prefix=prefix, log=logs.append))
+    assert '"Segoe UI"="Tahoma"' in reg.read_text()
+    assert checks.FontsCheck("fonts", "", "").status(ctx).state is State.OK
+    assert any("Tahoma for Segoe UI" in line for line in logs)
+
+
+def test_a_prefix_with_the_real_segoe_ui_needs_no_stand_in(prefix):
+    reg = prefix / "user.reg"
+    reg.write_text(reg.read_text().replace('"Segoe UI"="Tahoma"\n', ""))
+    (prefix / "drive_c/windows/Fonts/segoeui.ttf").write_bytes(b"font")
+    assert checks.missing_replacements(prefix) == []

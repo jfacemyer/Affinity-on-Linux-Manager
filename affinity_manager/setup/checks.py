@@ -676,6 +676,24 @@ CORE_FONTS = (
 )
 
 
+# Wine has no Segoe UI, which parts of Affinity's interface ask for (the
+# export preset names). Without a stand-in Wine picks a face from the host's
+# own fonts, which differs per machine; a damaged one drew the presets'
+# hyphens as boxes (queue O14). Tahoma is what the rest of the interface uses.
+FONT_REPLACEMENTS_KEY = r"Software\\Wine\\Fonts\\Replacements"
+FONT_REPLACEMENTS = {"Segoe UI": "Tahoma"}
+
+
+def missing_replacements(prefix: Path) -> list[str]:
+    """The stand-ins not set, skipping a font the prefix really has."""
+    have = _reg(prefix, "user.reg", FONT_REPLACEMENTS_KEY)
+    fonts_dir = prefix / "drive_c" / "windows" / "Fonts"
+    real = fonts_dir.is_dir() and any(f.name.lower().startswith("segoeui")
+                                      for f in fonts_dir.iterdir())
+    return [name for name, face in FONT_REPLACEMENTS.items()
+            if _string(have.get(name)) != face and not (name == "Segoe UI" and real)]
+
+
 class FontsCheck(Check):
     def status(self, ctx: Context) -> Status:
         regs = _reg(ctx.prefix, "system.reg", regfile.FONTS_KEY)
@@ -695,6 +713,10 @@ class FontsCheck(Check):
         if loose:
             return Status(State.BROKEN, f"{len(loose)} font file(s) in windows\\Fonts not registered "
                           "in both Fonts keys, e.g. " + ", ".join(f.name for f in loose[:3]))
+        stand_in = missing_replacements(ctx.prefix)
+        if stand_in:
+            return Status(State.BROKEN, f"{stand_in[0]} has no stand-in font, so some of "
+                          "Affinity's labels use whatever font Wine finds")
         return Status(State.OK, f"all {len(CORE_FONTS)} core fonts registered")
 
     def install(self, ctx: Context) -> None:
@@ -720,6 +742,11 @@ class FontsCheck(Check):
         for note in regfile.register_every_font(
                 ctx.prefix, {file: name for name, file in CORE_FONTS}):
             ctx.log(note)
+        stand_in = missing_replacements(ctx.prefix)
+        if stand_in and (ctx.prefix / "user.reg").is_file():
+            regfile.set_values(ctx.prefix / "user.reg", FONT_REPLACEMENTS_KEY,
+                               {f'"{n}"': f'"{n}"="{FONT_REPLACEMENTS[n]}"' for n in stand_in})
+            ctx.log("Set " + ", ".join(f"{FONT_REPLACEMENTS[n]} for {n}" for n in stand_in))
 
     @staticmethod
     def _get_files(ctx: Context, fonts_dir: Path) -> None:

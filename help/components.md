@@ -42,7 +42,7 @@ Microsoft's XML libraries, MSXML 3 and 6, which Windows programs use to read and
 
 ### Core fonts
 
-Tahoma, Arial, Times New Roman and the other Microsoft core fonts. Affinity's interface is drawn in them, and Windows programs find a font by its entry in the registry, so each needs its file and its registration. Without them, bold text in the interface falls back to narrow fonts.
+Tahoma, Arial, Times New Roman and the other Microsoft core fonts. Affinity's interface is drawn in them, and Windows programs find a font by its entry in the registry, so each needs its file and its registration. Without them, bold text in the interface falls back to narrow fonts. Wine has no Segoe UI, which some of Affinity's labels ask for (the export preset names), so the manager tells Wine to use Tahoma in its place; otherwise Wine picks whatever font the computer has, and a damaged one can draw characters as boxes.
 
 The manager installs them from Microsoft's original installers, unmodified, checked against the checksums it was tested with: from the project's own download mirror first, then from where winetricks gets them. It needs cabextract for that; without it, or when neither place answers, winetricks installs them instead.
 
