@@ -746,7 +746,8 @@ class FontsCheck(Check):
         if missing:
             return Status(State.BROKEN, f"{len(missing)} of {len(CORE_FONTS)} core fonts not "
                           "registered, e.g. " + ", ".join(missing[:3]))
-        loose = regfile.unregistered_font_files(ctx.prefix)
+        loose = regfile.unregistered_font_files(
+            ctx.prefix, {file: name for name, file in CORE_FONTS})
         if loose:
             return Status(State.BROKEN, f"{len(loose)} font file(s) in windows\\Fonts not registered "
                           "in both Fonts keys, e.g. " + ", ".join(f.name for f in loose[:3]))

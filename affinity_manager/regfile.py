@@ -532,9 +532,31 @@ def _font_file_of(entry: str) -> str:
     return data.replace("/", "\\").rsplit("\\", 1)[-1].lower()
 
 
-def unregistered_font_files(prefix) -> list[Path]:
+def _registered_file(entry: str, fonts: Path) -> Path | None:
+    """The file a Fonts value names: a bare name is in windows\\Fonts, a Z:
+    path is the host's own file (Wine registers the host's fonts so)."""
+    data = (_string_data(entry) or "").replace("/", "\\")
+    if not data:
+        return None
+    if "\\" not in data:
+        return fonts / data
+    if data[:2].upper() == "Z:":
+        return Path(data[2:].replace("\\", "/"))
+    return None
+
+
+def unregistered_font_files(prefix, known: dict[str, str] | None = None) -> list[Path]:
     """Font files in windows\\Fonts that are not registered in both 64-bit
-    Fonts keys of system.reg."""
+    Fonts keys of system.reg.
+
+    A file whose name is taken in a key by another file that exists counts
+    as registered there. Wine registers the host's own fonts (~/.fonts,
+    /usr/share/fonts) in these keys, under the same names as the core
+    fonts; a host Comic Sans MS saved as ComicSansMS.ttf then holds
+    "Comic Sans MS (TrueType)", the prefix's comic.ttf can never be
+    registered beside it, and Wine puts the host's entry back at each start
+    anyway. known ({file: name}) gives a file's registration name, else
+    the font's own full name is read."""
     root = Path(prefix)
     fonts = root / "drive_c" / "windows" / "Fonts"
     try:
@@ -542,9 +564,20 @@ def unregistered_font_files(prefix) -> list[Path]:
                        if p.suffix.lower() in FONT_FILE_SUFFIXES and p.is_file())
     except OSError:
         return []
-    have = [{_font_file_of(e) for e in read_values(root / "system.reg", key).values()}
-            for key in FONT_KEYS_64]
-    return [f for f in files if not all(f.name.lower() in h for h in have)]
+    known = {k.lower(): v for k, v in (known or {}).items()}
+    keys = [read_values(root / "system.reg", key) for key in FONT_KEYS_64]
+    have = [{_font_file_of(e) for e in values.values()} for values in keys]
+    taken = [{n.strip('"').lower() for n, e in values.items()
+              if (f := _registered_file(e, fonts)) is not None and f.is_file()}
+             for values in keys]
+
+    def covered(f: Path, i: int) -> bool:
+        if f.name.lower() in have[i]:
+            return True
+        name = known.get(f.name.lower()) or font_full_name(f)
+        return bool(name) and f"{name} (TrueType)".lower() in taken[i]
+
+    return [f for f in files if not all(covered(f, i) for i in range(len(keys)))]
 
 
 def register_every_font(prefix, known: dict[str, str] | None = None) -> list[str]:
@@ -562,7 +595,7 @@ def register_every_font(prefix, known: dict[str, str] | None = None) -> list[str
             names.setdefault(_font_file_of(entry), name.strip('"'))
     known = {k.lower(): v for k, v in (known or {}).items()}
     wanted: dict[str, str] = {}
-    for f in unregistered_font_files(root):
+    for f in unregistered_font_files(root, known):
         name = names.get(f.name.lower())
         if name is None:
             full = known.get(f.name.lower()) or font_full_name(f)

@@ -448,6 +448,28 @@ def test_every_font_file_is_registered_in_both_keys(env, monkeypatch):
         assert '"Verdana (TrueType)"' in values
 
 
+def test_a_font_whose_name_the_host_holds_counts_as_registered(env, tmp_path, monkeypatch):
+    """Wine registers the host's own fonts in both keys; a host Comic Sans MS
+    saved as ComicSansMS.ttf holds the name, so the prefix's comic.ttf cannot
+    be registered beside it. That is not a fault (seen on a real install)."""
+    host = tmp_path / "host-fonts" / "ExtraSans.ttf"
+    host.parent.mkdir()
+    host.write_bytes(b"ttf")
+    reg = env.prefix / "system.reg"
+    zpath = "Z:" + str(host).replace("/", "\\\\")
+    text = reg.read_text()
+    for key in checks.regfile.FONT_KEYS_64:
+        head, sep, rest = text.partition(f"[{key}]")
+        line, nl, rest = rest.partition("\n")
+        text = head + sep + line + nl + f'"Extra Sans (TrueType)"="{zpath}"\n' + rest
+    reg.write_text(text)
+    (env.prefix / "drive_c/windows/Fonts/extra.ttf").write_bytes(b"ttf")
+    monkeypatch.setattr(checks.regfile, "font_full_name", lambda path: "Extra Sans")
+    assert state(env, "fonts") is State.OK
+    host.unlink()
+    assert state(env, "fonts") is State.BROKEN
+
+
 def test_another_wines_external_fonts_are_removed(env):
     """R5: the user's External Fonts entries from another Wine go too."""
     user = env.prefix / "user.reg"
