@@ -4,7 +4,6 @@ Run: python3 -m pytest tests -q   (or: python3 tests/test_registry.py)
 """
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -409,13 +408,6 @@ def test_every_new_prefix_choice_survives_a_restart(tmp_path):
     assert pending is not None
     options, _skip = pending
     assert {k: str(v) if isinstance(v, Path) else v for k, v in options.items()} == chosen
-
-
-def test_every_choice_of_the_new_prefix_dialog_is_kept():
-    text = (Path(__file__).resolve().parents[1] / "AffinityLinuxManager.py").read_text()
-    start = text.index("    def install_options(self)")
-    body = text[start:text.index("\n    def ", start + 10)]
-    assert set(re.findall(r'options\["([a-z_]+)"\]', body)) <= set(registry.INSTALL_OPTIONS)
 
 
 def test_a_save_cut_off_never_leaves_no_list(tmp_path):

@@ -159,6 +159,16 @@ def _now() -> str:
 INSTALL_OPTIONS = ("wine_build", "affinity_installer", "desktop_scale",
                    "interface_dpi", "interface_chosen", "make_default")
 
+# Options the manager works out afresh on every run rather than the user
+# choosing them, so they are never kept: where prefixes live, the catalog and
+# downloader, the newest Affinity release, the GPUs and OpenCL folders found,
+# and Start and check's own settings. Every option the code reads is in one of
+# these two lists (tests/test_install_options.py); a new one has to be put in
+# one, which is the decision whether a resumed install needs it.
+RUNTIME_OPTIONS = ("base", "prefetch", "catalog", "fetch", "affinity_latest", "gpus",
+                   "opencl_lib_dirs", "opencl_vendors", "name", "run", "which",
+                   "startchecks", "backup_location")
+
 
 def install_pending(entry: dict) -> tuple[dict, set[str]] | None:
     """(options, skip) of an install that has not finished, or None."""
