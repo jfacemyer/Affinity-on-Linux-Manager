@@ -42,6 +42,7 @@ from .. import (
     liveness,
     probe,
     regfile,
+    release,
     renderer,
 )
 from . import affinity_setup, prefetch, store, webview2, winerun
@@ -1266,6 +1267,19 @@ class AffinityCheck(Check):
             ctx.log(affinityupdate.untested_note(version))
 
 
+def _percent_note(ctx: Context, what: str) -> Callable[[int], None]:
+    """A progress callback that notes the percentage only when it changes:
+    the copy reports many times a percent (R92: 1,381 notes for one
+    backup)."""
+    last: list[int] = []
+
+    def note(pct: int) -> None:
+        if not last or last[0] != pct:
+            last[:] = [pct]
+            ctx.note(f"{what}: {pct}%")
+    return note
+
+
 def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
     """Update Affinity in place (decision 16): the automatic Program-level
     backup (unless this prefix is itself the copy being updated), Serif's
@@ -1279,7 +1293,12 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
     target = (found.get("version") if isinstance(found, dict) else None) or "the current release"
     own = ctx.options.get("affinity_installer")
     if isinstance(own, (str, Path)):
-        target = f"the setup in {Path(own).name}"
+        # The version in the file names the backup (R92); a file it cannot
+        # be read from is named instead, and the setup says what it is.
+        try:
+            target = release.of_file(own).version
+        except release.Unknown:
+            target = f"the setup in {Path(own).name}"
     elif _cat(ctx).untested_affinity(target) and not ctx.ask(
             f"Affinity {target} is not tested yet",
             affinityupdate.untested_note(target) + "\n\nThe update backs up Affinity first, so "
@@ -1293,7 +1312,7 @@ def update_affinity(ctx: Context, *, backup: bool = True) -> list[str]:
             made = affinityupdate.back_up(
                 name, ctx.prefix, target,
                 location=Path(location) if isinstance(location, (str, Path)) else None,
-                progress=lambda pct: ctx.note(f"Backing up before the update: {pct}%"))
+                progress=_percent_note(ctx, "Backing up before the update"))
         except (affinityupdate.backups.BackupError, OSError) as exc:
             raise InstallError(f"The backup before the update could not be made, so Affinity "
                                f"was not updated: {exc}") from exc

@@ -290,3 +290,43 @@ def test_a_new_install_of_an_untested_release_logs_the_note(env, monkeypatch):  
     env.ctx.log = logged.append
     AFF.install(env.ctx)
     assert logged == [affinityupdate.untested_note("3.3.4.5118")]
+
+
+# ── R92: the backup's name and its progress ──────────────────────────────────
+
+def test_an_installer_file_of_his_own_names_the_backup_by_its_version(updating, monkeypatch):
+    u = updating
+    named = []
+    real = affinityupdate.back_up
+
+    def back_up(name, prefix, to_version, **kw):
+        named.append(to_version)
+        return real(name, prefix, to_version, **kw)
+    monkeypatch.setattr(affinityupdate, "back_up", back_up)
+    monkeypatch.setattr(checks.release, "of_file", lambda path: release.Release("3.3.4.5118"))
+    u.ctx.options["affinity_installer"] = "/somewhere/Affinity-x64-3.3.4.5118.exe"
+    checks.update_affinity(u.ctx)
+
+    def unreadable(path):
+        raise release.Unknown("not a Windows program")
+    monkeypatch.setattr(checks.release, "of_file", unreadable)
+    u.versions["now"] = "3.3.3.5004"
+    checks.update_affinity(u.ctx)
+    assert named == ["3.3.4.5118", "the setup in Affinity-x64-3.3.4.5118.exe"]
+
+
+def test_the_backup_notes_each_percentage_once(updating, monkeypatch):
+    u = updating
+    real = affinityupdate.back_up
+
+    def back_up(name, prefix, to_version, *, location=None, progress=None):
+        assert progress is not None
+        for pct in (0, 0, 0, 1, 1, 5, 5, 5, 100, 100):
+            progress(pct)
+        return real(name, prefix, to_version, location=location)
+    monkeypatch.setattr(affinityupdate, "back_up", back_up)
+    noted = []
+    u.ctx.note = noted.append
+    checks.update_affinity(u.ctx)
+    assert [n for n in noted if n.startswith("Backing up")] == [
+        f"Backing up before the update: {p}%" for p in (0, 1, 5, 100)]
