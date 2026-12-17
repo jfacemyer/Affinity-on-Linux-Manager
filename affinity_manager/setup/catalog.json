@@ -3,6 +3,27 @@
   "affinity_tested": "3.3.4.5118",
   "wine": [
     {
+      "id": "12.0-rc2-r2",
+      "version": "12.0-rc2",
+      "revision": 2,
+      "recommended": true,
+      "opencl": "works",
+      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Testing/releases/download/wine-12.0-rc2-r2/ElementalWarrior-wine-12.0-rc2.tar.xz",
+      "sha256": "ab279257987e41737444a3464a2d50e14b958b981553922c07476867ef21df2b",
+      "size": 112242580,
+      "top": "ElementalWarrior-wine-12.0-rc2",
+      "note": "Wine 12.0 release candidate 2, for testing: Serif's setup no longer sits on Preparing..., Alt+Tab back into Affinity no longer opens its menu, runs on glibc 2.35 (Ubuntu 22.04, Mint 21, Debian 12); everything in 12.0-rc1-r5",
+      "glibc": "2.35",
+      "files": {
+        "share/wine/winmd/Windows.winmd": "18b4683f02487a4a7575101a4d60043f0ae53f98388973ce4385dcdc38f0f62d"
+      },
+      "fingerprint": {
+        "lib/wine/x86_64-unix/ntdll.so": "c67225120cc34e87c073a6e4169ede9ca550fcb1ac70d251b3ef2b79ab480dd8",
+        "lib/wine/x86_64-unix/win32u.so": "635d9e190a0dd6bfc5a3f03d4c18a69a6d740afe20434e52867eb3ce727d7872",
+        "lib/wine/x86_64-unix/winex11.so": "2f8e85975acd8a212a96c7fea183efc1f0c9420fdb66de8dea389a589df5f1b9"
+      }
+    },
+    {
       "id": "11.22-r4",
       "version": "11.22",
       "revision": 4,
@@ -22,7 +43,7 @@
       "id": "12.0-rc1-r5",
       "version": "12.0-rc1",
       "revision": 5,
-      "recommended": true,
+      "recommended": false,
       "opencl": "works",
       "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/12.0-rc1-r5/ElementalWarrior-wine-12.0-rc1.tar.xz",
       "sha256": "45d79286226a9e8ef57b8247071e9070875dd028abd0190bfdd29e07a4b75cc2",
