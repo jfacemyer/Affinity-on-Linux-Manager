@@ -359,10 +359,10 @@ def update(ctx: Context) -> tuple[str | None, str | None]:
 
 def _update_with(ctx: Context, installer: Path, downloaded: bool,
                  old: str | None) -> tuple[str | None, str | None]:
-    ctx.log("Affinity's setup window is open: click Install (or Update), then Close when it "
+    ctx.log("Affinity's setup window is open: click Update (or Install), then Close when it "
             "says it is done")
-    ctx.note("Affinity's setup window is open: click Install in it, then Close when it "
-             "says it is done.")
+    ctx.note("Affinity's setup window is open: click Update (or Install) in it, then Close "
+             "when it says it is done.")
     try:
         with raisewindow.while_setup_runs(ctx.prefix, ctx.log, _which(ctx)):
             winerun.wine_program(ctx, str(installer), allow_failure=True, timeout=SETUP_TIMEOUT,

@@ -146,10 +146,12 @@ def test_undo_restores_and_is_not_offered_twice(updating, monkeypatch):
     checks.choose(u.ctx, "affinity", "update", "3.3.4.5100")
     restored = []
     monkeypatch.setattr(backups, "plan_restore", lambda b, target=None: ("plan", b.path, target))
-    monkeypatch.setattr(backups, "restore", lambda plan, progress=None: (restored.append(plan), ["ok"])[1])
+    monkeypatch.setattr(backups, "restore", lambda plan, progress=None, discard_replaced=False:
+                        (restored.append((plan, discard_replaced)), ["ok"])[1])
     u.versions["now"] = "3.3.3.5004"
     notes = checks.choose(u.ctx, "affinity", "undo", "3.3.3.5004")
-    assert restored == [("plan", u.made[0], u.prefix)]
+    # The replaced Affinity is the update being undone: not kept (R91).
+    assert restored == [(("plan", u.made[0], u.prefix), True)]
     assert notes[0] == "Work is back on Affinity 3.3.3.5004."
     assert affinityupdate.record(u.prefix).undone
     assert not any(c.key == "undo" for c in AFF.choices(AFF.status(u.ctx)))

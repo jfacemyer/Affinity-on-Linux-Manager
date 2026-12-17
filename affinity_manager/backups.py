@@ -33,10 +33,12 @@ It is taken at one of three levels, because most of a prefix can be had again
 and the user's own part cannot:
 
   full      the whole prefix (prefix/, host/). Restores exactly what was there.
-  program   Affinity's folder (program/) and a settings snapshot (settings/).
-            Restores into a prefix that exists -- say one rebuilt from an
-            AppImage -- putting this Affinity and these settings back. A few
-            gigabytes less than full: no Wine, .NET or WebView2.
+  program   Affinity's folder (program/), a settings snapshot (settings/)
+            and Windows Installer's record of Affinity (installer/, see
+            installrecord.py). Restores into a prefix that exists -- say one
+            rebuilt from an AppImage -- putting this Affinity and these
+            settings back. A few gigabytes less than full: no Wine, .NET or
+            WebView2.
   settings  only the settings snapshot (settings/). Tens of megabytes.
 
 The manifest is written last and the directory is built under a .partial name
@@ -63,7 +65,16 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import __version__, desktopentry, hoststate, maintenance, probe, registry, settings
+from . import (
+    __version__,
+    desktopentry,
+    hoststate,
+    installrecord,
+    maintenance,
+    probe,
+    registry,
+    settings,
+)
 
 MANIFEST = "backup.json"
 LEVEL_FULL = "full"
@@ -609,6 +620,10 @@ def plan_backup(prefix_name, prefix_path, location, *, label="",
             "would fail on the first. Choose a Linux-formatted disk.")
     if not loc.writable:
         raise BackupError(f"{loc_path} is not writable: {loc.blocker} refuses it.")
+    if level == LEVEL_PROGRAM and not _same_filesystem(src, loc_path):
+        # Windows Installer's cached package, about 1 GB, is linked on the
+        # prefix's own filesystem and copied anywhere else (R89).
+        size += installrecord.files_size(src)
     if loc.free < size * 1.05:
         raise maintenance.NotEnoughSpace(
             f"The backup needs about {probe.human_size(size)}; "
@@ -620,6 +635,15 @@ def plan_backup(prefix_name, prefix_path, location, *, label="",
     if dest.exists() or dest.with_name(dest.name + PARTIAL).exists():
         raise BackupError(f"{dest} already exists.")
     return BackupPlan(prefix_name, src, dest, size, loc, include_host, safe, stamp, level)
+
+
+def _same_filesystem(a: Path, b: Path) -> bool:
+    while not b.exists() and b != b.parent:
+        b = b.parent
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
 
 
 def create(plan: BackupPlan, *, progress=None) -> Backup:
@@ -641,6 +665,7 @@ def create(plan: BackupPlan, *, progress=None) -> Backup:
 
     affinity_rel = ""
     wine = {}
+    record = None
     if plan.level == LEVEL_FULL:
         build = linked_wine(plan.source)
         maintenance.copy_tree(plan.source, partial / "prefix",
@@ -659,6 +684,14 @@ def create(plan: BackupPlan, *, progress=None) -> Backup:
             affinity_rel = str(app.relative_to(plan.source))
             maintenance.copy_tree(app, partial / "program",
                                   progress=(lambda p: progress(int(p * 0.95))) if progress else None)
+            # What Serif's setup reads to offer Update, Repair or Uninstall:
+            # restored with the folder, or the next setup sees the newer
+            # release over these files (R89). Without it the backup still
+            # restores Affinity, as backups made before it did.
+            try:
+                record = installrecord.capture(plan.source, partial / installrecord.FOLDER)
+            except OSError:
+                shutil.rmtree(partial / installrecord.FOLDER, ignore_errors=True)
         _take_settings(plan, partial)
         if progress:
             progress(100)
@@ -684,6 +717,7 @@ def create(plan: BackupPlan, *, progress=None) -> Backup:
         "affinity_rel": affinity_rel,
         "affinity_version": probe.affinity_version(plan.source),
         "wine": wine,
+        "installer_record": record.versions if record is not None else None,
     }
     (partial / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
     partial.rename(plan.dest)
@@ -713,7 +747,7 @@ def _measure_level(path: Path, level: str) -> tuple[int, int]:
             files, size = files + f, size + s
         return files, size
     files = size = 0
-    for part in ("program", "settings"):
+    for part in ("program", "settings", installrecord.FOLDER):
         if (path / part).is_dir():
             f, s = _measure(path / part)
             files, size = files + f, size + s
@@ -1048,8 +1082,14 @@ def plan_restore(backup: Backup, *, restore_prefix=True, restore_host=True,
                        backup.bytes, moved, put_back, moved_aside, changes)
 
 
-def restore(plan: RestorePlan, *, progress=None) -> list[str]:
+def restore(plan: RestorePlan, *, progress=None, discard_replaced=False) -> list[str]:
     """Put a backup back. Nothing is deleted; everything replaced is kept.
+
+    Except with discard_replaced, which only Undo update passes, for a
+    Program-level backup: what the restore replaced is the update being
+    undone, so the Affinity folder it moved aside (about 2 GB) is deleted once
+    the restore has finished, and so are the settings folders it replaced
+    when the snapshot taken first holds them (R91).
 
     The prefix is copied into a staging directory beside its destination and
     swapped in with two renames, so an interrupted restore leaves the current
@@ -1058,7 +1098,7 @@ def restore(plan: RestorePlan, *, progress=None) -> list[str]:
     reversed."""
     notes = []
     if plan.backup.level != LEVEL_FULL:
-        return _restore_level(plan, progress)
+        return _restore_level(plan, progress, discard_replaced=discard_replaced)
     if plan.restore_prefix:
         _require_quiet(plan.target, replacing=True)
         staging = plan.target.with_name(plan.target.name + ".restoring")
@@ -1113,11 +1153,37 @@ def _restore_wine(backup: Backup) -> list[str]:
     return [f"Wine {name} put back at {target}, from the backup"]
 
 
-def _restore_level(plan: RestorePlan, progress=None) -> list[str]:
+# For a backup made before the manager kept Windows Installer's record
+# (R89): what to do when Serif's setup, seeing the newer release registered,
+# offers Repair instead of Update. Repair puts that release back; Uninstall
+# would remove Affinity, so the note steers away from it.
+REPAIR_NOTE = ("Windows Installer in this prefix still lists Affinity {listed}: this backup "
+               "was made before the manager saved that record. If Affinity {listed}'s setup "
+               "offers Repair instead of Update, choose Repair; it installs {listed} again. "
+               "Do not choose Uninstall, which removes Affinity.")
+
+
+def _restore_installer_record(plan: RestorePlan, version: str | None) -> list[str]:
+    """Windows Installer's record of Affinity, back to the backup's (R89)."""
+    notes = []
+    folder = plan.backup.path / installrecord.FOLDER
+    if (folder / installrecord.RECORD).is_file():
+        try:
+            return installrecord.restore(plan.target, folder)
+        except (installrecord.RecordError, OSError) as exc:
+            notes.append(f"Windows Installer's record of Affinity could not be put back: {exc}")
+    listed = installrecord.registered_versions(plan.target)
+    if version and listed and version not in listed:
+        notes.append(REPAIR_NOTE.format(listed=", ".join(listed)))
+    return notes
+
+
+def _restore_level(plan: RestorePlan, progress=None, *, discard_replaced=False) -> list[str]:
     """Affinity + settings, or settings only, into an existing prefix."""
     from . import snapshots
     _require_quiet(plan.target, replacing=True)
     notes = []
+    aside = None
     if plan.backup.level == LEVEL_PROGRAM:
         app = probe.affinity_dir(plan.target)
         staging = app.with_name(app.name + ".restoring")
@@ -1132,16 +1198,28 @@ def _restore_level(plan: RestorePlan, progress=None) -> list[str]:
             raise
         if app.exists():
             app.rename(plan.program_aside)
-            notes.append(f"The Affinity that was there is kept as {plan.program_aside}")
+            aside = plan.program_aside
+            if not discard_replaced:
+                notes.append(f"The Affinity that was there is kept as {plan.program_aside}")
         staging.rename(app)
-        notes.append(f"Affinity {probe.affinity_version(plan.target) or ''} restored".strip())
+        version = probe.affinity_version(plan.target)
+        notes.append(f"Affinity {version or ''} restored".strip())
+        notes += _restore_installer_record(plan, version)
     settings = plan.backup.path / "settings"
     if (settings / "Settings").is_dir():
         snap = snapshots.read_manifest(settings)
         name = plan.backup.prefix_name
-        notes += snapshots.restore(snapshots.plan_restore(snap, name, plan.target))
+        notes += snapshots.restore(snapshots.plan_restore(snap, name, plan.target),
+                                   keep_replaced=not discard_replaced)
     else:
         notes.append("The backup holds no settings; they were left as they are")
+    if discard_replaced and aside is not None and aside.exists():
+        # Last, once everything else is back: until here it was the way back.
+        replaced = probe._pe_product_version(aside / "Affinity.exe")
+        what = f"The Affinity it replaced{f' ({replaced})' if replaced else ''}"
+        shutil.rmtree(aside, ignore_errors=True)
+        notes.append(f"{what} could not all be deleted; what is left is at {aside}"
+                     if aside.exists() else f"{what} was deleted")
     if progress:
         progress(100)
     return notes

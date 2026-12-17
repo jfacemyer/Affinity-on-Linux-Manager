@@ -246,13 +246,16 @@ def clear_record(prefix: Path) -> None:
 
 
 def undo(name: str, prefix: Path, progress=None) -> list[str]:
-    """Put back the Affinity (and settings) from before the last update."""
+    """Put back the Affinity (and settings) from before the last update, and
+    Windows Installer's record of it, so the next setup offers Update again
+    (R89). What the restore replaces is the update being undone, so it is
+    not kept (R91)."""
     rec = record(prefix)
     if rec is None or not rec.usable:
         raise backups.BackupError("There is no update to undo here, or its backup is gone.")
     made = backups.read(rec.backup)
     plan = backups.plan_restore(made, target=prefix)
-    notes = backups.restore(plan, progress=progress)
+    notes = backups.restore(plan, progress=progress, discard_replaced=True)
     rec.undone = True
     write_record(prefix, rec)
     version = probe.affinity_version(prefix)

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # As the key is written in the file: backslashes doubled.
@@ -281,6 +282,120 @@ def remove_values(path, key: str, names) -> list[str]:
         pass
     tmp.replace(path)
     return gone
+
+
+# ── whole keys ───────────────────────────────────────────────────────────────
+
+@dataclass
+class Section:
+    """One key's section as written: its header line, then its lines (values,
+    their continuation lines, Wine's #time comments, the blank line after)."""
+    key: str                # as written, backslashes doubled
+    header: str
+    body: list[str] = field(default_factory=list)
+
+    def entries(self) -> dict[str, str]:
+        """{name as written: the whole entry}, as read_values gives them."""
+        out: dict[str, str] = {}
+        i = 0
+        while i < len(self.body):
+            name = _value_name(self.body[i])
+            if name is None:
+                i += 1
+                continue
+            j = i
+            while self.body[j].rstrip("\r\n").endswith("\\") and j + 1 < len(self.body):
+                j += 1
+            text = "".join(self.body[i:j + 1])
+            out[name] = text if text.endswith("\n") else text + "\n"
+            i = j + 1
+        return out
+
+    def drop_values(self, names) -> list[str]:
+        """Remove the named values (as written, case-insensitive). Returns
+        the names removed."""
+        wanted = {n.lower() for n in names}
+        out, gone, i = [], [], 0
+        while i < len(self.body):
+            name = _value_name(self.body[i])
+            if name is not None and name.lower() in wanted:
+                gone.append(name)
+                while self.body[i].rstrip("\r\n").endswith("\\") and i + 1 < len(self.body):
+                    i += 1
+            else:
+                out.append(self.body[i])
+            i += 1
+        self.body = out
+        return gone
+
+    def put_value(self, name: str, entry: str) -> None:
+        """Set one value to the entry given, replacing one of the same name."""
+        self.drop_values([name])
+        at = len(self.body)
+        while at > 0 and not self.body[at - 1].strip():
+            at -= 1
+        self.body[at:at] = [entry if entry.endswith("\n") else entry + "\n"]
+
+    def lines(self, last: bool = False) -> list[str]:
+        """Header and body, with the blank line Wine puts between sections
+        (the file's last section has none)."""
+        body = list(self.body)
+        if not last and (not body or body[-1].strip()):
+            body.append("\n")
+        return [self.header, *body]
+
+
+@dataclass
+class RegText:
+    """A whole registry file as sections, for edits that touch many keys at
+    once and must land in one write: Windows Installer's record of a product
+    spans dozens of keys (installrecord.py)."""
+    preamble: list[str]
+    sections: list[Section]
+
+    def find(self, key: str) -> Section | None:
+        wanted = key.lower()
+        return next((s for s in self.sections if s.key.lower() == wanted), None)
+
+    def ensure(self, key: str, header: str | None = None) -> Section:
+        found = self.find(key)
+        if found is None:
+            found = Section(key, header or f"[{key}] {int(time.time())}\n")
+            self.sections.append(found)
+        return found
+
+    def write(self, path) -> None:
+        """Atomically, as every edit here: a temporary file renamed over the
+        original, so an interrupted write leaves the old file whole."""
+        path = Path(path)
+        n = len(self.sections)
+        text = "".join(self.preamble) + "".join(
+            "".join(s.lines(last=i == n - 1)) for i, s in enumerate(self.sections))
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(text, encoding=ENCODING)
+        try:
+            os.chmod(tmp, path.stat().st_mode & 0o7777)
+        except OSError:
+            pass
+        tmp.replace(path)
+
+
+def read_text(path) -> RegText:
+    """The file split into its sections, every line kept as written."""
+    lines = _lines(Path(path))
+    preamble: list[str] = []
+    sections: list[Section] = []
+    for line in lines:
+        if _is_header(line):
+            sections.append(Section(_header_key(line),
+                                    line if line.endswith("\n") else line + "\n"))
+        elif sections:
+            sections[-1].body.append(line)
+        else:
+            preamble.append(line)
+    if sections and sections[-1].body and not sections[-1].body[-1].endswith("\n"):
+        sections[-1].body[-1] += "\n"
+    return RegText(preamble, sections)
 
 
 # ── font registrations ───────────────────────────────────────────────────────

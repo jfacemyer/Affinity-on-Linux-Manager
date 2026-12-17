@@ -412,7 +412,7 @@ def plan_restore(snapshot: Snapshot, into_prefix: str, into_path) -> RestorePlan
                        len(counts.replaced), len(counts.added))
 
 
-def restore(plan: RestorePlan, *, snapshot_first=True) -> list[str]:
+def restore(plan: RestorePlan, *, snapshot_first=True, keep_replaced=True) -> list[str]:
     """Put a snapshot back, after putting the current settings somewhere safe.
 
     Refuses on a running prefix -- reading settings from one is a risk, writing
@@ -427,13 +427,20 @@ def restore(plan: RestorePlan, *, snapshot_first=True) -> list[str]:
     renamed only Settings into place and then copied the loose state beside it
     one file at a time, afterwards -- which is exactly the mixed configuration
     this docstring claimed was impossible, and it also left stale siblings from
-    the old configuration sitting next to the restored one."""
+    the old configuration sitting next to the restored one.
+
+    keep_replaced=False (Undo update, R91) deletes the folders the restore
+    moved aside -- <version>.replaced-<stamp> and Common/<version>.replaced-
+    <stamp> -- but only when the snapshot taken first holds what they held.
+    Nothing else in them is unique: the swap carries everything the
+    snapshot does not supply into the restored folder."""
     maintenance._require_idle(plan.into_path)
     notes: list[str] = []
 
     destination = plan.destination          # <version>/Settings
     version_dir = destination.parent
 
+    kept = None
     if snapshot_first:
         try:
             current = None
@@ -485,7 +492,8 @@ def restore(plan: RestorePlan, *, snapshot_first=True) -> list[str]:
         version_dir.parent.mkdir(parents=True, exist_ok=True)
         if version_dir.exists():
             version_dir.rename(previous)
-            notes.append(f"Replaced settings kept at {previous.name}")
+            if keep_replaced or kept is None:
+                notes.append(f"Replaced settings kept at {previous.name}")
         staging.rename(version_dir)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -495,8 +503,31 @@ def restore(plan: RestorePlan, *, snapshot_first=True) -> list[str]:
     notes.append(f"Restored into {destination}")
     if restored:
         notes.append("Also restored: " + ", ".join(restored))
-    notes += _restore_parts(plan.snapshot.path, plan.into_path, version_dir)
+    held = _restore_parts(plan.snapshot.path, plan.into_path, version_dir, notes)
+    if not keep_replaced and kept is not None:
+        notes += _drop_replaced(kept.path, previous, held)
+    elif held is not None:
+        notes.append(f"What it replaced is kept in {held}")
     return notes
+
+
+def _drop_replaced(kept: Path, previous: Path, held: Path | None) -> list[str]:
+    """Delete what a restore moved aside, when the snapshot `kept` (taken
+    first) has it: the version folder's Settings, and the Common entries."""
+    out = []
+    if previous.is_dir() and (kept / "Settings").is_dir():
+        shutil.rmtree(previous, ignore_errors=True)
+    if held is not None and held.is_dir():
+        if all((kept / PART_COMMON / e.name).exists() for e in held.iterdir()):
+            shutil.rmtree(held, ignore_errors=True)
+        else:
+            out.append(f"What it replaced in Common is kept in {held}")
+    left = [p.name for p in (previous,) if p.exists()]
+    if left:
+        out.append(f"Replaced settings kept at {', '.join(left)}")
+    else:
+        out.append(f"The settings it replaced are in the snapshot {kept.name}")
+    return out
 
 
 def _fill(source: Path, target: Path) -> int:
@@ -517,16 +548,18 @@ def _fill(source: Path, target: Path) -> int:
     return added
 
 
-def _restore_parts(snap: Path, prefix: Path, version_dir: Path) -> list[str]:
+def _restore_parts(snap: Path, prefix: Path, version_dir: Path,
+                   notes: list[str]) -> Path | None:
     """Put back the parts outside Affinity/<version>.
 
     Common/<version> entries replace what is there, which is moved -- not
     deleted -- into Common/<version>.replaced-<stamp>. Favorites, Links and
     fonts are only filled in: a restore must not take away a font somebody
-    installed since, and a shortcut is harmless to keep."""
+    installed since, and a shortcut is harmless to keep. Adds to notes, and
+    returns the Common folder the replaced entries went to, if any."""
     from . import liveness, regfile
 
-    notes = []
+    held = None
     common_src = snap / PART_COMMON
     if common_src.is_dir():
         common = version_dir.parent.parent / "Common" / version_dir.name
@@ -540,8 +573,6 @@ def _restore_parts(snap: Path, prefix: Path, version_dir: Path) -> list[str]:
             _copy_entry(entry, target)
             names.append(entry.name)
         notes.append("Restored Common/" + version_dir.name + ": " + ", ".join(names))
-        if held.exists():
-            notes.append(f"What it replaced is kept in {held}")
 
     profile = version_dir.parents[4]
     if (snap / PART_PROFILE).is_dir():
@@ -584,7 +615,7 @@ def _restore_parts(snap: Path, prefix: Path, version_dir: Path) -> list[str]:
                     notes.append("Canva sign-in restored")
             except OSError as exc:
                 notes.append(f"Canva sign-in not restored: {exc}")
-    return notes
+    return held if held is not None and held.exists() else None
 
 
 def remove(snapshot: Snapshot) -> Path:
