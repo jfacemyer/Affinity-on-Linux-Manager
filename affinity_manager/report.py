@@ -36,7 +36,9 @@ TAIL = 256 * 1024          # bytes kept from the end of each log
 REPORT_PREFIX = "affinity-on-linux-report-"
 
 MANAGER_REPO = "jfacemyer/Affinity-on-Linux-Manager"
-TESTING_REPO = "jfacemyer/Affinity-on-Linux-Testing"
+TESTING_REPO = "jfacemyer/Affinity-on-Linux-Manager-Testing"
+# Its name before 2026-12-18; a manager installed from there still says so.
+OLD_TESTING_REPO = "jfacemyer/Affinity-on-Linux-Testing"
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 # A sign-in code or token is long; an exit code is not, and stays. The key
@@ -212,4 +214,7 @@ def write(text: str, folder: Path | None = None) -> Path:
 def manager_repo(self_repo: str) -> str:
     """Where a problem with this manager goes: the testing repository when
     it runs from there (the build being tested is its business)."""
-    return TESTING_REPO if self_repo.rstrip("/").endswith("/" + TESTING_REPO) else MANAGER_REPO
+    here = self_repo.rstrip("/")
+    if any(here.endswith("/" + repo) for repo in (TESTING_REPO, OLD_TESTING_REPO)):
+        return TESTING_REPO
+    return MANAGER_REPO

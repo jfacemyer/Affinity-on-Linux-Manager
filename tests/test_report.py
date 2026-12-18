@@ -105,10 +105,15 @@ def test_it_goes_where_the_browsers_file_picker_looks_first(tmp_path, monkeypatc
 
 
 def test_a_testing_run_reports_to_the_testing_repository():
-    assert report.manager_repo("https://github.com/jfacemyer/Affinity-on-Linux-Testing") \
+    assert report.manager_repo("https://github.com/jfacemyer/Affinity-on-Linux-Manager-Testing") \
         == report.TESTING_REPO
     assert report.manager_repo("https://github.com/jfacemyer/Affinity-on-Linux-Manager") \
         == report.MANAGER_REPO
+
+
+def test_a_manager_installed_under_the_old_testing_name_still_reports_there():
+    assert report.manager_repo("https://github.com/jfacemyer/Affinity-on-Linux-Testing") \
+        == report.TESTING_REPO
 
 
 def test_reporting_writes_the_file_opens_the_issue_and_shows_the_file(prefix, monkeypatch, tmp_path):
