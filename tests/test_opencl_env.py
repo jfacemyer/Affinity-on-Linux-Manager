@@ -7,6 +7,7 @@ def test_build_versions_are_read_from_the_name():
     assert wine_build_version("ElementalWarrior-wine-11.12-v4") == (11, 12)
     assert wine_build_version("ElementalWarrior-wine-12.0-rc1") == (12, 0)
     assert wine_build_version("11.22-r3") == (11, 22)
+    assert wine_build_version("AoL-Manager-Wine-12.0-rc2-r2") == (12, 0)
     assert wine_build_version("12.0-rc1-r2") == (12, 0)
     assert wine_build_version("system wine (wined3d fallback -- not comparable)") is None
 

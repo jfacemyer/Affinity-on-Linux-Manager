@@ -37,7 +37,7 @@ def wine_build_version(build: str):
     (the old installer's folders) or "11.22-r3" and "12.0-rc1-r2" (the
     shared store's)."""
     name = Path(str(build)).name
-    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?", name)
+    m = re.search(r"(?i)wine-(\d+)\.(\d+)", name) or re.fullmatch(r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?", name)
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 

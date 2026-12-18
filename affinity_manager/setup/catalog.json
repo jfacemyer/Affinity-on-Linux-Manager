@@ -7,7 +7,7 @@
       "revision": 4,
       "recommended": true,
       "opencl": "works",
-      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/11.22-r4/ElementalWarrior-wine-11.22.tar.xz",
+      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/11.22-r4/AoL-Manager-Wine-11.22-r4.tar.xz",
       "sha256": "9fb2dd34af92243be35b55ff787ef08ebd28ab8e151da2ff1428e55924077c03",
       "size": 111892108,
       "top": "ElementalWarrior-wine-11.22",
