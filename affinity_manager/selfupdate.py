@@ -31,12 +31,15 @@ TIMEOUT = 5                      # seconds; a slow answer is no answer
 SKIP_KEY = "skipped_manager_release"
 DEFAULT_REPO = "https://github.com/jfacemyer/Affinity-on-Linux-Manager"
 
-_TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+# As the launcher reads them: "v1.3.0", "v1.0", or "v1.0-rc1" before "v1.0".
+_TAG = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?")
+_FINAL = 1 << 30
 
 
-def version_of(tag: str) -> tuple[int, int, int] | None:
+def version_of(tag: str) -> tuple[int, int, int, int] | None:
     m = _TAG.fullmatch((tag or "").strip())
-    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+    return ((int(m[1]), int(m[2]), int(m[3] or 0),
+             int(m[4]) if m[4] else _FINAL) if m else None)
 
 
 @dataclass(frozen=True)

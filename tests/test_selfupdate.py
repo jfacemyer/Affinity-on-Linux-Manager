@@ -82,3 +82,12 @@ def test_the_restart_runs_the_latest_release_not_the_installers_branch(env, monk
                                       "AFFINITY_MANAGER_BRANCH": "main", "HOME": "/h"})
     assert env_out == {"AFFINITY_MANAGER_REPO": "https://git.example.org/o/manager",
                        "HOME": "/h"}
+
+
+def test_release_candidates_are_offered_in_order(monkeypatch):
+    monkeypatch.setenv("AFFINITY_MANAGER_RELEASE", "v1.0-rc1")
+    assert selfupdate.worth_offering(rel("v1.0-rc2"))
+    assert selfupdate.worth_offering(rel("v1.0"))
+    assert not selfupdate.worth_offering(rel("v1.0-rc1"))
+    monkeypatch.setenv("AFFINITY_MANAGER_RELEASE", "v1.0")
+    assert not selfupdate.worth_offering(rel("v1.0-rc2"))

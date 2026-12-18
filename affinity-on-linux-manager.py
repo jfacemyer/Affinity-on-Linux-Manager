@@ -115,13 +115,18 @@ def latest_release_url(repo_url: str) -> str:
     return f"{scheme}://{host}/api/v1/repos/{owner_name}/releases/latest"
 
 
-TAG = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
+# "v1.3.0", "v1.0" or a release candidate "v1.0-rc1", which comes before
+# "v1.0": a final release sorts after all its candidates.
+TAG = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?")
+FINAL = 1 << 30
 
 
-def version_of(tag: str) -> tuple[int, int, int] | None:
-    """(1, 3, 0) for "v1.3.0"; None for anything that is not a release tag."""
+def version_of(tag: str) -> tuple[int, int, int, int] | None:
+    """(1, 3, 0, FINAL) for "v1.3.0", (1, 0, 0, 1) for "v1.0-rc1"; None for
+    anything that is not a release tag."""
     m = TAG.fullmatch(tag.strip())
-    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+    return ((int(m[1]), int(m[2]), int(m[3] or 0),
+             int(m[4]) if m[4] else FINAL) if m else None)
 
 
 def latest_release(repo_url: str, timeout: float = 30) -> str:
@@ -225,7 +230,7 @@ def copies(root: Path) -> list[Path]:
                  and (p / ENTRY).is_file()]
     except OSError:
         return []
-    return sorted(found, key=lambda p: (version_of(p.name) or (-1, -1, -1),
+    return sorted(found, key=lambda p: (version_of(p.name) or (-1, -1, -1, -1),
                                         p.stat().st_mtime), reverse=True)
 
 

@@ -252,10 +252,18 @@ def test_a_missing_pyqt6_stops_before_downloading(env, monkeypatch, capsys):
     assert env.calls == [] and "pacman" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("tag,version", [("v1.3.0", (1, 3, 0)), ("2.0.10", (2, 0, 10)),
-                                         ("v1.3", None), ("nightly", None)])
+@pytest.mark.parametrize("tag,version", [
+    ("v1.3.0", (1, 3, 0, run.FINAL)), ("2.0.10", (2, 0, 10, run.FINAL)),
+    ("v1.3", (1, 3, 0, run.FINAL)), ("v1.0-rc1", (1, 0, 0, 1)),
+    ("v1.0.0-rc2", (1, 0, 0, 2)), ("nightly", None), ("v1.0-beta", None)])
 def test_release_tags_are_versions(tag, version):
     assert run.version_of(tag) == version
+
+
+def test_a_release_candidate_comes_before_its_release():
+    tags = ["v1.0", "v1.0-rc2", "v0.2.0", "v1.0-rc1", "v1.0.1"]
+    assert sorted(tags, key=run.version_of) == \
+        ["v0.2.0", "v1.0-rc1", "v1.0-rc2", "v1.0", "v1.0.1"]
 
 
 def test_release_api_urls_are_spelled_for_the_service():
