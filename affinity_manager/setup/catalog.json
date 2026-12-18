@@ -12,7 +12,7 @@
       "sha256": "ab279257987e41737444a3464a2d50e14b958b981553922c07476867ef21df2b",
       "size": 112242580,
       "top": "ElementalWarrior-wine-12.0-rc2",
-      "note": "Wine 12.0 release candidate 2, for testing: Serif's setup no longer sits on Preparing..., Alt+Tab back into Affinity no longer opens its menu, runs on glibc 2.35 (Ubuntu 22.04, Mint 21, Debian 12); everything in 12.0-rc1-r5",
+      "note": "Wine 12.0 release candidate 2: Serif's setup no longer sits on Preparing..., Alt+Tab back into Affinity no longer opens its menu, runs on glibc 2.35 (Ubuntu 22.04, Mint 21, Debian 12); everything in 12.0-rc1-r5",
       "glibc": "2.35",
       "files": {
         "share/wine/winmd/Windows.winmd": "18b4683f02487a4a7575101a4d60043f0ae53f98388973ce4385dcdc38f0f62d"
