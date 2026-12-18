@@ -478,7 +478,7 @@ def test_a_restore_puts_back_the_wine_clean_removed(world):
     notes = backups.restore(backups.plan_restore(b, restore_host=False))
     assert (build / "bin" / "wine").is_file() and (build / "lib" / "winex11.so").is_file()
     assert (world.prefix / "Affinity-on-Linux-Wine" / "bin" / "wine").is_file()
-    assert any("Wine 12.0-rc1-r5 put back" in n for n in notes)
+    assert any("AoL-Manager-Wine-12.0-rc1-r5 put back" in n for n in notes)
 
 
 def test_a_restore_leaves_a_wine_that_is_there_alone(world):

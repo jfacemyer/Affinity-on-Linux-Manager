@@ -21,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 from . import probe
+from .winename import shown
 
 # Affinity deadlocks at startup when OpenCL initialises on a real GPU, on Wine
 # 11.11 to 11.18. The Affinity patch set fixes it from 11.19 (its OpenCL event
@@ -239,7 +240,7 @@ def _wine_binaries(prefix: Path) -> list[tuple[str, Path, str]]:
 def _group(kind_of: str, label: str, kind: str) -> str:
     """"Affinity (11.22-r3, the menu's)", "Wine tools (system Wine, careful)"."""
     note = {IN_USE: ", the menu's", SYSTEM: ", careful"}.get(kind, "")
-    return f"{kind_of} ({label}{note})"
+    return f"{kind_of} ({shown(label)}{note})"
 
 
 def _appimage_commands(prefix: Path) -> list[Command]:

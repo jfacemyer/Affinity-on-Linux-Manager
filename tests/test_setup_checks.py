@@ -169,7 +169,7 @@ def test_older_wine_revision_offers_the_newer(prefix, tmp_path):
     (r2 / "bin" / "wine").write_text("#!")
     link.unlink()
     link.symlink_to(r2)
-    assert only_problem(prefix) == {"wine": (State.OUTDATED, "Wine 11.22-r2 (shared)")}
+    assert only_problem(prefix) == {"wine": (State.OUTDATED, "AoL-Manager-Wine-11.22-r2 (shared)")}
 
 
 def test_own_copy_is_identified_by_fingerprint(prefix, tmp_path):
@@ -180,7 +180,7 @@ def test_own_copy_is_identified_by_fingerprint(prefix, tmp_path):
     (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(NTDLL)
     (prefix / "Affinity-on-Linux-Wine").unlink()
     (prefix / "ElementalWarriorWine").symlink_to(own)
-    assert states(prefix)["wine"] == (State.OUTDATED, "Wine 11.22-r3 (its own copy)")
+    assert states(prefix)["wine"] == (State.OUTDATED, "AoL-Manager-Wine-11.22-r3 (its own copy)")
     (own / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"another build")
     state, detail = states(prefix)["wine"]
     assert state is State.OUTDATED and "does not list" in detail

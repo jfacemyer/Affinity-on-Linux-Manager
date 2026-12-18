@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import probe
+from .winename import titled
 
 NEW = "new"
 MISSING = "missing"
@@ -165,7 +166,7 @@ def classify(prefix, *, entry: dict | None = None, facts: dict | None = None) ->
     return State(READY, LABELS[READY],
                  " · ".join(p for p in (
                      f"Affinity {version}" if version else "Affinity installed",
-                     f"Wine {wine}" if wine else None) if p))
+                     titled(wine) if wine else None) if p))
 
 
 RESUME_INSTALL = ("Select it and use Resume install: it carries on from where it stopped, "

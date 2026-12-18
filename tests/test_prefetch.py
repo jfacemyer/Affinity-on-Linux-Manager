@@ -128,7 +128,7 @@ def test_no_winmd_download_when_the_wine_build_ships_one(cache, monkeypatch):
     monkeypatch.setattr(affinity_setup, "prefetch_installer", lambda ctx, progress: None)
     ctx = Context(prefix=cache / "p", options={"catalog": cat, "base": cache / "base"},
                   log=lambda line: None)
-    assert [name for name, _ in prefetch.jobs(ctx)] == ["Wine 12.0-rc1-r7", "winetricks.bin (1)",
+    assert [name for name, _ in prefetch.jobs(ctx)] == ["AoL-Manager-Wine-12.0-rc1-r7", "winetricks.bin (1)",
                                                         "Affinity's installer"]
 
 
@@ -171,17 +171,17 @@ def test_an_install_that_names_its_own_installer_prefetches_none(cache, monkeypa
 def test_the_queue_says_what_it_fetches_and_how_far_it_has_got(cache):
     lines = []
     q = prefetch.Queue(Context(prefix=cache, log=lambda line: None, background=lines.append),
-                       [("Wine 12.0-rc1-r5", lambda progress: [progress(n << 20, 200 << 20)
+                       [("AoL-Manager-Wine-12.0-rc1-r5", lambda progress: [progress(n << 20, 200 << 20)
                                                                for n in (0, 1, 2, 2, 200)]),
                         ("Affinity's installer", lambda progress: progress(30 << 20, 0))])
     q.start()
     q.thread.join(5)
     # Once a whole percent: 1 MB of 200 is still 0 %, and is not sent again.
     assert lines == [
-        "Downloading in the background: Wine 12.0-rc1-r5 (1 more after it)",
-        "Downloading in the background: Wine 12.0-rc1-r5, 0 of 200 MB (1 more after it)",
-        "Downloading in the background: Wine 12.0-rc1-r5, 2 of 200 MB (1 more after it)",
-        "Downloading in the background: Wine 12.0-rc1-r5, 200 of 200 MB (1 more after it)",
+        "Downloading in the background: AoL-Manager-Wine-12.0-rc1-r5 (1 more after it)",
+        "Downloading in the background: AoL-Manager-Wine-12.0-rc1-r5, 0 of 200 MB (1 more after it)",
+        "Downloading in the background: AoL-Manager-Wine-12.0-rc1-r5, 2 of 200 MB (1 more after it)",
+        "Downloading in the background: AoL-Manager-Wine-12.0-rc1-r5, 200 of 200 MB (1 more after it)",
         "Downloading in the background: Affinity's installer",
         "Downloading in the background: Affinity's installer, 30 MB so far",
         "",

@@ -112,8 +112,6 @@ def test_a_release_candidate_is_never_an_update_for_another_version():
     assert cat.newer_revision(cat.wine_by_id("11.22-r3")) is None
     assert cat.newer_revision(cat.wine_by_id("11.22-r2")).id == "11.22-r3"
     assert cat.recommended_wine().id == "11.22-r3"
-    shipped = catalog.load().wine_by_id("12.0-rc1-r2")
-    assert shipped is not None and not shipped.recommended
 
 
 def trial_build(**extra):

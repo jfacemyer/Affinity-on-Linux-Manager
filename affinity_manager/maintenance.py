@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import probe
+from .winename import titled
 
 
 class Busy(RuntimeError):
@@ -1150,7 +1151,7 @@ def clean_shared(items, prefixes, catalog, base: Path | None = None) -> tuple[in
                 if parent != root / "wine" or ".partial-" in target.name:
                     raise store.StoreError(f"{target} is not a Wine build in the store")
                 if _running_from(target):
-                    raise store.InUse(f"Wine {target.name} is running")
+                    raise store.InUse(f"{titled(target.name)} is running")
                 store.remove_wine(target.name, prefixes, base)
             elif item.kind in ("store-piece", "store-temp"):
                 if parent.parent != root:

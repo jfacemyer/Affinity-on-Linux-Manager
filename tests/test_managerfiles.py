@@ -32,15 +32,15 @@ def test_everything_is_listed_with_why_it_stays(more):
     base, prefixes = more
     names = {str(prefixes[0]): "My prefix"}
     got = by_title(managerfiles.inventory(prefixes, _catalog(), base, names))
-    used = got["Wine 11.22-r3"]
+    used = got["AoL-Manager-Wine-11.22-r3"]
     assert not used.removable and "My prefix" in used.status and "recommended" in used.status
-    assert got["Wine 11.21-r6"].kind == "store-wine" and "no longer offered" in got["Wine 11.21-r6"].status
+    assert got["AoL-Manager-Wine-11.21-r6"].kind == "store-wine" and "no longer offered" in got["AoL-Manager-Wine-11.21-r6"].status
     assert not got["loader 1.0.2"].removable                   # the current pin
     assert got["loader 1.0.1"].kind == "store-piece"
-    assert got["Wine 11.22-r3"].group == managerfiles.WINE
+    assert got["AoL-Manager-Wine-11.22-r3"].group == managerfiles.WINE
     downloads = [e for e in managerfiles.inventory(prefixes, _catalog(), base) if e.group == managerfiles.DOWNLOADS]
     titles = {e.title: e for e in downloads}
-    assert titles["Wine 11.22-r3"].status == "Already unpacked in the store"   # named by what it is
+    assert titles["AoL-Manager-Wine-11.22-r3"].status == "Already unpacked in the store"   # named by what it is
     assert not titles["live.tar.xz"].removable and titles["live.tar.xz"].status == "Downloading now"
     assert titles["dead.tar.xz"].removable
     assert got["Affinity 3.3.1.4940"].kind == "kept-installer"
@@ -69,8 +69,8 @@ def test_removal_takes_the_ticked_caches_and_refuses_what_is_in_use(more, tmp_pa
         [maintenance.Item(live.path, "download", 1, "")], prefixes, _catalog(), base)
     assert problems and live.path.exists()                     # and refused if forged
     _, problems = maintenance.clean_shared(
-        [maintenance.Item(got["Wine 11.22-r3"].path, "store-wine", 1, "")], prefixes, _catalog(), base)
-    assert problems and got["Wine 11.22-r3"].path.exists()
+        [maintenance.Item(got["AoL-Manager-Wine-11.22-r3"].path, "store-wine", 1, "")], prefixes, _catalog(), base)
+    assert problems and got["AoL-Manager-Wine-11.22-r3"].path.exists()
 
 
 def test_caches_are_removed_only_from_their_own_folders(more, tmp_path):

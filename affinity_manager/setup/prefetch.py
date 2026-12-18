@@ -26,6 +26,7 @@ import threading
 from collections.abc import Callable, Collection
 
 from .. import probe
+from ..winename import titled
 from . import affinity_setup, store
 from .engine import Cancelled, Context
 
@@ -70,7 +71,7 @@ def jobs(ctx: Context, skip: Collection[str] = ()) -> list[tuple[str, Callable]]
             wanted = ctx.options.get("wine_build")
             art = (cat.wine_by_id(wanted) if isinstance(wanted, str) else None) \
                 or cat.recommended_wine()
-            name = f"Wine {art.id}"
+            name = titled(art.id)
             # A build whose catalog entry pins its generated Windows.winmd
             # brings it along: the third-party download is not needed.
             wine_ships_winmd = wine_ships_winmd or SHIPPED_WINMD.as_posix() in art.files

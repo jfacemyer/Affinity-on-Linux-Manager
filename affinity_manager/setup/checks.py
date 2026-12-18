@@ -45,6 +45,7 @@ from .. import (
     release,
     renderer,
 )
+from ..winename import shown, titled
 from . import affinity_setup, prefetch, store, webview2, winerun
 from . import catalog as catalog_mod
 from .engine import Choice, Context, InstallError, State, Status, download_note
@@ -243,11 +244,11 @@ class WineCheck(Check):
             else:
                 kind = "version"        # another Wine version, or an older revision
             tag = ", recommended" if recommended else ", for testing" if testing else ""
-            out.append(Choice(f"Wine {build_id}{tag}",
+            out.append(Choice(f"{titled(build_id)}{tag}",
                               "build", {"id": build_id, "kind": kind, "from": v.get("current")},
                               checked=kind == "same", enabled=kind != "same"))
         if v.get("previous"):
-            out.append(Choice(f"Undo: back to Wine {v['previous']}", "undo",
+            out.append(Choice(f"Undo: back to {titled(v['previous'])}", "undo",
                               {"to": v["previous"], "from": v.get("current")},
                               tooltip="Point this prefix at the Wine it ran before the last change"))
         return out
@@ -285,9 +286,9 @@ class WineCheck(Check):
         if build is None:
             m = re.search(r"(\d+\.\d+)", target.name)
             version = m[1] if m else target.name
-            label = f"Wine {build_id}" if shared else f"Wine {version}, a build this manager does not list"
+            label = titled(build_id) if shared else f"Wine {version}, a build this manager does not list"
         else:
-            label = f"Wine {build.id}"
+            label = titled(build.id)
         # What an update would actually do, asked of the code that does it.
         try:
             goal = self._target(ctx)
@@ -300,18 +301,18 @@ class WineCheck(Check):
                           "a Wine folder the old installer unpacked", action=False)
         if goal is None:
             rec = cat.recommended_wine()
-            return Status(State.OUTDATED, f"{label} ({where}); to move to Wine {rec.id}, use "
+            return Status(State.OUTDATED, f"{label} ({where}); to move to {titled(rec.id)}, use "
                           "Change Wine, which changes a copy unless you say otherwise", action=False)
         if build is None or goal.id != build.id:
             return Status(State.OUTDATED, f"{label} ({where})",
-                          available=goal.id + (", for testing" if goal.testing else ""))
+                          available=shown(goal.id) + (", for testing" if goal.testing else ""))
         if not shared:
             # The same build the store has: sharing it frees this copy (about
             # 800 MB) and changes nothing about how Wine runs.
             return Status(State.OUTDATED, f"{label} (its own copy)",
-                          available=f"{build.id}, {SHARED}")
+                          available=f"{shown(build.id)}, {SHARED}")
         rec = cat.recommended_wine()
-        hint = "" if build.id == rec.id else f"; {rec.id} is recommended"
+        hint = "" if build.id == rec.id else f"; {shown(rec.id)} is recommended"
         return Status(State.OK, f"{label} ({where}){hint}")
 
     def action_label(self, status: Status) -> str | None:
@@ -341,7 +342,7 @@ class WineCheck(Check):
             if isinstance(chosen, str):
                 build = cat.wine_by_id(chosen)
                 if build is None:
-                    raise InstallError(f"Wine {chosen} is not in this manager's list.")
+                    raise InstallError(f"{titled(chosen)} is not in this manager's list.")
                 return build
             return rec
         target = link.resolve()
@@ -376,8 +377,8 @@ class WineCheck(Check):
         require_quiet(ctx.prefix)
         build = self._target(ctx)
         hostlibs.require(InstallError, glibc=build.glibc)
-        sharing = self.status(ctx).available == f"{build.id}, {SHARED}"
-        ctx.log(f"Getting Wine {build.id}")
+        sharing = self.status(ctx).available == f"{shown(build.id)}, {SHARED}"
+        ctx.log(f"Getting {titled(build.id)}")
         unpacked = _piece_artifact(ctx, build)
         require_quiet(ctx.prefix)           # again, after the download (R78)
         link = store.wine_link(ctx.prefix) or (ctx.prefix / new_link_name(ctx.prefix))
@@ -392,7 +393,7 @@ class WineCheck(Check):
         tmp.unlink(missing_ok=True)
         tmp.symlink_to(unpacked)
         tmp.replace(link)
-        ctx.log(f"{link.name} now points to the shared Wine {build.id}")
+        ctx.log(f"{link.name} now points to the shared {titled(build.id)}")
         if sharing:
             # The very same build: nothing for wineboot to update. The old
             # copy stays in the prefix until Clean offers it.
@@ -465,7 +466,7 @@ def change_wine(ctx: Context, build_id: str) -> list[str]:
     cat = _cat(ctx)
     build = cat.wine_by_id(build_id)
     if build is None:
-        raise InstallError(f"Wine {build_id} is not in this manager's list.")
+        raise InstallError(f"{titled(build_id)} is not in this manager's list.")
     problem = hostlibs.glibc_problem(hostlibs._RUNNING, build.glibc)
     if problem:
         raise InstallError(problem)
@@ -473,13 +474,13 @@ def change_wine(ctx: Context, build_id: str) -> list[str]:
     old_target = link.resolve()
     old_id = store.linked_build(ctx.prefix, _base(ctx))
     if old_id == build.id:
-        return [f"This prefix already runs Wine {build.id}."]
-    ctx.log(f"Getting Wine {build.id}")
+        return [f"This prefix already runs {titled(build.id)}."]
+    ctx.log(f"Getting {titled(build.id)}")
     unpacked = _piece_artifact(ctx, build)
     require_quiet(ctx.prefix)               # again, after the download (R78)
     _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
     _repoint(link, unpacked)
-    ctx.log(f"{link.name} now points to Wine {build.id}")
+    ctx.log(f"{link.name} now points to {titled(build.id)}")
     return _after_wine_change(ctx, unpacked, f"Wine changed from {old_id or old_target.name} to {build.id}.")
 
 
@@ -505,8 +506,8 @@ def undo_wine(ctx: Context) -> list[str]:
     _set_manager_notes(ctx.prefix, {PREVIOUS_WINE: str(old_target), PREVIOUS_WINE_BUILD: old_id or ""})
     _repoint(link, target)
     back = previous_id or target.name
-    ctx.log(f"{link.name} points back to Wine {back}")
-    return _after_wine_change(ctx, target, f"Back to Wine {back}, from {old_id or old_target.name}.")
+    ctx.log(f"{link.name} points back to {titled(back)}")
+    return _after_wine_change(ctx, target, f"Back to {titled(back)}, from {shown(old_id or old_target.name)}.")
 
 
 def wine_version_key(version: str) -> tuple:
@@ -531,7 +532,7 @@ def new_link_name(prefix: Path) -> str:
 
 def _piece_artifact(ctx: Context, art) -> Path:
     fetch = ctx.options.get("fetch")
-    name = f"Wine {art.id}" if art.kind == "wine" else art.file_name
+    name = titled(art.id) if art.kind == "wine" else art.file_name
     progress = download_note(ctx, name)
     try:
         if callable(fetch):

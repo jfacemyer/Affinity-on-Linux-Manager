@@ -39,6 +39,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .. import probe, registry
+from ..winename import titled
 from .catalog import Artifact
 
 MARKER = ".store.json"
@@ -373,7 +374,7 @@ def _refuse_replacing_running(art: Artifact, dest: Path, base: Path | None) -> N
             if liveness.scan(p).state != liveness.QUIET]
     if busy:
         raise StoreError(
-            f"Wine {art.id} in the store is a different build from the one the list now "
+            f"{titled(art.id)} in the store is a different build from the one the list now "
             f"names, and it is running in {', '.join(p.name for p in busy)}. Replacing it "
             "would change Wine under that session: close Affinity there, then try again.")
 
@@ -441,7 +442,7 @@ def remove_wine(build_id: str, prefixes: Iterable[Path], base: Path | None = Non
     prefixes = list(prefixes)
     in_use = users(build_id, prefixes, base)
     if in_use:
-        raise InUse(f"Wine {build_id} is still used by " + ", ".join(p.name for p in in_use) + ".")
+        raise InUse(f"{titled(build_id)} is still used by " + ", ".join(p.name for p in in_use) + ".")
     target = root(base) / "wine" / build_id
     if target.is_dir():
         _discard(target)

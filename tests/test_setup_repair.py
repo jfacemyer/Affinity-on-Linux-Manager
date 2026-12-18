@@ -968,14 +968,14 @@ def test_a_store_download_is_shown_and_then_cleared(wine_env):
     env.ctx.note = shown.append
     (env.prefix / "Affinity-on-Linux-Wine").unlink()
     checks.fix(env.ctx, ["wine"])
-    assert any(s.startswith("Downloading Wine 11.22-r3:") for s in shown) and shown[-1] == ""
+    assert any(s.startswith("Downloading AoL-Manager-Wine-11.22-r3:") for s in shown) and shown[-1] == ""
 
 
 # ── Change Wine (decision 17) ────────────────────────────────────────────────
 
 @pytest.fixture
 def three_wines(wine_env):
-    """wine_env, plus Wine 11.21-r6: another version, to change to."""
+    """wine_env, plus AoL-Manager-Wine-11.21-r6: another version, to change to."""
     env = wine_env
     data = tar_of("w", {"bin/wine": b"#!wine 11.21-r6", "bin/wineserver": b"#!ws"})
     url = "https://e.org/11.21-r6.tar.xz"
@@ -1006,7 +1006,7 @@ def test_change_wine_lists_the_table_with_the_current_build_ticked(three_wines):
     env = three_wines
     st = _wine(env).status(env.ctx)
     choices = _wine(env).choices(st)
-    assert [c.label for c in choices] == ["Wine 11.22-r3, recommended", "Wine 11.22-r2", "Wine 11.21-r6"]
+    assert [c.label for c in choices] == ["AoL-Manager-Wine-11.22-r3, recommended", "AoL-Manager-Wine-11.22-r2", "AoL-Manager-Wine-11.21-r6"]
     assert [c.checked for c in choices] == [True, False, False]
     assert not choices[0].enabled
     assert [c.payload["kind"] for c in choices] == ["same", "version", "version"]   # older revision too
@@ -1025,9 +1025,9 @@ def test_changing_wine_repoints_runs_wineboot_and_offers_undo(three_wines):
     st = _wine(env).status(env.ctx)
     assert st.state is State.OK and st.values["previous"] == "11.22-r3"
     undo = [c for c in _wine(env).choices(st) if c.key == "undo"]
-    assert [c.label for c in undo] == ["Undo: back to Wine 11.22-r3"]
+    assert [c.label for c in undo] == ["Undo: back to AoL-Manager-Wine-11.22-r3"]
     notes = checks.choose(env.ctx, "wine", "undo", undo[0].payload)
-    assert link.resolve() == first.resolve() and notes[0].startswith("Back to Wine 11.22-r3")
+    assert link.resolve() == first.resolve() and notes[0].startswith("Back to AoL-Manager-Wine-11.22-r3")
     assert _wine(env).status(env.ctx).values["previous"] == "11.21-r6"   # Undo undoes the Undo
 
 
@@ -1051,7 +1051,7 @@ def test_a_newer_revision_is_a_revision_change(three_wines):
     env = three_wines
     checks.choose(env.ctx, "wine", "build", {"id": "11.22-r2"})
     st = _wine(env).status(env.ctx)
-    assert st.state is State.OUTDATED and st.available == "11.22-r3"     # Update available
+    assert st.state is State.OUTDATED and st.available == "AoL-Manager-Wine-11.22-r3"     # Update available
     kinds = {c.payload["id"]: c.payload["kind"] for c in _wine(env).choices(st) if c.key == "build"}
     assert kinds == {"11.22-r3": "revision", "11.22-r2": "same", "11.21-r6": "version"}
 
@@ -1068,9 +1068,9 @@ def test_a_build_under_test_says_so_where_it_is_offered(wine_env):
     link = env.prefix / "Affinity-on-Linux-Wine"
     assert link.resolve() == (env.store_wine / "11.22-r3").resolve()     # the fixture's
     st = _wine(env).status(env.ctx)
-    assert st.state is State.OUTDATED and st.available == "11.22-r4, for testing"
+    assert st.state is State.OUTDATED and st.available == "AoL-Manager-Wine-11.22-r4, for testing"
     labels = [c.label for c in _wine(env).choices(st) if c.key == "build"]
-    assert labels == ["Wine 11.22-r4, for testing", "Wine 11.22-r3, recommended", "Wine 11.22-r2"]
+    assert labels == ["AoL-Manager-Wine-11.22-r4, for testing", "AoL-Manager-Wine-11.22-r3, recommended", "AoL-Manager-Wine-11.22-r2"]
 
 
 def test_undo_fetches_the_build_again_when_clean_removed_it(three_wines):
@@ -1151,7 +1151,7 @@ def test_change_wine_lists_the_newest_first_whatever_the_catalog_order():
     # The catalog had 11.22-r4, 12.0-rc1-r3, 12.0-rc1-r2, 11.22-r3, 11.21-r6,
     # and an 11.21 was picked where a 12 was meant (2026-12-07).
     wine = next(c for c in checks.components() if c.key == "wine")
-    st = Status(State.OK, "Wine 11.22-r4", values={
+    st = Status(State.OK, "AoL-Manager-Wine-11.22-r4", values={
         "changeable": True, "current": "11.22-r4", "previous": None,
         "builds": [("11.22-r4", "11.22", 4, True, False), ("12.0-rc1-r3", "12.0-rc1", 3, False, False),
                    ("12.0-rc1-r2", "12.0-rc1", 2, False, False), ("11.22-r3", "11.22", 3, False, False),
@@ -1192,10 +1192,10 @@ def test_the_wine_target_never_downgrades_and_reads_an_rc(wine_env, tmp_path, na
 def test_an_rc_folder_name_is_read_as_its_rc_version():
     # R82: the regex gave "12.0" for "12.0-rc1-r5", so an RC build raised.
     cat = catalog.load()
-    rcs = [w for w in cat.wine if w.version == "12.0-rc1"]
+    rcs = [w for w in cat.wine if w.version == "12.0-rc2"]
     assert rcs
-    got = checks.WineCheck._same_version(cat, "wine-12.0-rc1-r0", cat.recommended_wine())
-    assert got.version == "12.0-rc1" and got.revision == max(w.revision for w in rcs)
+    got = checks.WineCheck._same_version(cat, "wine-12.0-rc2-r0", cat.recommended_wine())
+    assert got.version == "12.0-rc2" and got.revision == max(w.revision for w in rcs)
 
 
 def test_dotnet_that_reports_an_error_but_is_installed_counts_as_done(env):

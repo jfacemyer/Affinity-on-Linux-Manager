@@ -119,6 +119,7 @@ from affinity_manager import (
     maintenance,
     managerfiles,
     managerfilesview,
+    winename,
 )
 from affinity_manager.setup import affinity_setup
 from affinity_manager.setup import catalog as setup_catalog
@@ -2194,7 +2195,7 @@ class NewPrefixDialog(SizedDialog):
             builds = []
         for w in builds:
             mark = " (recommended)" if w.recommended else " (for testing)" if w.testing else ""
-            self.wine.addItem(f"Wine {w.id}{mark}", w.id)
+            self.wine.addItem(f"{winename.shown(w.id)}{mark}", w.id)
             if w.note:
                 self.wine.setItemData(self.wine.count() - 1, w.note, Qt.ItemDataRole.ToolTipRole)
         opts.addRow("Wine", self.wine)
@@ -2936,7 +2937,7 @@ class FindDialog(SizedDialog):
                     "",
                     managed or item["suggested_name"],
                     self._what_it_is(item),
-                    item["wine"] or "—",
+                    winename.shown(item["wine"]) or "—",
                     "…",
                     self._when(item.get("last_used")),
                     item["path"],
@@ -4336,7 +4337,7 @@ class AppImageActions:
         if QMessageBox.question(
                 self.manager, "Manage as a regular prefix?",
                 f"{name} runs from its AppImage now, which brings its own Wine and fixes.\n\n"
-                f"The manager links Wine {build.id} into it and from then on installs, "
+                f"The manager links {winename.titled(build.id)} into it and from then on installs, "
                 "updates and repairs its pieces like any other prefix's; the state panel "
                 "then shows what it can update. It no longer needs the AppImage to start, "
                 "and its menu entries are rewritten to match.\n\n"
@@ -4376,7 +4377,7 @@ class AppImageActions:
                        str(error) if error else None)
 
         self.manager._run_task(name, "Manage as a regular prefix",
-                               f"Linking Wine {build.id} into {name}", work, finished)
+                               f"Linking {winename.titled(build.id)} into {name}", work, finished)
 
     def _locate(self):
         found = appimagerun.candidates()
@@ -5150,7 +5151,7 @@ class ManagerWindow(QMainWindow):
             with contextlib.suppress(Exception):
                 info = probe.describe(path)
                 facts["Affinity"] = info.get("affinity_version") or ""
-                facts["Wine"] = info.get("wine") or ""
+                facts["Wine"] = winename.shown(info.get("wine"))
         attached = None
         if dialog.include.isChecked():
             try:
@@ -6073,7 +6074,7 @@ class ManagerWindow(QMainWindow):
             # This used to be four hand-written strings that knew nothing about
             # an operation having been interrupted.
             item.setText(2, info["affinity_version"] or "—")
-            item.setText(3, info["wine"] or "—")
+            item.setText(3, winename.shown(info["wine"]) or "—")
             item.setText(4, probe.human_size(info["size"]) if info["exists"] else "—")
             item.setData(4, Qt.ItemDataRole.UserRole, info)
             self._show_condition(item, info)
@@ -7716,7 +7717,7 @@ class ManagerWindow(QMainWindow):
             to = payload.get("to", "the one before")
             if QMessageBox.question(
                     self, "Undo the Wine change",
-                    f"Point {name} back at Wine {to}?\n\nThe prefix is updated for it (wineboot), "
+                    f"Point {name} back at {winename.titled(to)}?\n\nThe prefix is updated for it (wineboot), "
                     "as when it was changed.") != QMessageBox.StandardButton.Yes:
                 return
             self._change_wine_in(name, path, None)
@@ -7730,7 +7731,7 @@ class ManagerWindow(QMainWindow):
         current = payload.get("from") or "the Wine it has"
         box = message_box(
             self, QMessageBox.Icon.Question, "Change Wine",
-            f"Change {name} from Wine {current} to Wine {build_id}?\n\n"
+            f"Change {name} from {winename.titled(current)} to {winename.titled(build_id)}?\n\n"
             "Moving to another Wine version (or back to an older build) can change how "
             "Affinity behaves. Changing a copy leaves this prefix exactly as it is to go "
             "back to; you can make the copy the Default once it works.")
@@ -7742,14 +7743,14 @@ class ManagerWindow(QMainWindow):
         if box.clickedButton() is copy:
             self.clone_selected(
                 entry, suggested_name=f"{name} Wine {build_id}"[:64],
-                purpose=f"Once it is made, the copy is changed to <b>Wine {build_id}</b>; "
-                        f"<b>{name}</b> keeps Wine {current}.",
+                purpose=f"Once it is made, the copy is changed to <b>{winename.titled(build_id)}</b>; "
+                        f"<b>{name}</b> keeps {winename.titled(current)}.",
                 then=lambda new_name, new_path: self._change_wine_in(
                     new_name, Path(new_path), build_id, copy_of=name))
         elif box.clickedButton() is here and QMessageBox.warning(
                 self, "Change this prefix",
-                f"Change {name} itself to Wine {build_id}?\n\nUndo on the Wine row points it "
-                f"back at Wine {current}, which stays until Clean removes it. A backup first "
+                f"Change {name} itself to {winename.titled(build_id)}?\n\nUndo on the Wine row points it "
+                f"back at {winename.titled(current)}, which stays until Clean removes it. A backup first "
                 "(Backup / Snapshot) is the safer way back.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel) == QMessageBox.StandardButton.Yes:
@@ -7766,7 +7767,7 @@ class ManagerWindow(QMainWindow):
                 "leftovers), then try again.")
             return
         base = registry.base_dir()
-        what = f"Wine {build_id}" if build_id else "the earlier Wine"
+        what = winename.titled(build_id) if build_id else "the earlier Wine"
 
         def work(_progress, note):
             def say(line):

@@ -23,6 +23,7 @@ from pathlib import Path
 from . import maintenance
 from .setup import affinity_setup, store, webview2
 from .setup.catalog import Catalog
+from .winename import titled
 
 WINE, PIECES, DOWNLOADS, INSTALLERS, OTHER = (
     "Wine builds", "Pieces", "Downloads", "Affinity installers", "Other caches")
@@ -170,15 +171,15 @@ def inventory(prefixes: Iterable[Path], catalog: Catalog | None, base: Path | No
             users = store.users(d.name, prefixes, base)
             unpacked = _when("Unpacked", d)
             if users:
-                out.append(Entry(WINE, f"Wine {d.name}", d, maintenance._du(d),
+                out.append(Entry(WINE, titled(d.name), d, maintenance._du(d),
                                  f"Used by {_names(users, names)} ({note})", None,
                                  "a prefix uses it: Change Wine there first", unpacked))
             elif maintenance._running_from(d):
-                out.append(Entry(WINE, f"Wine {d.name}", d, maintenance._du(d),
+                out.append(Entry(WINE, titled(d.name), d, maintenance._du(d),
                                  f"Running now ({note})", None, "a program is running from it",
                                  unpacked))
             else:
-                out.append(Entry(WINE, f"Wine {d.name}", d, maintenance._du(d),
+                out.append(Entry(WINE, titled(d.name), d, maintenance._du(d),
                                  f"No prefix uses it ({note}); Change Wine downloads it again "
                                  "if it is wanted", "store-wine", when=unpacked))
 
@@ -235,7 +236,7 @@ def inventory(prefixes: Iterable[Path], catalog: Catalog | None, base: Path | No
             m = re.fullmatch(r"([0-9a-f]{16})-(.+?)(\.partial-\d+)?", f.name)
             art = by_prefix.get(m.group(1)) if m else None
             # By what it is: Wine's revisions share one file name.
-            title = (f"Wine {art.id}" if art is not None and art.kind == "wine"
+            title = (titled(art.id) if art is not None and art.kind == "wine"
                      else f"{art.kind} {art.version}" if art is not None
                      else m.group(2) if m else f.name)
             downloaded = _when("Downloaded", f)

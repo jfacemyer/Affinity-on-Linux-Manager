@@ -374,8 +374,8 @@ def test_new_prefix_marks_test_builds_and_shows_the_catalogs_note(tmp_path, monk
     d = app.NewPrefixDialog(None, registry.Registry(tmp_path / "prefixes.json"))
     try:
         texts = [d.wine.itemText(i) for i in range(d.wine.count())]
-        assert texts == ["Wine 11.22-r4 (recommended)", "Wine 11.22-r3", "Wine 11.9-r1",
-                         "Wine 12.0-rc1-r5 (for testing)"]
+        assert texts == ["AoL-Manager-Wine-11.22-r4 (recommended)", "AoL-Manager-Wine-11.22-r3", "AoL-Manager-Wine-11.9-r1",
+                         "AoL-Manager-Wine-12.0-rc1-r5 (for testing)"]
         assert d.wine_note.text() == "the tested one"
         d.wine.setCurrentIndex(3)
         assert d.wine_note.text() == "Wine 12, for testing"

@@ -75,6 +75,7 @@ from . import (
     registry,
     settings,
 )
+from .winename import titled
 
 MANIFEST = "backup.json"
 LEVEL_FULL = "full"
@@ -1149,8 +1150,8 @@ def _restore_wine(backup: Backup) -> list[str]:
         staging.rename(target)
     except (OSError, maintenance.CloneFailed) as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        return [f"Wine {name} could not be put back at {target}: {exc}"]
-    return [f"Wine {name} put back at {target}, from the backup"]
+        return [f"{titled(name)} could not be put back at {target}: {exc}"]
+    return [f"{titled(name)} put back at {target}, from the backup"]
 
 
 # For a backup made before the manager kept Windows Installer's record
