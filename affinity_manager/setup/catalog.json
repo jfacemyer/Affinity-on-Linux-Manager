@@ -8,7 +8,7 @@
       "revision": 2,
       "recommended": true,
       "opencl": "works",
-      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Manager-Testing/releases/download/wine-12.0-rc2-r2/AoL-Manager-Wine-12.0-rc2-r2.tar.xz",
+      "url": "https://github.com/jfacemyer/Affinity-on-Linux-Wine-Builder/releases/download/12.0-rc2-r2/AoL-Manager-Wine-12.0-rc2-r2.tar.xz",
       "sha256": "ab279257987e41737444a3464a2d50e14b958b981553922c07476867ef21df2b",
       "size": 112242580,
       "top": "ElementalWarrior-wine-12.0-rc2",
