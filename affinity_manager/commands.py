@@ -38,7 +38,7 @@ def wine_build_version(build: str):
     shared store's), also with a suffix a test catalog adds
     ("12.0-rc1-r5-alttab"): a build under test is still that version."""
     name = Path(str(build)).name
-    m = re.search(r"wine-(\d+)\.(\d+)", name) or re.fullmatch(
+    m = re.search(r"(?i)wine-(\d+)\.(\d+)", name) or re.fullmatch(
         r"(\d+)\.(\d+)(?:-rc\d+)?(?:-r\d+)?(?:-[A-Za-z0-9][\w.-]*)?", name)
     return (int(m.group(1)), int(m.group(2))) if m else None
 
