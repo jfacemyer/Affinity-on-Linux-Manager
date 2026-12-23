@@ -222,7 +222,8 @@ def _desktop(image, P, ui) -> None:
         elif action == "ask":
             later = (appimagedefault.LATER_MANAGER if holder.by_manager
                      else appimagedefault.LATER_OTHER).format(who=holder.label)
-            text = appimagedefault.QUESTION.format(who=_bold(holder.label), later=later)
+            text = appimagedefault.QUESTION.format(who=_bold(holder.label), later=later,
+                                                   signin=appimagedefault.signin_note(holder))
             pick = ui.choose(_rich(text), ["Make this the default",
                                            f"Keep {holder.label}"], default=1)
             if pick == 0:
@@ -234,6 +235,7 @@ def _desktop(image, P, ui) -> None:
         if appimagedefault.holder(P).kind == appimagedefault.OTHER:
             for note in appimagedefault.own_entry(P, image.root, image.path):
                 print(note, file=sys.stderr)
+            appimagedefault.register_route(P)
     except Exception as exc:  # noqa: BLE001 -- reported; Affinity starts regardless
         print(f"Could not set up opening documents with this AppImage: {exc}",
               file=sys.stderr)

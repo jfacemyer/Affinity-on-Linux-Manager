@@ -75,3 +75,17 @@ def test_copying_the_sign_in_from_another_prefix_signs_this_one_in(tmp_path):
 
 def test_the_row_is_never_part_of_update_all():
     assert not checks.fixable(row())
+
+
+def test_the_row_says_where_a_sign_in_would_go_when_not_here(monkeypatch, tmp_path):
+    from affinity_manager import defaultentry
+    from affinity_manager.setup import checks
+
+    monkeypatch.setattr(defaultentry, "sign_in_supported", lambda p: True)
+    monkeypatch.setattr(defaultentry, "sign_in_elsewhere", lambda: "the Affinity in /old")
+    assert "/old" in checks.sign_in_destination(tmp_path) and "Make Default" in \
+        checks.sign_in_destination(tmp_path)
+    monkeypatch.setattr(defaultentry, "sign_in_elsewhere", lambda: None)
+    assert checks.sign_in_destination(tmp_path) == ""
+    monkeypatch.setattr(defaultentry, "sign_in_supported", lambda p: False)
+    assert "cannot take" in checks.sign_in_destination(tmp_path)

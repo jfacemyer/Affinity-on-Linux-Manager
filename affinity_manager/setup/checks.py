@@ -1700,7 +1700,8 @@ class SignInCheck(Check):
             return Status(State.OFF, "once Affinity is installed", action=False)
         if signincopy.signed_in(ctx.prefix):
             return Status(State.OK, "signed in")
-        return Status(State.OK, "not signed in yet: Affinity asks for a free Canva account",
+        return Status(State.OK, "not signed in yet: Affinity asks for a free Canva account"
+                      + sign_in_destination(ctx.prefix),
                       advice="Not signed in", values={"sources": signed_in_elsewhere(ctx.prefix)})
 
     def choices(self, status: Status) -> list[Choice]:
@@ -1729,6 +1730,25 @@ class SignInCheck(Check):
         if not signincopy.copy(source, ctx.prefix):
             return [f"{source.name} is not signed in any more; nothing was copied."]
         return [f"Canva sign-in copied from {source.name}."]
+
+
+def sign_in_destination(prefix: Path) -> str:
+    """Where a sign-in started here would come back, when that is not here:
+    for the row, so it shows before anybody signs in. Empty when it comes
+    back here, or nobody can say."""
+    from .. import defaultentry
+
+    try:
+        if not defaultentry.sign_in_supported(prefix):
+            return ("; this prefix's Wine cannot take the sign-in from the browser: change "
+                    "Wine to the recommended build first")
+    except OSError:
+        return ""
+    elsewhere = defaultentry.sign_in_elsewhere()
+    if elsewhere:
+        return (f"; the browser hands Canva sign-ins to {elsewhere}, not here: Make Default "
+                "here first, or use Sign-in help")
+    return ""
 
 
 def signed_in_elsewhere(prefix: Path) -> list[tuple[str, str]]:

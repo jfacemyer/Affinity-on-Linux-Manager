@@ -47,6 +47,12 @@ the next time Affinity starts.
   only while it is open. If it was closed, start it and choose Log in
   again. A notification says why when a link cannot be passed on. How
   it works, step by step: [Canva sign-in](components.md#canva-sign-in).
+- Signing in from an AppImage that is not the Default: start it once from
+  the manager, or run it with `--manage make-default`, then sign in again.
+  AppImages built with manager 1.0-rc2 or later list themselves with the
+  manager's sign-in handler, so this is needed only with older ones, and
+  not even there when the Affinity on Linux loader in the AppImage records
+  the sign-in it waits for.
 - When another installer had set up its own handler, the manager asks after
   an install whether to take it over; **Make Default** takes it too. What
   the handler did is in `sign-in/sign-in.log` in the manager's directory.

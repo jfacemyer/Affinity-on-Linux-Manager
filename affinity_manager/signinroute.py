@@ -25,13 +25,24 @@ Only prefixes whose Wine can take the callback get it (defaultentry.
 sign_in_supported): elsewhere it crashes the running Affinity. Nor do prefixes
 without .NET's WinRT facades (the manager's "winrt-facades" row): .NET cannot
 compile the code that reads the link, and the exception leaves the sign-in
-window open and the main window black. Affinity running in a prefix the
-manager does not know is not guessed at.
+window open and the main window black.
+
+Affinity running in a prefix the manager does not list is not guessed at,
+but it can prove it asked: when its loader recorded this exchange id, the
+link goes there, handed over by the prefix's own affinity-on-linux.exe under
+the Wine that is running it (read from /proc), with the same two checks.
+Otherwise nothing is passed on, and the notification says how to make that
+install one the sign-in can reach. pi317's AppImage, started from a terminal
+while a managed prefix was the Default, signed in and never heard back
+(2026-12-21).
 
 The manager copies this file, with liveness.py beside it, into its own
 directory (defaultentry.install_router) and writes routes.json there: each
-managed prefix's launch command. Run as `python3 -I affinity_sign_in.py
-<link>`; standard library only, so it runs without the manager or Qt.
+managed prefix's launch command. Installs the manager does not list can add
+their own beside it, one file each in routes.d (an AppImage that leaves
+another install the Default: appimagedefault.register_route); routes.json
+wins for a prefix both name. Run as `python3 -I affinity_sign_in.py <link>`;
+standard library only, so it runs without the manager or Qt.
 
 The link is a short-lived credential: never logged, only its length.
 """
@@ -55,7 +66,11 @@ except ImportError:                 # run as the installed copy, liveness beside
 
 SCHEME = "affinity://"
 ROUTES = "routes.json"
-LOG = "sign-in.log"
+ROUTES_DIR = "routes.d"
+# The launcher the loader installs beside Affinity.exe: it hands a link or a
+# document to the running Affinity instead of starting a second one.
+LAUNCHER = "drive_c/Program Files/Affinity/*/affinity-on-linux.exe"
+LOG ="sign-in.log"
 LOG_KEEP = 200                      # lines
 # System.Runtime.WindowsRuntime in the GAC: checks.WINRT_FACADES, the first one.
 FACADE = ("drive_c/windows/Microsoft.NET/assembly/GAC_MSIL/System.Runtime.WindowsRuntime/"
@@ -65,19 +80,39 @@ FACADE = ("drive_c/windows/Microsoft.NET/assembly/GAC_MSIL/System.Runtime.Window
 PENDING = "drive_c/users/*/AppData/Local/AffinityOnLinux/sign-in-pending"
 
 
+def _is_route(r) -> bool:
+    return isinstance(r, dict) and bool(r.get("path")) and bool(r.get("argv"))
+
+
 def load_routes(folder: Path) -> dict:
+    """routes.json, with the routes.d files' prefixes added after its own."""
     try:
         data = json.loads((folder / ROUTES).read_text())
     except (OSError, ValueError):
-        return {"default": None, "prefixes": []}
-    if not isinstance(data, dict) or not isinstance(data.get("prefixes"), list):
-        return {"default": None, "prefixes": []}
+        data = None
+    prefixes = data.get("prefixes") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(prefixes, list):
+        prefixes = []
+        data = {"default": None, "prefixes": prefixes}
+    known = {liveness._realpath(r["path"]) for r in prefixes if _is_route(r)}
+    try:
+        extra = sorted((folder / ROUTES_DIR).glob("*.json"))
+    except OSError:
+        extra = []
+    for f in extra:
+        try:
+            r = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if _is_route(r) and liveness._realpath(r["path"]) not in known:
+            known.add(liveness._realpath(r["path"]))
+            prefixes.append(r)
     return data
 
 
-def running_affinity(proc_root="/proc") -> dict[str, float]:
-    """Each prefix with Affinity.exe running in it (real path), and when the
-    newest of them started. Matched on the process's own WINEPREFIX, as
+def _affinity_processes(proc_root="/proc"):
+    """(real prefix, WINEPREFIX as set, start time, executable, environment)
+    for each Affinity.exe running. Matched on the process's own WINEPREFIX, as
     liveness does."""
     proc = Path(proc_root)
     boot = liveness._boot_time(proc)
@@ -85,11 +120,10 @@ def running_affinity(proc_root="/proc") -> dict[str, float]:
         ticks = os.sysconf("SC_CLK_TCK")
     except (ValueError, OSError):
         ticks = 100
-    found: dict[str, float] = {}
     try:
         entries = [e for e in proc.iterdir() if e.name.isdigit()]
     except OSError:
-        return found
+        return
     for entry in entries:
         try:
             if (entry / "comm").read_text().strip() != "Affinity.exe":
@@ -97,14 +131,77 @@ def running_affinity(proc_root="/proc") -> dict[str, float]:
             environ = (entry / "environ").read_bytes()
         except OSError:
             continue
-        prefix = next((item[len(b"WINEPREFIX="):].decode("utf-8", "replace")
-                       for item in environ.split(b"\0") if item.startswith(b"WINEPREFIX=")), None)
+        env = {}
+        for item in environ.split(b"\0"):
+            name, sep, value = item.partition(b"=")
+            if sep:
+                env[name.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+        prefix = env.get("WINEPREFIX")
         if not prefix:
             continue
-        where = liveness._realpath(prefix)
-        started = liveness._start_time(entry, boot, ticks)
+        try:
+            exe = os.readlink(entry / "exe")
+        except OSError:
+            exe = ""
+        yield (liveness._realpath(prefix), prefix, liveness._start_time(entry, boot, ticks),
+               exe, env)
+
+
+def running_affinity(proc_root="/proc") -> dict[str, float]:
+    """Each prefix with Affinity.exe running in it (real path), and when the
+    newest of them started."""
+    found: dict[str, float] = {}
+    for where, _, started, _, _ in _affinity_processes(proc_root):
         found[where] = max(started, found.get(where, 0.0))
     return found
+
+
+def _wine_root(exe: str) -> Path | None:
+    """The Wine build running a process: the folder above lib/wine whose
+    bin/wine is there (the process itself is lib/wine/<arch>-unix/wine or
+    wine-preloader)."""
+    for parent in Path(exe).parents if exe else ():
+        if (parent / "bin" / "wine").is_file():
+            return parent
+    return None
+
+
+def _wine_takes_sign_in(root: Path) -> bool:
+    """A Wine that resolves WinRT namespaces (defaultentry.sign_in_supported's
+    test): its wintypes.dll names the WinMetadata folder."""
+    wintypes = root / "lib" / "wine" / "x86_64-windows" / "wintypes.dll"
+    try:
+        data = wintypes.read_bytes()
+    except OSError:
+        return False
+    return any(n.encode("utf-16-le") in data for n in ("WinMetadata", "WinMetaData"))
+
+
+def unlisted_route(proc_root, prefix: str, url: str) -> tuple[dict | None, str]:
+    """A route to Affinity running in a prefix the manager does not list,
+    when its loader recorded this very sign-in, and why not otherwise."""
+    wanted = exchange_id(url)
+    if not wanted or wanted not in waiting_for(prefix):
+        return None, "its loader did not record this sign-in"
+    if not has_facades(prefix):
+        return None, ".NET's WinRT facades are missing there"
+    for where, as_set, _, exe, env in _affinity_processes(proc_root):
+        if where != prefix:
+            continue
+        root = _wine_root(exe)
+        if root is None:
+            return None, "the Wine running it could not be found"
+        if not _wine_takes_sign_in(root):
+            return None, "its Wine cannot take the Canva sign-in"
+        launcher = next(iter(sorted(Path(prefix).glob(LAUNCHER))), None)
+        if launcher is None:
+            return None, "it has no affinity-on-linux.exe to hand the sign-in over"
+        keep = {k: v for k, v in env.items() if k.startswith("WINE") or k == "LD_LIBRARY_PATH"}
+        keep["WINEPREFIX"] = as_set
+        return {"name": as_set, "path": as_set, "argv": [str(root / "bin" / "wine"),
+                                                         str(launcher)],
+                "env": keep, "sign_in": True}, "Affinity there asked for this sign-in"
+    return None, "Affinity is no longer running there"
 
 
 def has_facades(prefix: str) -> bool:
@@ -170,7 +267,9 @@ def choose(routes: dict, running: dict[str, float], url: str = "") -> tuple[dict
     others = sorted(p for p in running if p not in by_path)
     if others:
         return None, (f"Affinity is running in {', '.join(others)}, which the manager does "
-                      "not list. Add it with Find prefixes, or use Sign-in help there.")
+                      "not list, so the sign-in cannot reach it. For an AppImage, start it from "
+                      "the manager, or once with --manage make-default; for any other prefix, "
+                      "add it with Find prefixes. Then sign in again.")
     return None, ("Affinity is not running, so this sign-in cannot finish: Affinity takes it "
                   "only in the window where Log in was chosen. Start Affinity, then sign in again.")
 
@@ -215,7 +314,20 @@ def main(argv=None, folder: Path | None = None, proc_root="/proc", popen=subproc
     if not url.startswith(SCHEME) or not 20 < len(url) < 8192:
         _log(folder, f"ignored: not a sign-in link ({len(url)} characters)")
         return 2
-    route, why = choose(load_routes(folder), running_affinity(proc_root), url)
+    routes, running = load_routes(folder), running_affinity(proc_root)
+    route, why = choose(routes, running, url)
+    if route is None:
+        # Affinity in a prefix nobody listed takes it only if it asked for it.
+        listed = {liveness._realpath(r["path"]) for r in routes["prefixes"] if _is_route(r)}
+        tried = []
+        for prefix in sorted(p for p in running if p not in listed):
+            found, reason = unlisted_route(proc_root, prefix, url)
+            if found is not None:
+                route, why = found, reason
+                break
+            tried.append(f"{prefix}: {reason}")
+        if route is None and tried:
+            _log(folder, "not listed, so not handed: " + "; ".join(tried))
     if route is None:
         _log(folder, f"not handed ({len(url)} characters): {why}")
         notify(why)

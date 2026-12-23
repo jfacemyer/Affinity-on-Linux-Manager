@@ -16,7 +16,10 @@ each start the AppImage now looks at who holds those jobs:
   a menu entry of its own, "Affinity — <name>", while another install is
   the Default: the menu's plain "Affinity" starts that one, and with no
   entry of its own the AppImage could only be started from its file
-  (discussion #252).
+  (discussion #252). When the manager's sign-in router holds the Canva
+  sign-in, the AppImage also lists itself with it (register_route), so
+  signing in here works without its being the Default; the question says
+  which of the two it is.
 
 The entries are the manager's own Default entries (defaultentry), written by
 the same code, so the manager reads an AppImage Default as one of its own and
@@ -26,13 +29,14 @@ thumbnailer come from the image, which carries the installer's copies.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import appimage, defaultentry, desktopentry, registry
+from . import appimage, defaultentry, desktopentry, registry, signinroute
 
 NAME = "Affinity AppImage"   # what the manager calls ~/.affinity-appimage-wineprefix
 KEPT = "default_kept"        # marker: the Default the user chose to keep
@@ -222,6 +226,44 @@ def _mark(P, **values) -> None:
     appimage.write_marker(P, None, inst.kind, base=data)
 
 
+def router_holds_sign_in() -> bool:
+    """Is the manager's sign-in router the affinity:// handler? Then it can
+    bring a sign-in back to this install without its being the Default, once
+    register_route has listed it."""
+    entry = defaultentry.url_handler()
+    return entry.is_file() and defaultentry.is_router(entry) and defaultentry.router_installed()
+
+
+def route_file(P) -> Path:
+    key = hashlib.sha1(str(Path(P).expanduser().resolve()).encode()).hexdigest()[:12]
+    return defaultentry.router_dir() / signinroute.ROUTES_DIR / f"appimage-{key}.json"
+
+
+def register_route(P) -> bool:
+    """List this install with the manager's sign-in router (routes.d), so a
+    Canva sign-in started here comes back here while another install is the
+    Default. Rewritten on each start, since the route runs the AppImage by
+    its path. True when written."""
+    if not router_holds_sign_in():
+        return False
+    P = Path(P).expanduser()
+    command, _ = defaultentry.launch_command(P)
+    route = {"name": install_name(P), "path": str(P), "argv": [str(a) for a in command.argv],
+             "env": command.env, "sign_in": defaultentry.sign_in_supported(P)}
+    path = route_file(P)
+    text = json.dumps(route, indent=1) + "\n"
+    try:
+        if path.is_file() and path.read_text() == text:
+            return True
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".new")
+    tmp.write_text(text)
+    tmp.replace(path)
+    return True
+
+
 def keep(P, h: Holder) -> None:
     """Remember "keep the current Default", until a different one holds it."""
     _mark(P, **{KEPT: h.label})
@@ -239,11 +281,20 @@ def what_to_do(P, image_path) -> tuple[str, Holder]:
 
 
 QUESTION = (
-    "Affinity documents you double-click, and the Canva sign-in, go to {who}.\n\n"
-    "Make this AppImage the default instead? Signing in to Canva from this "
-    "AppImage only works when it is the default.\n\n"
+    "Affinity documents you double-click go to {who}.\n\n"
+    "Make this AppImage the default instead?\n\n{signin}\n\n"
     "{later}"
 )
+# The Canva sign-in, for the question: what choosing Keep costs.
+SIGNIN_EITHER_WAY = ("Signing in to Canva works from this AppImage either way: the "
+                     "Affinity on Linux Manager brings the sign-in back to whichever "
+                     "Affinity asked for it.")
+SIGNIN_ONLY_DEFAULT = ("If you keep {who}, signing in to Canva from this AppImage will not "
+                       "finish: the browser hands the sign-in to {who}, not to this AppImage.")
+
+
+def signin_note(h: Holder) -> str:
+    return SIGNIN_EITHER_WAY if router_holds_sign_in() else SIGNIN_ONLY_DEFAULT.format(who=h.label)
 LATER_MANAGER = ("The Affinity on Linux Manager set {who} as the default, and can "
                  "switch it at any time: Make Default.")
 LATER_OTHER = "To change it later: Affinity.AppImage --manage make-default"

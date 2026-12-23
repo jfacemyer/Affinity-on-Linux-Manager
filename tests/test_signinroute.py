@@ -187,3 +187,109 @@ def test_the_installed_copy_runs_on_its_own(tmp_path, monkeypatch):
                             capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 2, result.stderr
     assert "not a sign-in link" in (tmp_path / "sign-in" / signinroute.LOG).read_text()
+
+
+# ── installs the manager does not list (pi317, 2026-12-21) ──────────────────
+
+
+def unlisted(root: Path, name="appimage-prefix", wine_takes=True, launcher=True):
+    """An install nobody listed, with Affinity running in it under a Wine
+    build of its own: (prefix, /proc, Wine root)."""
+    prefix = route(root, name)
+    wine = root / "wine-build"
+    (wine / "bin").mkdir(parents=True)
+    (wine / "bin" / "wine").write_text("#!/bin/sh\n")
+    unix = wine / "lib" / "wine" / "x86_64-unix"
+    unix.mkdir(parents=True)
+    (unix / "wine-preloader").write_text("")
+    windows = wine / "lib" / "wine" / "x86_64-windows"
+    windows.mkdir(parents=True)
+    (windows / "wintypes.dll").write_bytes(
+        b"MZ" + ("WinMetadata" if wine_takes else "nothing").encode("utf-16-le"))
+    if launcher:
+        exe = Path(prefix["path"]) / signinroute.LAUNCHER.replace("*", "Affinity")
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+    proc = fake_proc(root, [(30, "Affinity.exe", prefix["path"], 60)])
+    (proc / "30" / "environ").write_bytes(
+        b"WINEPREFIX=" + prefix["path"].encode() + b"\0WINEESYNC=1\0SECRET=no\0")
+    (proc / "30" / "exe").symlink_to(unix / "wine-preloader")
+    return prefix, proc, wine
+
+
+def run_main(folder: Path, proc: Path):
+    started, told = [], []
+    code = signinroute.main([LINK], folder=folder, proc_root=proc,
+                            popen=lambda argv, **kw: started.append((argv, kw)), notify=told.append)
+    return code, started, told
+
+
+def test_an_unlisted_affinity_that_recorded_this_sign_in_gets_it_through_its_own_wine(tmp_path):
+    folder = tmp_path / "sign-in"
+    folder.mkdir()
+    work = route(tmp_path, "Work")
+    (folder / signinroute.ROUTES).write_text(json.dumps({"default": work["path"],
+                                                         "prefixes": [work]}))
+    prefix, proc, wine = unlisted(tmp_path)
+    waiting(prefix, EXCHANGE)
+    code, started, told = run_main(folder, proc)
+    assert code == 0 and not told
+    argv, kw = started[0]
+    assert argv[0] == str(wine / "bin" / "wine")
+    assert argv[1].endswith("affinity-on-linux.exe") and argv[2] == LINK
+    assert kw["env"]["WINEPREFIX"] == prefix["path"] and kw["env"]["WINEESYNC"] == "1"
+    assert "SECRET" not in kw["env"]
+    assert "asked for this sign-in" in (folder / signinroute.LOG).read_text()
+
+
+def test_an_unlisted_affinity_that_did_not_record_it_is_not_guessed_at(tmp_path):
+    folder = tmp_path / "sign-in"
+    folder.mkdir()
+    _, proc, _ = unlisted(tmp_path)
+    code, started, told = run_main(folder, proc)
+    assert code == 1 and not started
+    assert "AppImage" in told[0] and "make-default" in told[0]
+    assert "did not record this sign-in" in (folder / signinroute.LOG).read_text()
+
+
+def test_an_unlisted_affinity_whose_wine_cannot_take_it_is_not_handed_it(tmp_path):
+    folder = tmp_path / "sign-in"
+    folder.mkdir()
+    prefix, proc, _ = unlisted(tmp_path, wine_takes=False)
+    waiting(prefix, EXCHANGE)
+    code, started, _ = run_main(folder, proc)
+    assert code == 1 and not started
+    assert "cannot take" in (folder / signinroute.LOG).read_text()
+
+
+def test_an_unlisted_affinity_without_the_launcher_is_not_handed_it(tmp_path):
+    # Affinity.exe itself would start a second Affinity, which kills the first.
+    folder = tmp_path / "sign-in"
+    folder.mkdir()
+    prefix, proc, _ = unlisted(tmp_path, launcher=False)
+    waiting(prefix, EXCHANGE)
+    code, started, _ = run_main(folder, proc)
+    assert code == 1 and not started
+
+
+def test_routes_d_adds_installs_and_routes_json_wins_for_one_both_name(tmp_path):
+    folder = tmp_path / "sign-in"
+    (folder / signinroute.ROUTES_DIR).mkdir(parents=True)
+    work, image = route(tmp_path, "Work"), route(tmp_path, "AppImage")
+    (folder / signinroute.ROUTES).write_text(json.dumps({"default": None, "prefixes": [work]}))
+    (folder / signinroute.ROUTES_DIR / "a.json").write_text(json.dumps(image))
+    (folder / signinroute.ROUTES_DIR / "b.json").write_text(json.dumps(dict(work, name="Other")))
+    (folder / signinroute.ROUTES_DIR / "c.json").write_text("not json")
+    routes = signinroute.load_routes(folder)
+    assert [r["name"] for r in routes["prefixes"]] == ["Work", "AppImage"]
+    proc = fake_proc(tmp_path, [(10, "Affinity.exe", image["path"], 50)])
+    code, started, _ = run_main(folder, proc)
+    assert code == 0 and started[0][0][:2] == ["wine", "AppImage.exe"]
+
+
+def test_routes_d_works_without_routes_json(tmp_path):
+    folder = tmp_path / "sign-in"
+    (folder / signinroute.ROUTES_DIR).mkdir(parents=True)
+    image = route(tmp_path, "AppImage")
+    (folder / signinroute.ROUTES_DIR / "a.json").write_text(json.dumps(image))
+    assert signinroute.load_routes(folder)["prefixes"] == [image]

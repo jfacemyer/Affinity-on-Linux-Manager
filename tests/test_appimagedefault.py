@@ -240,3 +240,38 @@ def test_the_managers_sign_in_router_is_not_another_install(tmp_path, monkeypatc
         "[Desktop Entry]\nExec=python3 -I /m/sign-in/affinity_sign_in.py %u\n"
         f"{desktopentry.SIGNIN_MARKER}=router\n")
     assert appimagedefault.holder(tmp_path / "install").kind == appimagedefault.NOBODY
+
+
+# ── listed with the manager's sign-in router while another is the Default ──
+
+
+def router(host):
+    """The manager's sign-in router as the affinity:// handler."""
+    apps = desktopentry.applications_dir()
+    apps.mkdir(parents=True, exist_ok=True)
+    defaultentry.url_handler().write_text(
+        "[Desktop Entry]\nExec=python3 -I /m/sign-in/affinity_sign_in.py %u\n"
+        f"{desktopentry.SIGNIN_MARKER}=router\n")
+    folder = defaultentry.router_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / defaultentry.ROUTER).write_text("# router\n")
+
+
+def test_keeping_the_other_default_lists_the_appimage_with_the_router(host):
+    manager_default(host, "Work")
+    router(host)
+    u, asked = ui(1)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert defaultentry.current() == "Work"
+    assert "either way" in asked[0] and "will not finish" not in asked[0]
+    data = json.loads(appimagedefault.route_file(host.P).read_text())
+    assert data["path"] == str(host.P) and str(host.image.path) in data["argv"]
+    assert data["name"] == appimagedefault.NAME
+
+
+def test_without_the_router_the_question_says_what_keeping_costs(host):
+    manager_default(host, "Work")
+    u, asked = ui(1)
+    appimage_cli._desktop(host.image, host.P, u)
+    assert "will not finish" in asked[0] and "either way" not in asked[0]
+    assert not appimagedefault.route_file(host.P).exists()

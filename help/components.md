@@ -147,9 +147,14 @@ The browser hands the link to whatever the desktop runs for `affinity://` links.
 | The link is from an earlier attempt | Nothing is passed on. A notification says to choose Log in again and finish in the browser tab that opens. |
 | The prefix lacks the [.NET WinRT facades](#net-winrt-facades) | Nothing is passed on, because without them the link leaves the sign-in window open and the main window black. A notification names the row to install. |
 | The prefix's Wine cannot take the sign-in | Nothing is passed on, because that Wine would crash Affinity. A notification says so. |
-| Affinity is open only in a prefix the manager does not list | Nothing is passed on. Add the prefix with **Find prefixes**, or use **Sign-in help** there. |
+| Affinity is open only in a prefix the manager does not list, and the Affinity on Linux loader there recorded this sign-in | The link goes to it, through that prefix's own launcher and the Wine running it, after the same checks as above. |
+| Affinity is open only in a prefix the manager does not list, and nothing there says it asked | Nothing is passed on. For an AppImage, start it from the manager, or once with `--manage make-default`; for any other prefix, add it with **Find prefixes**. Then sign in again. |
 
 Where it lives, for the curious: the router is `~/.AffinityLinuxManager/Manager/sign-in/affinity_sign_in.py`, beside a list of the manager's prefixes (`routes.json`) and a log (`sign-in.log`, which records only the link's length, never the link). The desktop finds it through a hidden menu entry, `~/.local/share/applications/affinity-url-handler.desktop`. The list follows every change to the manager's prefixes. If the router is deleted, the menu entry shows a notification instead of failing silently, and opening the manager once puts the router back; each start of the manager also brings an older router up to date.
+
+An AppImage that leaves another install the Default lists itself with the router on each start (one file in `sign-in/routes.d`), so signing in from the AppImage comes back to it. Its question about becoming the Default says whether that is so.
+
+Before you sign in, the row says where the sign-in would come back when it is not here: to another program that holds `affinity://` links, or nowhere, when this prefix's Wine cannot take it.
 
 When another installer had set up its own handler, the manager asks after an install whether to take it over, and **Make Default** takes it too. The other one is moved into `host-backups` in the manager's directory, not deleted.
 
