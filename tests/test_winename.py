@@ -25,6 +25,6 @@ def test_the_list_offers_only_the_latest_release_candidate():
     assert cat.wine[0].file_name == "AoL-Manager-Wine-12.0-rc3-r2.tar.xz"
 
 
-def test_the_testing_catalog_offers_the_test_appimage():
+def test_the_released_catalog_offers_the_released_appimage():
     cat = catalog.load()
-    assert (cat.appimage_repo, cat.appimage_tag) == ("jfacemyer/Affinity-on-Linux-Manager-Testing", "appimage-3.3.4-3")
+    assert (cat.appimage_repo, cat.appimage_tag) == ("", "")

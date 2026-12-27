@@ -1,10 +1,6 @@
 {
   "schema": 1,
   "affinity_tested": "3.3.4.5118",
-  "appimage": {
-    "repo": "jfacemyer/Affinity-on-Linux-Manager-Testing",
-    "tag": "appimage-3.3.4-3"
-  },
   "wine": [
     {
       "id": "12.0-rc3-r2",
@@ -16,7 +12,7 @@
       "sha256": "418e1b01d92fddd3a6b8f004d4f547a668ad7dc70d95540fa7c0207d2e734b88",
       "size": 112254160,
       "top": "ElementalWarrior-wine-12.0-rc3",
-      "note": "Wine 12.0 release candidate 3, for testing: Affinity started maximized fills the screen on Cinnamon; no more freezes of several minutes on very complex vector content such as distressed fonts; everything in 12.0-rc2-r2",
+      "note": "Wine 12.0 release candidate 3: Affinity started maximized fills the screen on Cinnamon; no more freezes of several minutes on very complex vector content such as distressed fonts; everything in 12.0-rc2-r2",
       "glibc": "2.35",
       "files": {
         "share/wine/winmd/Windows.winmd": "18b4683f02487a4a7575101a4d60043f0ae53f98388973ce4385dcdc38f0f62d"
